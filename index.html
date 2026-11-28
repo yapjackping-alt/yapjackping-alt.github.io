@@ -21774,9 +21774,14 @@ const GSHOP = [
   ['wood', 100, 10, 'm'], ['stone', 100, 10, 'm'], ['metal', 100, 30, 'm'], ['powder', 20, 16, 'm'], ['circuit', 10, 20, 'm'],
   ['ammo', 100, 20, 'b'], ['med', 10, 18, 'b'], ['estone', 10, 60, 'b'],
   ['bpf', 10, 40, 'r'], ['steel', 5, 40, 'r'],   // 图纸残页: 10 = one blueprint draw, priced like one outfit draw (40 晶石); the owner wants the draw to stay hard
-   ['serum', 5, 50, 'r'], ['crystal', 1, 60, 'r'], ['heart', 1, 90, 'r'], ['core', 1, 105, 'r']
+   ['serum', 5, 50, 'r'], ['crystal', 1, 60, 'r'], ['heart', 1, 90, 'r'], ['core', 1, 105, 'r'],
+  // 合成 (owner 28 Nov): the base things crafting eats + every crafted part; each part costs less than its inputs ÷ 1.15
+  // (the craft price check in z_craft.js), so buying saves the wait, crafting saves gems
+  ['vine', 100, 25, 'x'], ['rock', 100, 35, 'x'], ['flesh', 100, 12, 'x'],
+  ['cf_beam', 5, 4, 'x'], ['cf_cement', 5, 5, 'x'], ['cf_rivet', 10, 7, 'x'], ['cf_hide', 5, 5, 'x'], ['cf_board', 1, 6, 'x'], ['cf_charge', 1, 3, 'x'],
+  ['cf_alloy', 1, 9, 'x'], ['cf_gear', 1, 18, 'x'], ['cf_armor', 1, 14, 'x'], ['cf_pcore', 1, 150, 'x'], ['cf_bossal', 1, 110, 'x']
 ];
-const GS_SHELF = { c: [T2('货币', 'Currency'), '#ffd27a'], m: [T2('建材', 'Building materials'), '#9fd8a0'], b: [T2('战斗补给', 'Combat supplies'), '#7de0ff'], r: [T2('稀有材料', 'Rare materials'), '#d89bff'] };
+const GS_SHELF = { x: [T2('合成材料', 'Crafting'), '#e0a860'], c: [T2('货币', 'Currency'), '#ffd27a'], m: [T2('建材', 'Building materials'), '#9fd8a0'], b: [T2('战斗补给', 'Combat supplies'), '#7de0ff'], r: [T2('稀有材料', 'Rare materials'), '#d89bff'] };
 const GS_RELIC_WEEK = 5;   // relic coins are the dungeon currency: at most 5 packs (500) a week with gems
 const gsWeek = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return dateKey(d); };
 const gsRelicLeft = () => { const w = S.gsRw && S.gsRw.w === gsWeek() ? S.gsRw.n | 0 : 0; return Math.max(0, GS_RELIC_WEEK - w); };
@@ -21805,7 +21810,7 @@ renderMall = (o => function () {
     const hd = document.createElement('div'); hd.className = 'gshead';
     hd.innerHTML = '<div><b>' + T2('资源商店', 'Resource Shop') + '</b><small>' + T2('用晶石直接买，买几次都可以（遗物币每周限 5 份）· 买之前再点一次确认', 'Buy with gems as often as you like (relic coins: 5 packs a week) · tap twice to confirm') + '</small></div><span class="gsbal">' + skPrice(S.gem | 0) + '</span>';
     box.appendChild(hd);
-    for (const sh of ['c', 'm', 'b', 'r']) { const [title, col] = GS_SHELF[sh];
+    for (const sh of ['c', 'm', 'b', 'r', 'x']) { const [title, col] = GS_SHELF[sh];
       const t = document.createElement('div'); t.className = 'gsst'; t.style.setProperty('--sc', col); t.innerHTML = '<i></i>' + title; box.appendChild(t);
       const g = document.createElement('div'); g.className = 'gsg';
       GSHOP.forEach(([k, n, p, s2], i) => { if (s2 !== sh) return; const c = document.createElement('div'); c.className = 'gsc'; c.style.setProperty('--sc', col);
@@ -29769,6 +29774,7 @@ const CF = {
   cf_gear:   ['精密机芯', 3, '线路板、齿轮和精钢做成的一块机芯。', '枪械 Lv.20 起升级；炮塔升级 Lv.3 起。'],
   cf_armor:  ['战术护甲片', 3, '皮革衬底加复合钢板的护甲片，外面涂了怪物的分泌物。', '装备强化 +12 起。'],
   cf_pcore:  ['晶能核心', 4, '机芯里嵌着腐化晶体和终焉核心，发着光。', '武器 Lv.30 / 35 / 40 / 45 大突破；炮塔升级 Lv.7 起；装备强化 +14 起。'],
+  cf_bagx:   ['背包扩容包', 3, '皮革缝的大背囊，用铆钉加固。', '领取时直接让背包 +5 格（背包最多 100 格）。'],
   cf_bossal: ['首领合金', 4, '用首领之心熔炼出来的暗金合金，摸上去是热的。', '武器 Lv.40 / 45 / 49 大突破。']
 };
 const CRF = [
@@ -29781,10 +29787,11 @@ const CRF = [
   { id: 'cf_charge', o: 'cf_charge', on: 1, i: { powder: 3, vine: 2, metal: 2 }, lv: 8, s: 40, g: 0 },
   { id: 'cf_alloy', o: 'cf_alloy', on: 1, i: { steel: 1, cf_rivet: 2, cf_cement: 1 }, lv: 15, s: 120, g: 1 },
   { id: 'cf_gear', o: 'cf_gear', on: 1, i: { cf_board: 2, steel: 1, cf_rivet: 2 }, lv: 15, s: 120, g: 1 },
-  { id: 'cf_armor', o: 'cf_armor', on: 1, i: { cf_hide: 2, cf_alloy: 1, venom: 1 }, lv: 22, s: 180, g: 1 },
-  { id: 'cf_armor2', o: 'cf_armor', on: 1, i: { cf_hide: 2, cf_alloy: 1, plate: 1 }, lv: 22, s: 180, g: 1 },
+  { id: 'cf_armor', o: 'cf_armor', on: 1, i: { cf_hide: 2, cf_alloy: 1, zs4: 3 }, lv: 22, s: 180, g: 1 },
+  { id: 'cf_armor2', o: 'cf_armor', on: 1, i: { cf_hide: 2, cf_alloy: 1, zs6: 3 }, lv: 22, s: 180, g: 1 },
+  { id: 'cf_bagx', o: 'cf_bagx', on: 1, i: { cf_hide: 3, cf_rivet: 4, vine: 10 }, lv: 12, s: 180, g: 1 },
   { id: 'cf_pcore', o: 'cf_pcore', on: 1, i: { cf_gear: 1, crystal: 1, core: 1 }, lv: 28, s: 300, g: 2 },
-  { id: 'cf_bossal', o: 'cf_bossal', on: 1, i: { cf_alloy: 2, heart: 1, bess3: 2 }, lv: 38, s: 360, g: 2 }
+  { id: 'cf_bossal', o: 'cf_bossal', on: 1, i: { cf_alloy: 2, heart: 1, zs8: 5 }, lv: 38, s: 360, g: 2 }
 ];
 // boss seals: 5 of one land's seal → 1 of the next land's (the only merge of a dropped thing, owner's wish)
 for (let i = 1; i < 10; i++) CRF.push({ id: 'seal' + (i + 1), o: 'seal' + (i + 1), on: 1, i: { ['seal' + i]: 5 }, lv: i * 5 + 5, s: 300, g: 3 });
@@ -29896,6 +29903,7 @@ try { const G = econGem(); for (const R of CRF) { if (G[R.o] == null) continue; 
     cf_gear(g) { const m = L(0xb0b8c4), d = L(0x3a6a9a, 0x1a3a6a); CYL(g, .4, .14, m, 0, 0, 0, Math.PI / 2, 0, 12); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, t = B(g, .14, .14, .14, m, Math.cos(a) * .46, Math.sin(a) * .46, 0); t.rotation.z = a; } CYL(g, .16, .2, d, 0, 0, 0, Math.PI / 2, 0, 10); },
     cf_armor(g) { const s = L(0x4a5a4a), e = L(0x6dff7a, 0x2a8a3a); const p = B(g, .8, .9, .12, s, 0, 0, 0); for (let i = 0; i < 3; i++) B(g, .7, .05, .14, L(0x6a7a6a), 0, -.25 + i * .25, .02); B(g, .5, .04, .15, e, 0, .38, .02); },
     cf_pcore(g) { const f = L(0x8a96a2), c = L(0xc28bff, 0x8a3aff); _gem(g, .32, 0xc28bff, 0, 0, 0, 1.5, 0, 0x8a3aff); for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + .4, b = B(g, .08, .9, .08, f, Math.cos(a) * .36, 0, Math.sin(a) * .36); } CYL(g, .42, .08, f, 0, .46, 0); CYL(g, .42, .08, f, 0, -.46, 0); },
+    cf_bagx(g) { const l = L(0x8a5a32), d = L(0x5a3a1e), m = L(0xc8c8d0); B(g, .8, .9, .42, l, 0, 0, 0); B(g, .82, .3, .46, d, 0, .32, .02); B(g, .5, .32, .14, l, 0, -.12, .26); for (const x of [-.3, .3]) { B(g, .1, .1, .1, m, x, .18, .25); B(g, .08, .95, .06, d, x * .8, 0, -.24); } },
     cf_bossal(g) { const a = L(0xb8902a, 0x5a3a08), r = L(0xff5a2a, 0xff3a0a); const t = B(g, 1, .32, .5, a, 0, 0, 0); B(g, .8, .06, .36, L(0xd8b04a, 0x6a4a10), 0, .19, 0); B(g, .5, .04, .04, r, 0, .23, 0); }
   };
   Object.assign(IMODEL, M); if (typeof IMODEL2 !== 'undefined') Object.assign(IMODEL2, M);
@@ -30353,6 +30361,56 @@ try { const st = document.createElement('style'); st.textContent =
   '#deadTxt .dph{font-weight:700;margin-bottom:6px}#deadTxt .dpr{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:4px 0;border-top:1px solid rgba(255,255,255,.1);text-align:left}' +
   '#deadTxt .dpr b{min-width:5.5em;color:#ffb0a0}#deadTxt .dpr span{color:#ff8a7a;font-weight:700}#deadTxt .dpr em{font-style:normal;opacity:.7;font-size:.92em;margin-left:auto}' +
   '#deadTxt .dpn{margin-top:8px;font-size:.9em;opacity:.75}#deadTxt .dpok{color:#9fe8a0;font-weight:700}';
+  document.head.appendChild(st); } catch (e) { }
+/* ============ 背包扩容 (owner 28 Nov item 14) ============
+   The backpack goes from 20 up to 100 slots (not counting the worn backpack piece):
+   - levels: +2 slots for every 10 levels (Lv.100 = +20), automatic;
+   - 「扩容」 in the bag: +5 slots for 余烬币, each time dearer (`BAGX_PRICE`);
+   - 背包扩容包 crafted at the workbench (cf_bagx): claiming it adds +5 at once;
+   - the old 装备补给箱 prize 「背包扩容 +5 格」 stays.
+   All +5 steps share one counter S.bagX (max `BAGX_MAX` 12 → 20 + 20 + 60 = 100); past the top a step becomes 强化石 ×10. */
+const BAGX_MAX = 12;
+const BAGX_PRICE = n => Math.round(500 * Math.pow(1.5, n) / 50) * 50;
+const bagLvBonus = () => Math.min(20, Math.floor((S.level | 0) / 10) * 2);
+bagCap = function () { let p = 0; try { p = packBonus(); } catch (e) { } return 20 + bagLvBonus() + Math.min(BAGX_MAX, S.bagX | 0) * 5 + p; };
+bagExpand = function () { if ((S.bagX | 0) >= BAGX_MAX) { gain('estone', 10); feed('背包已经扩容到最大（100 格），换成 强化石 ×10', '#7de0ff'); return false; }
+  S.bagX = (S.bagX | 0) + 1; banner('背包扩容 +5 格', '背包现在有 ' + bagCap() + ' 格', 3); try { saveGame(); } catch (e) { } return true; };
+// the crafted pack never sits in the bag: it is used the moment it arrives
+NOSLOT.cf_bagx = 1;
+matAdd = (o => function (k, n) { if (k === 'cf_bagx' && n > 0) { for (let i = 0; i < n; i++) bagExpand(); try { if ($('bag').classList.contains('show')) renderBag(); } catch (e) { } return; } return o.apply(this, arguments); })(matAdd);
+// levels: a short note when the next +2 comes in
+setInterval(() => { try { if (!S.started) return; const b = bagLvBonus(); if (S._bxL == null) { S._bxL = b; return; } if (b > S._bxL) { feed('升级奖励：背包 +' + (b - S._bxL) + ' 格（现在 ' + bagCap() + ' 格）', '#7de0ff'); } S._bxL = b; } catch (e) { } }, 2000);
+// the window
+function bxOpen() { let m = $('bagxM'); if (m) m.remove(); m = document.createElement('div'); m.id = 'bagxM';
+  const draw = () => { const n = S.bagX | 0, top = n >= BAGX_MAX, pr = BAGX_PRICE(n), pk = (() => { try { return packBonus(); } catch (e) { return 0; } })();
+    const row = (a, b, c) => '<div class="bxr"><span>' + a + '</span><b>' + b + '</b>' + (c ? '<em>' + c + '</em>' : '') + '</div>';
+    m.innerHTML = '<div class="bxb"><div class="bxh"><b>背包扩容</b><button class="bxx">✕</button></div>' +
+      '<div class="bxbig">' + bagCap() + ' <small>格</small></div>' +
+      row('基础', '20 格') + row('等级', '+' + bagLvBonus() + ' 格', '每 10 级 +2，最多 +20') + row('扩容', '+' + Math.min(BAGX_MAX, n) * 5 + ' 格', n + ' / ' + BAGX_MAX + ' 次') + row('穿着的背包装备', '+' + pk + ' 格', '换更好的背包加得更多') +
+      '<div class="bxn">扩容的方法（共用 ' + BAGX_MAX + ' 次，背包最多 100 格，不算背包装备）：</div>' +
+      '<div class="bxw"><b>花余烬币</b><span>下一次 +5 格</span>' + (top ? '<em>已经最大</em>' : '<button class="bxbuy' + (S.coin < pr ? ' poor' : '') + '">' + pr + ' 余烬币</button>') + '</div>' +
+      '<div class="bxw"><b>合成扩容包</b><span>海岛工作台 → 合成：鞣制皮革 ×3 + 铆钉 ×4 + 藤条 ×10（Lv.12）</span></div>' +
+      '<div class="bxw"><b>装备补给箱</b><span>商城的装备补给箱有机会抽到「背包扩容 +5 格」</span></div></div>';
+    m.querySelector('.bxx').addEventListener('click', e => { e.stopPropagation(); m.remove(); });
+    const b = m.querySelector('.bxbuy'); if (b) b.addEventListener('click', e => { e.stopPropagation();
+      if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = '再点一次确认'; setTimeout(() => { if (b.isConnected) { b.classList.remove('arm'); b.textContent = pr + ' 余烬币'; } }, 3000); return; }
+      if (S.coin < pr) { feed('余烬币不够：要 ' + pr, '#ff8a7a'); return; } S.coin -= pr; bagExpand(); try { sfx.build(); refreshHud(); } catch (er) { } draw(); try { renderBag(); } catch (er) { } }); };
+  draw(); m.addEventListener('click', e => { e.stopPropagation(); if (e.target === m) m.remove(); }); document.body.appendChild(m); }
+// the bag's capacity bar gets the 「扩容」 button and a plain explanation
+renderBag = (o => function () { const r = o.apply(this, arguments);
+  try { const cap = document.querySelector('#bag .gcapbar'); if (cap && !cap.querySelector('.bxopen')) { const sm = cap.querySelector('small'); if (sm) sm.textContent = '每格最多 99 个 · 装备不占格子';
+      const b = document.createElement('button'); b.className = 'sbtn bxopen'; b.textContent = '扩容'; b.addEventListener('click', e => { e.stopPropagation(); bxOpen(); });
+      const sp = cap.querySelector('span'); if (sp) sp.after(b); else cap.appendChild(b); } } catch (e) { } return r; })(renderBag);
+try { const st = document.createElement('style'); st.textContent =
+  '#bagxM{position:fixed;inset:0;z-index:72;background:rgba(6,4,8,.55);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}' +
+  '#bagxM .bxb{width:min(400px,100%);max-height:90%;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:7px;padding:14px;border-radius:16px;background:linear-gradient(#2e2a24,#1c1814);border:1px solid rgba(255,200,120,.4);box-sizing:border-box;color:#f6e6cc}' +
+  '#bagxM .bxh{display:flex;align-items:center;justify-content:space-between}#bagxM .bxh b{font-size:17px;color:#ffd8a0}#bagxM .bxx{width:34px;height:34px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.35);color:#fff;font-size:16px}' +
+  '#bagxM .bxbig{text-align:center;font-size:34px;font-weight:800;color:#7de0ff}#bagxM .bxbig small{font-size:14px;opacity:.7}' +
+  '#bagxM .bxr{display:flex;align-items:baseline;gap:8px;padding:5px 2px;border-top:1px solid rgba(255,255,255,.08);font-size:13px}#bagxM .bxr b{color:#ffe6b8}#bagxM .bxr em{margin-left:auto;font-style:normal;font-size:11px;opacity:.6}' +
+  '#bagxM .bxn{margin-top:6px;font-size:12px;color:#ffd27a}' +
+  '#bagxM .bxw{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:9px 10px;border-radius:12px;background:rgba(255,236,200,.07);border:1px solid rgba(255,210,140,.22)}#bagxM .bxw b{font-size:14px;color:#ffe6b8}#bagxM .bxw span{flex:1 1 60%;font-size:11.5px;opacity:.78;line-height:1.45}#bagxM .bxw em{font-style:normal;color:#9fe8a0;font-size:12px}' +
+  '#bagxM .bxbuy{padding:8px 10px;border-radius:10px;border:1px solid #ffc94a;background:linear-gradient(#ffcf5a,#e09a2a);color:#3a1e08;font-weight:800;font-size:12.5px;white-space:nowrap}#bagxM .bxbuy.poor{filter:grayscale(.7);opacity:.7}#bagxM .bxbuy.arm{background:linear-gradient(#ff8a5a,#d0502a);color:#fff}' +
+  '#bag .gcapbar .bxopen{padding:3px 10px;font-size:12px;margin-left:6px}';
   document.head.appendChild(st); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
@@ -31432,4 +31490,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795874064').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795874693').catch(()=>{});</script></body></html>
