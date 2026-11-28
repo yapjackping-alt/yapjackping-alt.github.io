@@ -2907,7 +2907,12 @@ const _v = new THREE.Vector3();
 let AC = null, BUS = null, ALLG = null;
 // volume settings 0..1: all, effects, ambience (saved on this device)
 const VOL = (() => { try { const v = JSON.parse(localStorage.getItem('ember_vol') || 'null'); if (v && typeof v.all === 'number') return v; } catch (e) { } return { all: .8, sfx: 1, amb: .7 }; })();
-function applyVol() { if (!AC) return; ALLG.gain.value = VOL.all * 1.25; BUS.gain.value = .85 * VOL.sfx; if (AMB.master) AMB.master.gain.value = .45 * VOL.amb; try { localStorage.setItem('ember_vol', JSON.stringify(VOL)); } catch (e) { } }
+/* (owner 29 Nov: 游戏不要终止我听小说或者听歌) mix with other apps' audio: iOS 17+ audio session 'ambient' (the game no longer
+   takes over the phone's sound; the ring/silent switch then mutes the game); the silent looping <audio> clip that kept iPhone
+   in 'playback' mode — and stopped the user's music/novel — is only used where no audio session API exists; never in the Android app */
+const AUMIX = () => { try { return !!(navigator.audioSession || window.EMBER_APP); } catch (e) { return false; } };
+try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) { }
+function applyVol() { if (!AC) return; try { if (AC.state !== 'running' && !document.hidden) AC.resume(); } catch (e) { } ALLG.gain.value = Math.max(.0001, VOL.all * 1.25); BUS.gain.value = .85 * VOL.sfx; if (AMB.master) AMB.master.gain.value = .45 * VOL.amb; try { localStorage.setItem('ember_vol', JSON.stringify(VOL)); } catch (e) { } }
 function audioInit() {
   if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)();
     const comp = AC.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 6; comp.attack.value = .003; comp.release.value = .2;
@@ -2921,13 +2926,15 @@ let _auEl = null;
 function audioUnlock() {
   try { audioInit(); if (!AC) return;
     const b = AC.createBuffer(1, 1, 22050), s = AC.createBufferSource(); s.buffer = b; s.connect(AC.destination); s.start(0);
+    try { if (navigator.audioSession && navigator.audioSession.type !== 'ambient') navigator.audioSession.type = 'ambient'; } catch (e) { }
+    if (AUMIX()) return;
     if (!_auEl) { const n = 2205, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf), w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
       w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 22050, true); v.setUint32(28, 44100, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
       _auEl = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }))); _auEl.loop = true; _auEl.setAttribute('playsinline', ''); _auEl.volume = .01; }
     const p = _auEl.play(); if (p && p.catch) p.catch(() => { });
   } catch (e) { }
 }
-['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (document.hidden) return; if (!AC || AC.state !== 'running' || !_auEl || _auEl.paused) audioUnlock(); }, { capture: true, passive: true }));
+['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (document.hidden) return; if (!AC || AC.state !== 'running' || (!AUMIX() && (!_auEl || _auEl.paused))) audioUnlock(); }, { capture: true, passive: true }));
 // leaving the game (home button, another app, locked screen): all sound stops; coming back turns it on again
 function audioPause() { try { if (AC && AC.state === 'running') AC.suspend(); } catch (e) { } try { if (_auEl && !_auEl.paused) _auEl.pause(); } catch (e) { } }
 function audioResume() { if (document.hidden) return; try { if (AC && AC.state !== 'running') AC.resume(); } catch (e) { } try { if (_auEl && _auEl.paused && AC) { const p = _auEl.play(); if (p && p.catch) p.catch(() => { }); } } catch (e) { } }
@@ -8823,12 +8830,7 @@ function storyLoad(a) { const n = v => Number.isFinite(+v) ? Math.floor(+v) : 0;
 function fpTeach() { S.fpNew = 1; storyTalk([['老陈', T2('还有一招：在海岛上可以换成「第一人称」，用自己的眼睛看世界。打开「设置」里的「海岛视角」就能切换，再切回去就是俯视。', 'One more trick: on the island you can switch to first person. Switch it under View in Settings.')],
   ['老陈', T2('第一人称下：右半边屏幕滑动转头，准星靠近丧尸会自动吸附，按「射击」开火。守岛的时候试试。', 'In first person: swipe the right half of the screen to look around. The crosshair sticks to nearby zombies; tap Fire to shoot.')]]); try { saveGame(); } catch (e) { } }
 stAdvance = (orig => function () { const c0 = S.story.c; orig(); if (c0 === 0 && S.story.c >= 1) try { fpTeach(); } catch (e) { } })(stAdvance);
-setInterval(() => { try {
-  const box = $('qbag'); if (!box || !S.started) return; let b = $('bView');
-  if (!b) { b = document.createElement('button'); b.id = 'bView'; b.className = 'bagbtn viewbtn'; b.innerHTML = '<span class="vic">' + EI('eye', '1em') + '</span><small></small>'; box.insertBefore(b, box.firstChild);
-    b.addEventListener('click', e => { e.stopPropagation(); FP.en = !FP.en; S.fpNew = 0; try { localStorage.setItem('ember_fp', FP.en ? '1' : '0'); } catch (er) { } feed(FP.en ? T2('第一人称：右半屏滑动转头', 'First person: swipe right side to look') : T2('俯视视角', 'Top-down view'), '#7de0ff'); }); }
-  const show = fpUnl() && S.isl && !S.dead; b.style.display = show ? '' : 'none'; b.querySelector('small').textContent = FP.en ? T2('俯视', 'Top') : T2('第一人称', '1st'); b.classList.toggle('pulse', !!S.fpNew);
-} catch (e) { } }, 500);
+/* (owner 29 Nov) the 第一人称 button in the bag row is gone for good (it flickered: made here, removed by z_fix28); its place is now 检视 (z_inspect.js). 海岛视角 is only in Settings. */
 /* ============ storage: 储物箱 / 储物柜 you build on the island keep gear and items you don't carry ============
    All storage boxes share one store. Every 储物箱 adds 30 gear spaces, every 储物柜 60 (items have no limit).
    Walk up to one and press 「打开储物柜」. */
@@ -28901,18 +28903,17 @@ try { const R1 = renderer.render.bind(renderer), _q = new THREE.Quaternion(), _p
     try { return R1(sc, cam); } finally { cam.position.copy(_p); cam.quaternion.copy(_q); cam.updateMatrixWorld(); } }; } catch (e) { }
 // the button, kept next to the hammer (or above-left of the medkit)
 const INS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.6-6 9.5-6 9.5 6 9.5 6-3.6 6-9.5 6-9.5-6-9.5-6z" fill="none" stroke="#fff" stroke-width="1.8"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="#ffe08a" stroke-width="1.8"/><path d="M19 2.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z" fill="#ffe08a"/></svg>';
-function insBtn() { if (WINSP.el) return WINSP.el; const b = document.createElement('button'); b.id = 'bInspect'; b.className = 'insb'; b.innerHTML = INS_SVG + '<small>检视</small>';
-  b.addEventListener('click', e => { e.stopPropagation(); WINSP.on ? insStop() : insStart(); }); document.body.appendChild(b); return (WINSP.el = b); }
-/* a timer, not petsTick: petsTick stops while a window pauses the game, and the button stayed on top of the shop */
+function insBtn() { if (WINSP.el) return WINSP.el; const b = document.createElement('button'); b.id = 'bInspect'; b.className = 'bagbtn viewbtn'; b.innerHTML = '<span class="vic">' + INS_SVG + '</span><small>检视</small>';
+  b.addEventListener('click', e => { e.stopPropagation(); WINSP.on ? insStop() : insStart(); }); return (WINSP.el = b); }
+/* (owner 29 Nov) 检视 sits in the bag row where the old 第一人称 button was (first in #qbag) */
 setInterval(() => { try { insPlace(); } catch (e) { } }, 400);
-function insPlace() { const b = insBtn(), vis = el => el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().width > 0;
-  const hb = document.getElementById('bBuild'), mb = document.getElementById('bMed'), an = vis(hb) ? hb : vis(mb) ? mb : null;
-  if (!an || !S.started || S.dead || S.paused || document.querySelector('.overlay.show')) { b.style.display = 'none'; return; }   /* never over a window (it showed on top of the shop) */ const r = an.getBoundingClientRect(), W = 44;
-  b.style.display = ''; b.style.left = Math.round(r.left - W - 8) + 'px'; b.style.top = Math.round(an === hb ? r.top + (r.height - W) / 2 : r.top - W - 6) + 'px'; }
+function insPlace() { const b = insBtn(), box = document.getElementById('qbag'); if (!box || !S.started) return;
+  if (b.parentNode !== box || box.firstChild !== b) box.insertBefore(b, box.firstChild);
+  const hide = !!S.dead; if ((b.style.display === 'none') !== hide) b.style.display = hide ? 'none' : ''; }
 window.addEventListener('keydown', e => { if (e.code !== 'KeyU' || e.repeat) return; const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; WINSP.on ? insStop() : insStart(); });
 (() => { try { const st = document.createElement('style'); st.textContent =
   '.insb{position:fixed;z-index:30;width:44px;height:44px;padding:0;border-radius:50%;border:1.5px solid rgba(255,224,138,.75);background:rgba(20,24,30,.62);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;touch-action:manipulation}' +
-  '.insb svg{width:22px;height:22px}.insb small{font-size:9px;line-height:1;color:#ffe08a;font-weight:800;margin-top:1px}body.gvOn .insb,body.bOpen .insb,body.swimOn .insb{display:none!important}' +
+  '.insb svg{width:22px;height:22px}.insb small{font-size:9px;line-height:1;color:#ffe08a;font-weight:800;margin-top:1px}body.gvOn .insb,body.bOpen .insb,body.swimOn .insb{display:none!important}#qbag #bInspect svg{width:22px;height:22px;display:block;margin:0 auto}' +
   '#insLab{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));transform:translate(-50%,20px);z-index:31;display:flex;align-items:center;gap:8px;padding:8px 16px;border-radius:24px;background:linear-gradient(90deg,rgba(0,0,0,0),rgba(0,0,0,.6) 20%,rgba(0,0,0,.6) 80%,rgba(0,0,0,0));opacity:0;transition:opacity .3s,transform .3s;pointer-events:none;white-space:nowrap}' +
   '@media (orientation:portrait){#insLab{bottom:auto;top:calc(env(safe-area-inset-top) + 190px)}}' +
   '#insLab.on{opacity:1;transform:translate(-50%,0)}#insLab b{font-size:17px;letter-spacing:1px;text-shadow:0 0 10px currentColor}#insLab i{font-style:normal;font-size:11px;font-weight:900;padding:1px 8px;border:1px solid;border-radius:9px}';
@@ -29570,7 +29571,7 @@ setInterval(() => { try {
 renderSettings = (o => function () { o(); try { if (!FX28.last) return; const box = $('setBox'); if (!box) return; const r = document.createElement('div'); r.className = 'snote';
   r.textContent = '上次挡住按钮的东西（已自动穿透）：' + FX28.last + ' —— 截图发给开发者'; box.appendChild(r); } catch (e) { } })(renderSettings);
 // 视角 (first person / top-down) is only in Settings now (owner item 18): the HUD button and the Y key are gone
-setInterval(() => { try { const b = $('bView'); if (b) b.remove(); } catch (e) { } }, 600);
+
 /* ============ 船来了 (owner 28 Nov item 7) ============
    老钱的商船 and the 深渊号 are no longer at the pier from the start.
    - 老钱的商船 arrives at Lv.12 (the level the 副本 open: his trade is the keepsakes from the dungeon cupboards).
@@ -32116,4 +32117,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795904454').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795907397').catch(()=>{});</script></body></html>
