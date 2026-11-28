@@ -6243,7 +6243,7 @@ function rerollBtns(it) {
 function enhBtn(it) {
   const b = document.createElement('button'); b.className = 'sbtn ghostb'; const e = it[7] || 0;
   if (e >= 15) { b.textContent = '已强化到 +15'; b.disabled = true; return b; }
-  const c = enhCost(it); b.textContent = '强化 +' + e + '→+' + (e + 1) + ' · ' + Math.round(enhRate(it) * 100) + '% · 强化石 ' + c.estone + ' · ' + c.coin + ' 币'; b.disabled = matHave('estone') < c.estone || S.coin < c.coin;
+  const c = enhCost(it); b.textContent = '强化 +' + e + '→+' + (e + 1) + ' · ' + Math.round(enhRate(it) * 100) + '% · 强化石 ' + c.estone + ' · ' + c.coin + ' 币'; b.disabled = !enhOk(c); b.textContent = b.textContent.replace(' 币', ' 币' + enhExtra(c));
   b.addEventListener('click', () => { enhance(it); renderBag(); }); return b;
 }
 function gearDetail(box) {
@@ -7558,11 +7558,15 @@ function paraXp(n) {
 MAT.estone = { n: '强化石', c: '#5aa9ff', r: 2 }; S.inv.estone = S.inv.estone || 0; SELL_PRICE.estone = 20;
 ITEMS.estone = { n: '强化石', r: 2, cat: 'rare', d: '泛着蓝光的石头，能把装备磨得更锋利、更结实。', use: '在背包的装备详情里「强化」装备（+1 到 +15）。', src: '今日挑战、周王、签到、赛季奖励、精英丧尸、分解高级以上的装备。' };
 const enhLv = it => it[7] || 0;
-const enhCost = it => { const e = enhLv(it); return { estone: 1 + Math.floor(e / 2) + (e >= 10 ? 2 : 0), coin: Math.round(40 * (e + 1) * (1 + it[1] * .5)) }; };
+const enhCost = it => { const e = enhLv(it), c = { estone: 1 + Math.floor(e / 2) + (e >= 10 ? 2 : 0), coin: Math.round(40 * (e + 1) * (1 + it[1] * .5)) };
+  /* high enhance levels also need workbench parts (owner 28 Nov, crafting 2.0) */
+  if (e >= 10) c.cf_alloy = 1; if (e >= 12) c.cf_armor = 1; if (e >= 14) c.cf_pcore = 1; return c; };
+const enhOk = c => { for (const k in c) { if (k === 'coin') { if (S.coin < c[k]) return false; } else if (matHave(k) < c[k]) return false; } return true; };
+const enhExtra = c => Object.keys(c).filter(k => k !== 'coin' && k !== 'estone').map(k => ' · ' + ((MAT[k] && MAT[k].n) || k) + ' ' + c[k]).join('');
 const enhRate = it => { const e = enhLv(it); return Math.min(1, (e < 5 ? 1 : e < 10 ? .85 - (e - 5) * .1 : .3 - (e - 10) * .05) + dm('enh', 0)); };
 function enhance(it) {
-  if (!it || enhLv(it) >= 15) return; const c = enhCost(it); if (matHave('estone') < c.estone || S.coin < c.coin) { feed('强化石或余烬币不够', '#ff9b8a'); return; }
-  matAdd('estone', -c.estone); S.coin -= c.coin; while (it.length < 8) it.push(it.length === 5 ? 100 : 0);
+  if (!it || enhLv(it) >= 15) return; const c = enhCost(it); if (!enhOk(c)) { feed('材料或余烬币不够' + (c.cf_alloy ? '（+10 起要工作台合成的零件）' : ''), '#ff9b8a'); return; }
+  for (const k in c) { if (k === 'coin') S.coin -= c[k]; else matAdd(k, -c[k]); } while (it.length < 8) it.push(it.length === 5 ? 100 : 0);
   if (Math.random() < enhRate(it)) { it[7] = enhLv(it) + 1; stMax('enh', it[7]); feed('强化成功！+' + it[7], '#7de0ff'); sfx.build(); burst(player.pos.x, 1.6, player.pos.z, 0x7de0ff, 14, 5); if (it[7] >= 10) banner('强化 +' + it[7] + '！', gName(it), 2.4); }
   else { const drop = enhLv(it) >= 10 ? 1 : 0; it[7] = enhLv(it) - drop; feed('强化失败…' + (drop ? '掉回 +' + it[7] : '材料没了'), '#ff9b8a'); sfxNoise(.2, .2, 300); }
   _gTot = null; gearChanged();
@@ -22107,7 +22111,7 @@ const g3Esc = t => String(t).replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;',
 function g3Re() { let st = 0; try { const p = document.querySelector('#bagDetail .bpop'); st = p ? p.scrollTop : 0; } catch (e) { } renderBag(); try { const p = document.querySelector('#bagDetail .bpop'); if (p) p.scrollTop = st; } catch (e) { } }
 // the game's 强化 button with a short two-line label (the long one ran into 脱下 on the phone)
 function g3Enh(it) { const b = enhBtn(it); b.className = 'sbtn ghostb g3eb'; const e = it[7] || 0;
-  if (e < 15) { const c = enhCost(it); b.innerHTML = '<b>强化 +' + e + ' → +' + (e + 1) + '</b><small>成功率 ' + Math.round(enhRate(it) * 100) + '% · 强化石 ' + c.estone + ' · ' + c.coin + ' 币</small>'; }
+  if (e < 15) { const c = enhCost(it); b.innerHTML = '<b>强化 +' + e + ' → +' + (e + 1) + '</b><small>成功率 ' + Math.round(enhRate(it) * 100) + '% · 强化石 ' + c.estone + enhExtra(c) + ' · ' + c.coin + ' 币</small>'; }
   return b; }
 function g3Lines(it, own) {   // the affix lines; own = the worn piece (gets reroll buttons)
   const L = afxLocked(it), c = rerollCost(it), ok = S.coin >= c.coin && matHave('estone') >= c.estone;
@@ -26998,8 +27002,12 @@ drawExtraRadar = (o => function (tx, tz, edgeMark) { o(tx, tz, edgeMark);
     const vr = W / sc * (typeof MAPV !== 'undefined' && MAPV.vr ? MAPV.vr / (W / sc) : 1);
     c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3.5 * k; c.strokeStyle = 'rgba(10,6,12,.85)';
     const txt = (s, x, y, size, col, w) => { c.font = (w || 800) + ' ' + size * k + 'px sans-serif'; c.strokeText(s, x, y); c.fillStyle = col; c.fillText(s, x, y); };
-    if (vr > 1800) { for (let t = 1; t <= TIERS_N; t++) { const C = REGC[t], x = tx(C[0]), y = tz(C[1]) - 24 * k, b = tierBand(t); if (typeof fogSeen === 'function' && !fogSeen(C[0], C[1])) continue; /* the fog writes its own name; raised so it never sits on the waystone name */ if (x < -60 * k || y < -40 * k || x > W + 60 * k || y > W + 40 * k) continue;
-        txt(biomeOf(t).n, x, y - 7 * k, vr > 8000 ? 15 : 18, '#fff2e4', 900); txt('Lv.' + b[0] + '-' + b[1], x, y + 11 * k, 10.5, 'hsl(' + (120 - (t - 1) * 13) + ',85%,72%)', 700); } }
+    /* names like a road map (owner 28 Nov): far out only the continent, then the lands (fogged ones too), close in the places */
+    if (vr > 12000) { txt(CONT_NAME, tx(0), tz(-400), 30, '#fff2e4', 900); }
+    else if (vr > 1800) { for (let t = 1; t <= TIERS_N; t++) { const C = REGC[t], x = tx(C[0]), y = tz(C[1]) - 24 * k, b = tierBand(t), seen = typeof fogSeen !== 'function' || fogSeen(C[0], C[1]);
+        if (x < -80 * k || y < -40 * k || x > W + 80 * k || y > W + 40 * k) continue;
+        txt(biomeOf(t).n, x, y - 7 * k, vr > 6000 ? 15 : 18, seen ? '#fff2e4' : '#e9e4ee', 900);
+        txt(seen ? 'Lv.' + b[0] + '-' + b[1] : T2('未探索', 'Unexplored') + ' · Lv.' + b[0] + '-' + b[1], x, y + 11 * k, 10.5, seen ? 'hsl(' + (120 - (t - 1) * 13) + ',85%,72%)' : '#c9c2d4', 700); } }
     else for (const P of plAll()) { if (typeof fogSeen === 'function' && !fogSeen(P.x, P.z)) continue; const x = tx(P.x), y = tz(P.z); if (x < -60 * k || y < -30 * k || x > W + 60 * k || y > W + 30 * k) continue;
       txt(P.n, x, y, P.cap ? 15 : 12.5, P.cap ? '#fff2e4' : '#e8d8c8', P.cap ? 900 : 700); if (P.cap) txt(biomeOf(P.t).n + ' · Lv.' + tierBand(P.t)[0] + '-' + tierBand(P.t)[1], x, y + 15 * k, 10, 'hsl(' + (120 - (P.t - 1) * 13) + ',85%,72%)', 700); }
     c.textBaseline = 'alphabetic'; } catch (e) { } })(drawExtraRadar);
@@ -28518,6 +28526,17 @@ function fogCloudTex() { if (FOG.ct !== undefined) return FOG.ct; FOG.ct = null;
     for (let n = 0; n < 140; n++) { const x = rnd() * N, y = rnd() * N, r = 14 + rnd() * 46, v = 170 + rnd() * 75 | 0, a = .12 + rnd() * .22;
       for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { const gr = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r); gr.addColorStop(0, 'rgba(' + v + ',' + v + ',' + (v + 8) + ',' + a + ')'); gr.addColorStop(1, 'rgba(' + v + ',' + v + ',' + (v + 8) + ',0)'); g.fillStyle = gr; g.fillRect(x + ox - r, y + oy - r, r * 2, r * 2); } }
     FOG.ct = c; } catch (e) { FOG.ct = null; } return FOG.ct; }
+/* draw the part of the mask under the view; the source rect is clamped to the mask by hand (iPhone Safari misplaces
+   drawImage when the source rect reaches outside the canvas: the cleared spots slid around while zooming — owner 28 Nov) */
+function fogBlit(g, sx, sy, sw, W) { const N = FOG.N, k = W / sw;
+  const x0 = Math.max(0, sx), y0 = Math.max(0, sy), x1 = Math.min(N, sx + sw), y1 = Math.min(N, sy + sw);
+  if (x1 <= x0 || y1 <= y0) { g.clearRect(0, 0, W, W); return; }
+  /* outside the mask = open sea, no fog */
+  if (g.globalCompositeOperation === 'destination-in') { g.save(); g.globalCompositeOperation = 'destination-out';
+    g.fillRect(0, 0, W, (y0 - sy) * k); g.fillRect(0, (y1 - sy) * k, W, W); g.fillRect(0, 0, (x0 - sx) * k, W); g.fillRect((x1 - sx) * k, 0, W, W); g.restore();
+    g.save(); g.beginPath(); g.rect((x0 - sx) * k, (y0 - sy) * k, (x1 - x0) * k, (y1 - y0) * k); g.clip(); }
+  g.drawImage(FOG.cv, x0, y0, x1 - x0, y1 - y0, (x0 - sx) * k, (y0 - sy) * k, (x1 - x0) * k, (y1 - y0) * k);
+  if (g.globalCompositeOperation === 'destination-in') g.restore(); }
 function fogDraw(c, tx, tz, sc, W, k) { fogInit(); if (!FOG.cv) return; const x0 = (0 - tx(0)) / sc, z0 = (0 - tz(0)) / sc, span = W / sc;
   const sx = (x0 + FOG.O) / FOG.C, sy = (z0 + FOG.O) / FOG.C, sw = span / FOG.C;
   // one off-screen layer: the cloud texture (anchored to the world, so it does not slide while dragging), cut by the explored mask
@@ -28527,14 +28546,11 @@ function fogDraw(c, tx, tz, sc, W, k) { fogInit(); if (!FOG.cv) return; const x0
     const pat = g.createPattern(ct, 'repeat'), tile = 1500 * sc / 256;   /* one texture tile = 1.5 km of land */
     try { if (pat.setTransform && typeof DOMMatrix !== 'undefined') pat.setTransform(new DOMMatrix().translateSelf(tx(0), tz(0)).scaleSelf(tile, tile)); } catch (e) { }
     g.fillStyle = pat; g.fillRect(0, 0, W, W);
-    g.globalCompositeOperation = 'destination-in'; g.imageSmoothingEnabled = true; g.drawImage(FOG.cv, sx, sy, sw, sw, 0, 0, W, W); g.globalCompositeOperation = 'source-over';
+    g.globalCompositeOperation = 'destination-in'; g.imageSmoothingEnabled = true; fogBlit(g, sx, sy, sw, W); g.globalCompositeOperation = 'source-over';
     c.save(); c.globalAlpha = .92; c.drawImage(L, 0, 0); c.restore(); }
-  else { c.save(); c.globalAlpha = .85; c.imageSmoothingEnabled = true; c.drawImage(FOG.cv, sx, sy, sw, sw, 0, 0, W, W); c.restore(); }
+  else { c.save(); c.globalAlpha = .85; c.imageSmoothingEnabled = true; fogBlit(c, sx, sy, sw, W); c.restore(); }
   // land names on the fog, only when zoomed out (closer in they sat on top of the waystone names)
-  c.save(); c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3 * k; c.strokeStyle = 'rgba(255,255,255,.75)'; const big = W > 300 * k, far = span > 3200;
-  if (far) for (let t = 1; t <= TIERS_N; t++) { const C = REGC[t]; if (fogSeen(C[0], C[1])) continue; const x = tx(C[0]), y = tz(C[1]) - 24 * k; if (x < -80 * k || y < -40 * k || x > W + 80 * k || y > W + 40 * k) continue;
-    c.font = '900 ' + (big ? 15 : 9) * k + 'px sans-serif'; c.strokeText(biomeOf(t).n, x, y); c.fillStyle = 'rgba(60,56,70,.9)'; c.fillText(biomeOf(t).n, x, y);
-    if (big) { c.font = '700 ' + 9 * k + 'px sans-serif'; c.fillStyle = 'rgba(80,76,90,.8)'; c.fillText(T2('未探索', 'Unexplored'), x, y + 14 * k); } }
+  c.save(); c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3 * k; c.strokeStyle = 'rgba(255,255,255,.75)'; const big = W > 300 * k, far = span > 1800;   /* land / continent names are drawn by z_places for every zoom */
   // zoomed in, in the fog: one line saying which land this is
   if (big && !far) { const mx = x0 + span / 2, mz = z0 + span / 2; if (!fogSeen(mx, mz)) { const t = tierAt(mx, mz), s2 = biomeOf(t).n + ' · ' + T2('未探索', 'Unexplored');
       c.font = '900 ' + 14 * k + 'px sans-serif'; c.strokeText(s2, W / 2, W / 2 - 60 * k); c.fillStyle = 'rgba(60,56,70,.9)'; c.fillText(s2, W / 2, W / 2 - 60 * k); } }
@@ -28688,9 +28704,10 @@ function gbxSkinList() { const old = $('gbxCh'); if (old) old.remove(); const m 
   m.querySelector('.gbxchr button').addEventListener('click', () => m.remove()); m.addEventListener('click', e => { if (e.target === m) m.remove(); }); document.body.appendChild(m); }
 function gskipChip(pt) { const t = document.createElement('label'); t.className = 'gskipt'; t.innerHTML = '<input type="checkbox"' + (GSKIP.on ? ' checked' : '') + '><span>跳过抽奖动画（直接看结果）</span>';
   t.querySelector('input').addEventListener('change', e => gskipSet(e.target.checked)); pt.parentNode.insertBefore(t, pt.nextSibling); }
-renderMall = (o => function () { o.apply(this, arguments);
+renderMall = (o => function () { try { if (GBX[gPool] && gbxClosed(gPool) && !(gPool === 'x9' && GBXS().x9.pend)) gPool = 'main'; } catch (e) { } o.apply(this, arguments);
   try { if (mallTab !== 'gacha') return; const box = $('mallList'), pt = box && box.querySelector('.gpools'); if (!pt) return;
-    GBX_K.slice().reverse().forEach(k => { const b = document.createElement('button'); b.className = 'gpb gbxpb ' + GBX[k].th + (gPool === k ? ' on' : ''); b.innerHTML = gbxIc({ ic: GBX[k].big }) + '<b>' + GBX[k].n.replace('九霄 · ', '九霄') + '</b>' + (GBXS()[k].pend ? '<i class="gbxdot"></i>' : '');
+    /* owner 28 Nov: a finished box leaves the shop for good (xian after its one box, x9 once all seven skins are owned) */
+    GBX_K.filter(k => !gbxClosed(k) || (k === 'x9' && GBXS().x9.pend)).reverse().forEach(k => { const b = document.createElement('button'); b.className = 'gpb gbxpb ' + GBX[k].th + (gPool === k ? ' on' : ''); b.innerHTML = gbxIc({ ic: GBX[k].big }) + '<b>' + GBX[k].n.replace('九霄 · ', '九霄') + '</b>' + (GBXS()[k].pend ? '<i class="gbxdot"></i>' : '');
       b.addEventListener('click', () => { gPool = k; renderMall(); }); pt.insertBefore(b, pt.firstChild); });
     if (GFX_HERO[gPool]) gfxHero(box, gPool);
     if (!GBX[gPool]) { gskipChip(pt); return; }
@@ -29731,34 +29748,56 @@ try { const R0 = renderer.render.bind(renderer);
 // the first frame of a new cutscene starts the camera at the right spot
 const _cineStart0 = cineStart; cineStart = function (k) { _cpos = null; return _cineStart0(k); };
 try { const st = document.createElement('style'); st.textContent = 'body.cineOn #hud,body.cineOn #storyTrk,body.cineOn #feed,body.cineOn #staRing,body.cineOn #banner{visibility:hidden}'; document.head.appendChild(st); } catch (e) { }
-/* ============ 合成 at the island workbench (owner 28 Nov item 8) ============
-   Owner's answers: at the workbench as a new 「合成」 page; slightly costly (inputs worth about 1.2× the output by the 晶石
-   PRICE RULE, so crafting is never a way to make 晶石 / coins); it TAKES TIME (real time, keeps running while you are away).
-   Which recipes was left to Claude:
-   - 基础：石头 → 石块 / 铁片, 木头 → 藤条, 火药 → 电子元件
-   - 升级材料（装备强化 / 洗练、武器升级）：铁片 → 精钢锭 → 强化石；精钢锭 → 腐化晶体 → 首领之心；电子元件 → 变异血清 → 终焉核心
-   - 区域材料（武器升级每 5 级要的那一种）：3 个低一区的 → 1 个高一区的 + 余烬币, so leftovers from earlier lands help later
-   NOT craftable on purpose: 图纸残页 / 蓝图 (the owner wants the blueprint draw hard), 首领印记 (boss only), 幸运符 / 抵消石 (hard to get by his rule),
-   遗物币 / 深渊币 / 晶石.
-   Two crafting slots; each recipe has a time per piece; finished pieces wait in the slot until 领取 at the workbench.
-   Saved as r.craft [{r, n, t0, d}]. */
+/* ============ 合成 2.0 at the island workbench (owner 28 Nov item 8, second round) ============
+   Owner: like other games — two or three DIFFERENT things make one new thing, no coins; the things you can craft are NEW items
+   that never drop; 2nd-grade items combine with others into 3rd / 4th grade; only 首领印记 may be merged low → high (5 → 1).
+   No failure, only waiting; recipes appear by level. The crafted parts are needed at the high end of weapon / gear upgrades
+   and for defence towers / sturdy buildings (owner's choice), see CFU below.
+   Tree:  二级  加固木料 (木头+藤条) · 水泥块 (石头+石块) · 铆钉 (铁片+石头) · 线路板 (电子元件+铁片) · 火药包 (火药+藤条+铁片) · 鞣制皮革 (腐肉块+藤条)
+          三级  复合钢板 (精钢锭+铆钉+水泥块) · 精密机芯 (线路板+精钢锭+铆钉) · 战术护甲片 (鞣制皮革+复合钢板+剧毒腺体/重型装甲板)
+          四级  晶能核心 (精密机芯+腐化晶体+终焉核心) · 首领合金 (复合钢板+首领之心+首领精华)
+          印记  5 × 一区首领印记 → 1 × 二区 … (the boss seals for weapon breakthroughs) */
 const CRF_SLOTS = 2, CRF_MAX = 20;
+const CF = {
+  cf_beam:   ['加固木料', 1, '用藤条把木头捆扎、压实的结实木料。', '近战武器（斧）Lv.10 起升级；石地基。'],
+  cf_cement: ['水泥块', 1, '石头和石块磨碎、加水压成的砖块。', '镐 Lv.10 起升级；石地基、铁墙。'],
+  cf_rivet:  ['铆钉', 1, '用石头当模子打出来的一把铁铆钉。', '手枪 / 武士刀 Lv.10 起升级；铁墙、铁栅栏。'],
+  cf_board:  ['线路板', 2, '把电子元件焊在铁片底板上的电路板。', '步枪 / 狙击枪 Lv.10 起升级。'],
+  cf_charge: ['火药包', 2, '用藤条捆好、铁皮包着的一包火药。', '霰弹枪 Lv.10 起升级。'],
+  cf_hide:   ['鞣制皮革', 1, '腐肉里剥出的皮，用藤条汁鞣过，又软又韧。', '武士刀 Lv.10 起升级。'],
+  cf_alloy:  ['复合钢板', 3, '精钢、铆钉和水泥夹层压成的厚板。', '近战武器 Lv.20 起升级；装备强化 +10 起。'],
+  cf_gear:   ['精密机芯', 3, '线路板、齿轮和精钢做成的一块机芯。', '枪械 Lv.20 起升级；炮塔升级 Lv.3 起。'],
+  cf_armor:  ['战术护甲片', 3, '皮革衬底加复合钢板的护甲片，外面涂了怪物的分泌物。', '装备强化 +12 起。'],
+  cf_pcore:  ['晶能核心', 4, '机芯里嵌着腐化晶体和终焉核心，发着光。', '武器 Lv.30 / 35 / 40 / 45 大突破；炮塔升级 Lv.7 起；装备强化 +14 起。'],
+  cf_bossal: ['首领合金', 4, '用首领之心熔炼出来的暗金合金，摸上去是热的。', '武器 Lv.40 / 45 / 49 大突破。']
+};
 const CRF = [
-  // id, output, out n, inputs {k:n}, coins, player level, seconds per piece, group
-  { id: 'rock', o: 'rock', on: 1, i: { stone: 5 }, c: 0, lv: 1, s: 20, g: 0 },
-  { id: 'vine', o: 'vine', on: 1, i: { wood: 4 }, c: 0, lv: 1, s: 20, g: 0 },
-  { id: 'metal', o: 'metal', on: 1, i: { stone: 4 }, c: 0, lv: 1, s: 15, g: 0 },
-  { id: 'circuit', o: 'circuit', on: 1, i: { powder: 3 }, c: 0, lv: 5, s: 45, g: 0 },
-  { id: 'steel', o: 'steel', on: 1, i: { metal: 30 }, c: 20, lv: 8, s: 90, g: 1 },
-  { id: 'estone', o: 'estone', on: 1, i: { steel: 1 }, c: 0, lv: 10, s: 60, g: 1 },
-  { id: 'serum', o: 'serum', on: 1, i: { circuit: 6 }, c: 0, lv: 12, s: 120, g: 1 },
-  { id: 'crystal', o: 'crystal', on: 1, i: { steel: 9 }, c: 0, lv: 18, s: 300, g: 1 },
-  { id: 'core', o: 'core', on: 1, i: { serum: 12 }, c: 120, lv: 22, s: 360, g: 1 },
-  { id: 'heart', o: 'heart', on: 1, i: { crystal: 2 }, c: 0, lv: 25, s: 300, g: 1 }
+  // id, output, out n, inputs {k:n}, player level, seconds per piece, group
+  { id: 'cf_beam', o: 'cf_beam', on: 1, i: { wood: 6, vine: 2 }, lv: 3, s: 20, g: 0 },
+  { id: 'cf_cement', o: 'cf_cement', on: 1, i: { stone: 6, rock: 2 }, lv: 3, s: 20, g: 0 },
+  { id: 'cf_rivet', o: 'cf_rivet', on: 2, i: { metal: 5, stone: 3 }, lv: 4, s: 25, g: 0 },
+  { id: 'cf_hide', o: 'cf_hide', on: 1, i: { flesh: 6, vine: 2 }, lv: 6, s: 30, g: 0 },
+  { id: 'cf_board', o: 'cf_board', on: 1, i: { circuit: 3, metal: 4 }, lv: 8, s: 40, g: 0 },
+  { id: 'cf_charge', o: 'cf_charge', on: 1, i: { powder: 3, vine: 2, metal: 2 }, lv: 8, s: 40, g: 0 },
+  { id: 'cf_alloy', o: 'cf_alloy', on: 1, i: { steel: 1, cf_rivet: 2, cf_cement: 1 }, lv: 15, s: 120, g: 1 },
+  { id: 'cf_gear', o: 'cf_gear', on: 1, i: { cf_board: 2, steel: 1, cf_rivet: 2 }, lv: 15, s: 120, g: 1 },
+  { id: 'cf_armor', o: 'cf_armor', on: 1, i: { cf_hide: 2, cf_alloy: 1, venom: 1 }, lv: 22, s: 180, g: 1 },
+  { id: 'cf_armor2', o: 'cf_armor', on: 1, i: { cf_hide: 2, cf_alloy: 1, plate: 1 }, lv: 22, s: 180, g: 1 },
+  { id: 'cf_pcore', o: 'cf_pcore', on: 1, i: { cf_gear: 1, crystal: 1, core: 1 }, lv: 28, s: 300, g: 2 },
+  { id: 'cf_bossal', o: 'cf_bossal', on: 1, i: { cf_alloy: 2, heart: 1, bess3: 2 }, lv: 38, s: 360, g: 2 }
 ];
-// region materials zs1 → zs2 … zs9 → zs10 (each land's zombie material; weapon upgrades need one per 5 levels)
-for (let i = 1; i < 10; i++) CRF.push({ id: 'zs' + (i + 1), o: 'zs' + (i + 1), on: 1, i: { ['zs' + i]: 3 }, c: 20 * (i + 1), lv: i * 5, s: 60 + 30 * i, g: 2 });
-const CRF_G = ['基础材料', '升级材料', '区域材料（武器升级）'];
+// boss seals: 5 of one land's seal → 1 of the next land's (the only merge of a dropped thing, owner's wish)
+for (let i = 1; i < 10; i++) CRF.push({ id: 'seal' + (i + 1), o: 'seal' + (i + 1), on: 1, i: { ['seal' + i]: 5 }, lv: i * 5 + 5, s: 300, g: 3 });
+CRF.forEach(R => R.c = 0);
+const CRF_G = ['二级材料', '三级材料', '四级材料', '首领印记（5 合 1）'];
+// the recipes before 28 Nov (only used to give back what was still in a slot of an old save)
+const CRF_OLD = { rock: [{ stone: 5 }, 'rock', 1], vine: [{ wood: 4 }, 'vine', 1], metal: [{ stone: 4 }, 'metal', 1], circuit: [{ powder: 3 }, 'circuit', 1], steel: [{ metal: 30 }, 'steel', 1, 20],
+  estone: [{ steel: 1 }, 'estone', 1], serum: [{ circuit: 6 }, 'serum', 1], crystal: [{ steel: 9 }, 'crystal', 1], core: [{ serum: 12 }, 'core', 1, 120], heart: [{ crystal: 2 }, 'heart', 1] };
+for (let i = 1; i < 10; i++) CRF_OLD['zs' + (i + 1)] = [{ ['zs' + i]: 3 }, 'zs' + (i + 1), 1, 20 * (i + 1)];
+// the new items
+for (const k in CF) { const [n, r, d, use] = CF[k];
+  ITEMS[k] = { n, r, cat: 'mat', d, use, src: '只能在海岛工作台合成（不会掉落）。' };
+  MAT[k] = { n, c: ['#c9955c', '#7fe06a', '#5aa9ff', '#c28bff', '#ffc94a'][r] || '#ccc', r }; }
 S.craft = S.craft || [];
 const crfR = id => CRF.find(r => r.id === id);
 const crfNow = () => Date.now();
@@ -29781,7 +29820,12 @@ function crfCancel(i) { const q = S.craft[i]; if (!q) return; const R = crfR(q.r
   if (R) { if (k > 0) matAdd(R.o, k * R.on); for (const m in R.i) matAdd(m, R.i[m] * back); S.coin += R.c * back; }
   S.craft.splice(i, 1); feed('已取消，没做的材料退回了', '#c1a597'); refreshHud(); saveGame(); }
 shopSave = (o => function () { const r = o.apply(this, arguments); try { r.craft = S.craft; } catch (e) { } return r; })(shopSave);
-shopLoad = (o => function (d) { o.apply(this, arguments); try { const v = d && d.sh && d.sh.craft; S.craft = Array.isArray(v) ? v.filter(q => q && crfR(q.r) && q.n > 0).slice(0, CRF_SLOTS) : []; } catch (e) { S.craft = []; } })(shopLoad);
+shopLoad = (o => function (d) { o.apply(this, arguments); try { const v = d && d.sh && d.sh.craft; S.craft = [];
+    (Array.isArray(v) ? v : []).forEach(q => { if (!q || !(q.n > 0)) return;
+      if (crfR(q.r)) { if (S.craft.length < CRF_SLOTS) S.craft.push(q); return; }
+      /* a slot from the old recipes: finished pieces + the materials of the rest go back to the bag */
+      const O = CRF_OLD[q.r]; if (!O) return; const done = Math.min(q.n, Math.floor((Date.now() - q.t0) / Math.max(1, q.d * 1000 / q.n))), back = q.n - done;
+      if (done > 0) matAdd(O[1], done * O[2]); for (const m in O[0]) matAdd(m, O[0][m] * back); if (O[3]) S.coin += O[3] * back; }); } catch (e) { S.craft = []; } })(shopLoad);
 // a line in the feed when something finishes (once per slot)
 setInterval(() => { try { if (!S.started) return; for (const q of S.craft) { const R = crfR(q.r); if (R && !q.told && crfDoneN(q) >= q.n) { q.told = 1; feed('合成好了：' + mkName(R.o) + ' ×' + q.n * R.on + ' · 回工作台领取', '#ffd27a'); } }
     if ($('bench') && $('bench').classList.contains('show') && benchTab === 'mix') crfPaintSlots(); } catch (e) { } }, 1000);
@@ -29797,7 +29841,7 @@ function crfPaintSlots() { const box = $('crfSlots'); if (!box) return; box.inne
     box.appendChild(d); } }
 const CRF_PICK = {};
 function crfPage(box) {
-  const t = document.createElement('div'); t.className = 'snote'; t.textContent = '把用不完的低级材料合成高级材料。要等时间（离开游戏也会继续），做好后回这里领取。'; box.appendChild(t);
+  const t = document.createElement('div'); t.className = 'snote'; t.textContent = '两三种材料合成一种新材料（只能在这里做，不会掉落），武器和装备的高级升级、炮塔和结实的建筑都要用。要等时间（离开游戏也会继续），做好后回这里领取。'; box.appendChild(t);
   const sl = document.createElement('div'); sl.id = 'crfSlots'; box.appendChild(sl); crfPaintSlots();
   CRF_G.forEach((gn, g) => { const h = document.createElement('div'); h.className = 'crfgh'; h.textContent = gn; box.appendChild(h);
     CRF.filter(R => R.g === g).forEach(R => { const lock = S.level < R.lv, mx = crfMaxN(R); let n = Math.max(1, Math.min(CRF_PICK[R.id] || 1, Math.max(1, mx)));
@@ -29829,7 +29873,7 @@ try { const st = document.createElement('style'); st.textContent =
 /* ---- knock-on: item notes say they can be crafted, 老陈 mentions it once, the price rule is checked ---- */
 try { for (const R of CRF) { const I = ITEMS[R.o]; if (I && typeof I.src === 'string' && I.src.indexOf('工作台合成') < 0) I.src += ' · 海岛工作台合成（Lv.' + R.lv + '）'; } } catch (e) { }
 petsTick = (o => function (dt) { const r = o(dt); try { if (S.started && S.isl && S.level >= 5 && !S.crfTold && !S.paused && !S.dead) { S.crfTold = 1;
-      storyTalk([['老陈', '工作台我加了个「合成」：用不完的石头、铁片、低级区域材料，可以慢慢合成精钢锭、强化石这些好东西。放进去就行，过一阵回来领。']]); } } catch (e) { } return r; })(petsTick);
+      storyTalk([['老陈', '工作台我加了个「合成」：木头加藤条压成加固木料，石头加石块做水泥块……这些合成材料外面捡不到，往后武器升级、造炮塔都要用。放进去就行，过一阵回来领。']]); } } catch (e) { } return r; })(petsTick);
 shopSave = (o => function () { const r = o.apply(this, arguments); try { r.crfT = S.crfTold | 0; } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o.apply(this, arguments); try { S.crfTold = (d && d.sh && d.sh.crfT) | 0; } catch (e) { } })(shopLoad);
 // PRICE RULE: inputs (by 晶石 value, coins ÷ 20) must be worth at least 1.15 × the output, so crafting never makes value
@@ -29837,6 +29881,46 @@ try { const G = econGem(); for (const R of CRF) { if (G[R.o] == null) continue; 
     if (ok && v < G[R.o] * R.on * 1.15) ECON.bad.push('合成 ' + R.id + ' 原料 ' + v.toFixed(1) + ' 晶石 < 1.15 × 成品 ' + (G[R.o] * R.on).toFixed(1)); }
   for (const R of CRF) { if (SELL_PRICE[R.o] == null) continue; let s = 0; for (const k in R.i) s += (SELL_PRICE[k] || 0) * R.i[k]; if (SELL_PRICE[R.o] * R.on > s * 1.6 + R.c && econGem()[R.o] == null) ECON.bad.push('合成 ' + R.id + ' 卖成品比卖原料多太多'); }
   if (ECON.bad.length) console.warn('ECON craft', ECON.bad.join('\n')); } catch (e) { }
+/* ---- models + icons for the crafted parts (renderIcons already ran in a5_weapons.js, so these get their own shots) ---- */
+(() => { try {
+  const L = (c, e) => _L(c, e), B = (g, w, h, d, m, x, y, z) => box(w, h, d, m, x, y, z, g);
+  const CYL = (g, r, h, m, x, y, z, rx, rz, seg) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg || 8), m); o.position.set(x, y, z); o.rotation.set(rx || 0, 0, rz || 0); g.add(o); return o; };
+  const M = {
+    cf_beam(g) { const w = L(0xb07a48), v = L(0x6a9a3a); for (let i = 0; i < 3; i++) B(g, 1.1, .18, .2, w, 0, (i - 1) * .2, 0); for (const x of [-.35, .35]) B(g, .08, .7, .26, v, x, 0, 0); },
+    cf_cement(g) { const c = L(0x9a968e), d = L(0x6e6a64); B(g, .9, .5, .6, c, 0, 0, 0); B(g, .92, .04, .62, d, 0, .05, 0); B(g, .04, .52, .62, d, .12, 0, 0); },
+    cf_rivet(g) { const m = L(0xb8c4d0), h = L(0x8a96a2); for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2, x = Math.cos(a) * .3, z = Math.sin(a) * .3; CYL(g, .06, .5, m, x, -.05, z); CYL(g, .13, .08, h, x, .22, z); } },
+    cf_board(g) { const b = L(0x2a7a4a), c = L(0x1a1a1a), y = L(0xffcc44, 0xaa7700); B(g, 1, .06, .7, b, 0, 0, 0); B(g, .3, .08, .25, c, -.2, .07, -.1); B(g, .2, .08, .18, c, .25, .07, .15); for (let i = 0; i < 6; i++) B(g, .5, .02, .03, y, .05, .05, -.28 + i * .11); },
+    cf_charge(g) { const r = L(0xb83a2a), m = L(0x8a8a8a), v = L(0x6a9a3a); for (let i = 0; i < 3; i++) CYL(g, .15, .8, r, (i - 1) * .3, 0, 0, Math.PI / 2, 0); B(g, .95, .12, .34, v, 0, 0, 0); CYL(g, .03, .4, m, .5, .2, 0, 0, .8); },
+    cf_hide(g) { const h = L(0x8a5a3a), d = L(0x6a4028); B(g, .9, .08, .7, h, 0, 0, 0); const f = B(g, .9, .08, .4, d, 0, .1, -.15); f.rotation.x = .5; },
+    cf_alloy(g) { const a = L(0x7a8a9e), b = L(0x5a6474), r = L(0xc0c8d0); B(g, 1, .14, .7, a, 0, -.12, 0); B(g, .94, .1, .64, b, 0, .01, 0); B(g, 1, .14, .7, a, 0, .14, 0); for (const x of [-.4, .4]) for (const z of [-.25, .25]) CYL(g, .05, .06, r, x, .23, z); },
+    cf_gear(g) { const m = L(0xb0b8c4), d = L(0x3a6a9a, 0x1a3a6a); CYL(g, .4, .14, m, 0, 0, 0, Math.PI / 2, 0, 12); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, t = B(g, .14, .14, .14, m, Math.cos(a) * .46, Math.sin(a) * .46, 0); t.rotation.z = a; } CYL(g, .16, .2, d, 0, 0, 0, Math.PI / 2, 0, 10); },
+    cf_armor(g) { const s = L(0x4a5a4a), e = L(0x6dff7a, 0x2a8a3a); const p = B(g, .8, .9, .12, s, 0, 0, 0); for (let i = 0; i < 3; i++) B(g, .7, .05, .14, L(0x6a7a6a), 0, -.25 + i * .25, .02); B(g, .5, .04, .15, e, 0, .38, .02); },
+    cf_pcore(g) { const f = L(0x8a96a2), c = L(0xc28bff, 0x8a3aff); _gem(g, .32, 0xc28bff, 0, 0, 0, 1.5, 0, 0x8a3aff); for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + .4, b = B(g, .08, .9, .08, f, Math.cos(a) * .36, 0, Math.sin(a) * .36); } CYL(g, .42, .08, f, 0, .46, 0); CYL(g, .42, .08, f, 0, -.46, 0); },
+    cf_bossal(g) { const a = L(0xb8902a, 0x5a3a08), r = L(0xff5a2a, 0xff3a0a); const t = B(g, 1, .32, .5, a, 0, 0, 0); B(g, .8, .06, .36, L(0xd8b04a, 0x6a4a10), 0, .19, 0); B(g, .5, .04, .04, r, 0, .23, 0); }
+  };
+  Object.assign(IMODEL, M); if (typeof IMODEL2 !== 'undefined') Object.assign(IMODEL2, M);
+  /* photograph them like renderIcons does */
+  const c = document.createElement('canvas'); const R = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  R.setPixelRatio(1); if (R.setClearColor) R.setClearColor(0x000000, 0);
+  const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xffd8c0, 0x3a2a48, 1.0));
+  const key = new THREE.DirectionalLight(0xffb888, 1.05); key.position.set(-2, 3, 3); sc.add(key); const fill = new THREE.DirectionalLight(0x9aa0e0, .45); fill.position.set(3, 1, -1); sc.add(fill);
+  const cam = new THREE.PerspectiveCamera(28, 1, .1, 100); R.setSize(160, 160, false);
+  for (const k in M) { const obj = buildItem(k), holder = new THREE.Group(); holder.add(obj); sc.add(holder); holder.rotation.set(.35, -.55, 0); holder.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(holder), ctr = new THREE.Vector3(), size = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(size); holder.position.sub(ctr);
+    const tf = Math.tan(cam.fov * Math.PI / 360), rad = Math.max(size.x, size.y) * .5 * 1.12, dist = rad / tf + size.z * .5;
+    cam.position.set(0, 0, dist); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix(); R.render(sc, cam); ICON_URL[k] = R.domElement.toDataURL('image/png'); sc.remove(holder); }
+  try { R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); } catch (e) { }
+} catch (e) { } })();
+/* ---- where the crafted parts are needed (owner: high-end weapon / gear upgrades, defence towers, sturdy buildings) ---- */
+const CFU_W = { pistol: 'cf_rivet', rifle: 'cf_board', sniper: 'cf_board', shotgun: 'cf_charge', axe: 'cf_beam', pick: 'cf_cement', blade: 'cf_hide' };
+const CFU_GUN = { pistol: 1, rifle: 1, sniper: 1, shotgun: 1 };
+(() => { try { for (const id in WUP) { const A = WUP[id]; for (let L = 10; L < A.length; L++) { const o = A[L]; if (!o) continue; const big = wBreak(L), add = (k, n) => { if (n > 0) o[k] = (o[k] || 0) + n; };
+      add(CFU_W[id] || 'cf_rivet', (1 + Math.floor((L - 10) / 10)) * (big ? 2 : 1));
+      if (L >= 20) add(CFU_GUN[id] ? 'cf_gear' : 'cf_alloy', big ? 2 : 1);
+      if (big && L >= 30) add('cf_pcore', 1);
+      if (big && L >= 40) add('cf_bossal', 1); } } } catch (e) { console.warn('cfu', e); } })();
+tgCost = (o => function (k) { const c = o(k); try { const L = tgLv(k); if (L >= 3) c.cf_gear = Math.ceil(L / 3); if (L >= 7) c.cf_pcore = L - 6; } catch (e) { } return c; })(tgCost);
+try { BT.sfnd.cost = Object.assign({}, BT.sfnd.cost, { cf_cement: 1 }); BT.iwall.cost = Object.assign({}, BT.iwall.cost, { cf_cement: 1, cf_rivet: 1 }); BT.gate.cost = Object.assign({}, BT.gate.cost, { cf_rivet: 1 }); } catch (e) { }
 /* ============ 切换角色 3 (owner 28 Nov item 9: still slow, a red screen on the iPhone, why reload at all?) ============
    Why the page still reloads: the whole world in memory (island builds, terrain, bag, quests, zombies, dungeon, network room…)
    belongs to the character that is playing; swapping it in place risks one character's things leaking into another.
@@ -31026,4 +31110,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795863079').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795871251').catch(()=>{});</script></body></html>
