@@ -31039,6 +31039,305 @@ zSpecialTick = (o => function (dt) { o(dt); if (S.dun && DUN.id === UG_ID) try {
 dunTrk = (o => function () { if (S.dun && DUN.id === UG_ID) { const e = $('dunObj'); if (!e || !DUN.st) return; e.style.display = ''; const st = DUN.st;
     const h = '<b>地洞 · ' + ((UGD.cave && lmName(UGD.cave)) || '') + '</b><span>▸ ' + (st.won ? '回到入口，顺着绳子爬上去' : st.bossOn ? '打倒「' + ((UG_BOSS[(UGD.cave && UGD.cave.t) || 1] || [''])[0]) + '」' : '往深处走，找到洞底的首领') + '</span>'; if (e.innerHTML !== h) e.innerHTML = h; return; } return o(); })(dunTrk);
 dunGuide = (o => function () { if (S.dun && DUN.id === UG_ID) return; return o(); })(dunGuide);
+/* ============ 主线加长 + 支线故事 (owner 29 Nov item 17: 每章加步骤、每区加支线；用上新做的地方；玩法要多样，让玩家有东西玩) ============
+   1. NEW OBJECTIVE KINDS (story steps AND village quests, `S5_K`):
+      clue   {place, n, lines}  find n glowing clues inside a fixed place (S5.clue meshes at the place's own spots; each clue says a line)
+      pboss  {place}            defeat the FIXED boss of that place (小首领 / 大首领 from z_places2; seen as a new S.lairCd 'P…' entry)
+      defend {place, n}         stay inside the place for n seconds while waves come (ring on the ground, at most 10 of its zombies alive)
+      escort {place, who, look} a survivor waits inside the place; walk up to him, he follows you to the nearest village of that land
+                                (zombies next to him hurt him; at 0 he runs back to the place); every 22 s an ambush of 3
+      ug     {place}            clear the 地洞 under that cave (a new S.lairCd 'U…' entry = its boss died)
+   2. MAIN STORY: chapters 2-10 get 5-6 new steps each (`S5_INS`), ~12-14 steps a chapter, through the new places.
+      Old saves in the middle of a chapter keep the same step (index re-mapped by object, storySave a[6] = 1).
+   3. SIDE STORIES (支线): one chain of 4-5 quests per land (two in 铁锈城), given by a villager of that land (`S5_SIDE`), registered as
+      ordinary village quests (pre = the previous one, lv gate), so they show on the board / task book / tracker like any other.
+   A step / quest whose place could not be placed on the map is skipped (story) or hidden (quests). */
+const S5_K = { clue: 1, pboss: 1, defend: 1, escort: 1, ug: 1 };
+const S5 = { clue: new Map(), esc: null, def: null, cd: null, t: 0, t2: 0, ring: null, warn: {} };
+const s5L = name => { try { return lmFixed().find(L => L.name === name) || null; } catch (e) { return null; } };
+const s5Land = name => { const L = s5L(name); return L ? L.t || tierAt(L.x, L.z) : 1; };
+function s5To(o) { if (o._to) return o._to; const L = s5L(o.place); if (!L) return null; let best = null, bd = 1e9;
+  for (const V of vil3All()) { if (V.t !== (L.t || tierAt(L.x, L.z))) continue; const d = Math.hypot(V.x - L.x, V.z - L.z); if (d < bd) { bd = d; best = V; } }
+  if (best) o._to = { x: best.x, z: best.z, r: (best.R || 30) + 8, n: best.name }; return o._to || null; }
+const S5_ESC = { m: { sex: 'm', age: 'adult', hat: 'cap', top: 0x5a6a7a, bottom: 0x3a3028 }, f: { sex: 'f', age: 'adult', hat: 'scarf', top: 0x8a5a6a, bottom: 0x3a3028 } };
+
+/* ---- the objective text (both tracker and quest cards) ---- */
+function s5Txt(o) { const L = s5L(o.place), B = L && L.P ? L.P.n : '首领';
+  switch (o.k) { case 'clue': return '在「' + o.place + '」找到 ' + (o.n || 1) + ' 条线索';
+    case 'pboss': return '打倒「' + o.place + '」的' + B;
+    case 'defend': return '守住「' + o.place + '」' + (o.n || 30) + ' 秒';
+    case 'escort': { const T = s5To(o); return '把' + (o.who || '幸存者') + '从「' + o.place + '」护送到' + (T ? '「' + T.n + '」' : '最近的村子'); }
+    case 'ug': return '下到「' + o.place + '」的地洞，打倒洞底的首领'; } return ''; }
+vqNeedTxt = (o => function (q) { if (q && q.need && S5_K[q.need.k]) return s5Txt(q.need); return o.apply(this, arguments); })(vqNeedTxt);
+
+/* ---- what is active right now ---- */
+function s5Story() { try { if (stDone() || stLocked() || S.story.seen !== S.story.c) return null; const st = stStep(); return st && S5_K[st.k] ? st : null; } catch (e) { return null; } }
+function s5Objs() { const out = []; const st = s5Story(); if (st) out.push({ key: 's' + S.story.c + '_' + S.story.s, o: st, p: S.story.p, story: true });
+  try { const s = vqS(); for (const id in s.a) { const q = VQ.by[id]; if (q && S5_K[q.need.k] && !vqReady(q)) out.push({ key: 'q' + id, o: q.need, p: s.a[id] || 0, q }); } } catch (e) { }
+  return out; }
+// progress one objective
+function s5Prog(A, n) { n = n || 1;
+  if (A.story) { const st = stStep(); if (st !== A.o) return; S.story.p = Math.min(st.n || 1, S.story.p + n); if (S.story.p >= (st.n || 1)) stAdvance(); else stTrk(); return; }
+  const s = vqS(), q = A.q; if (!(q.id in s.a)) return; s.a[q.id] = Math.min(q.need.n || 1, (s.a[q.id] || 0) + n);
+  if (vqReady(q)) { feed('任务「' + q.t + '」完成了，回去找' + (NPC_BY[q.npc] ? NPC_BY[q.npc].n : '任务板'), '#9fe8a0'); saveGame(); } vqTrk(); }
+// a world event (boss of a place / a 地洞 cleared)
+function s5Ev(k, place) { for (const A of s5Objs()) if (A.o.k === k && A.o.place === place) s5Prog(A, 1); }
+
+/* ---- clues ---- */
+function s5ClueMake(id, x, z, A, i) { const g = new THREE.Group(), y = (typeof hillH === 'function' ? hillH(x, z) : 0) + (A.o._lift || 0);
+  const paper = new THREE.Mesh(new THREE.BoxGeometry(.42, .05, .3), new THREE.MeshBasicMaterial({ color: 0xfff1c8 })); paper.position.y = .55; paper.rotation.z = .2; g.add(paper);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,235,160,1)', 'rgba(255,190,60,0)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); sp.scale.set(1.8, 1.8, 1); sp.position.y = .6; g.add(sp);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 6, 6, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: .35, depthWrite: false, blending: THREE.AdditiveBlending })); beam.position.y = 3.4; g.add(beam);
+  g.position.set(x, y, z); scene.add(g); S5.clue.set(id, { g, paper, x, z, key: A.key, i, place: A.o.place, line: A.o.lines && A.o.lines[i], n: A.o.n || 1, y }); }
+function s5ClueDrop(id) { const c = S5.clue.get(id); if (!c) return; scene.remove(c.g); try { memFree(c.g); } catch (e) { } S5.clue.delete(id); }
+function s5ClueTick() { const want = new Set();
+  if (!S.isl && !S.dun) for (const A of s5Objs()) { if (A.o.k !== 'clue') continue; const L = s5L(A.o.place); if (!L) continue; const R = LMB.get(L.id); if (!R) continue;
+    A.o._lift = R.lift || 0; const n = A.o.n || 1, mask = (S.s5c && S.s5c[A.key]) || 0, sp = (R.spots || []).concat(R.bossAt ? [R.bossAt] : []); if (!sp.length) sp.push([0, 0]);
+    for (let i = 0; i < n; i++) { if (mask & (1 << i)) continue; const id = A.key + ':' + i; want.add(id); if (S5.clue.has(id)) continue;
+      const s0 = sp[(i * 3 + 1) % sp.length], [x, z] = lmWorld(L, s0[0] + (i % 2 ? .9 : -.9), s0[1] + .7); s5ClueMake(id, x, z, A, i); } }
+  for (const id of [...S5.clue.keys()]) if (!want.has(id)) s5ClueDrop(id); }
+function s5CluePick() { if (S.dead || S.isl || S.dun) return; const t = performance.now() / 1000;
+  for (const [id, c] of S5.clue) { c.paper.rotation.y = t * 1.6; c.g.position.y = c.y + Math.sin(t * 2.2 + c.i) * .12;
+    if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > 1.8) continue;
+    S.s5c = S.s5c || {}; S.s5c[c.key] = (S.s5c[c.key] || 0) | (1 << c.i); s5ClueDrop(id);
+    const A = s5Objs().find(a => a.key === c.key); const got = A ? Math.min(c.n, A.p + 1) : 0;
+    feed('找到线索（' + got + '/' + c.n + '）', '#ffd27a'); try { sfxTone(880, 1320, .25, .07, 'triangle'); sfxTone(1320, 1760, .3, .05, 'sine', { delay: .1 }); } catch (e) { }
+    if (c.line) storyTalk([c.line]); if (A) s5Prog(A, 1); return; } }
+
+/* ---- defend ---- */
+function s5DefTick(dt) { const A = s5Objs().find(a => a.o.k === 'defend'); const L = A && s5L(A.o.place);
+  if (!A || !L || S.isl || S.dun || S.dead) { if (S5.ring) S5.ring.visible = false; if (S5.def && (!A || S5.def.key !== A.key)) S5.def = null; return; }
+  const rr = L.R * .8, d = Math.hypot(player.pos.x - L.x, player.pos.z - L.z);
+  if (!S5.ring) { const g = new THREE.RingGeometry(.97, 1, 64); g.rotateX(-Math.PI / 2); S5.ring = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xff9a3a, transparent: true, opacity: .55, depthWrite: false, side: THREE.DoubleSide })); scene.add(S5.ring); }
+  S5.ring.visible = d < 200; S5.ring.position.set(L.x, (typeof hillH === 'function' ? hillH(L.x, L.z) : 0) + .15, L.z); S5.ring.scale.set(rr, 1, rr);
+  if (!S5.def || S5.def.key !== A.key) S5.def = { key: A.key, acc: 0, wave: 2, zs: [], in: false };
+  const D = S5.def, inside = d < rr;
+  if (inside && !D.in) { D.in = true; banner('守住「' + A.o.place + '」', '待在圈里，坚持 ' + ((A.o.n || 30) - Math.floor(A.p)) + ' 秒', 2.4); }
+  if (!inside && D.in) { D.in = false; feed('离开了守卫范围，计时暂停', '#ff9b8a'); }
+  if (!inside) return;
+  D.acc += dt; D.wave -= dt; D.zs = D.zs.filter(z => !z.dead && zombies.indexOf(z) >= 0);
+  if (D.wave <= 0 && D.zs.length < 10) { D.wave = 7; const t = L.t || tierAt(L.x, L.z), rz = typeof RZ !== 'undefined' && RZ[t] && ZT[RZ[t]] ? RZ[t] : 'runner', pool = ['walker', 'runner', rz, 'brute'], m = 3 + Math.min(3, Math.floor(A.p / 15));
+    for (let k = 0; k < m; k++) { const a = Math.random() * 6.283, r = rr + 14 + Math.random() * 10; try { const z = spawnZombie(pool[k % pool.length], L.x + Math.cos(a) * r, L.z + Math.sin(a) * r); if (z) { z.chasing = true; z.aggro = 60; D.zs.push(z); } } catch (e) { } } }
+  if (D.acc >= 1) { const n = Math.floor(D.acc); D.acc -= n; s5Prog(A, n); } }
+
+/* ---- escort ---- */
+function s5EscDrop() { const E = S5.esc; if (!E) return; if (E.vv) { scene.remove(E.vv.h.g); try { memFree(E.vv.h.g); } catch (e) { } } S5.esc = null; }
+function s5EscTick(dt) { const A = s5Objs().find(a => a.o.k === 'escort'); const L = A && s5L(A.o.place);
+  if (!A || !L || S.isl || S.dun || S.dead) { if (S5.esc && (!A || S.isl || S.dun || S5.esc.key !== (A && A.key))) s5EscDrop(); return; }
+  let E = S5.esc; if (E && E.key !== A.key) { s5EscDrop(); E = null; }
+  if (!E) { if (Math.hypot(player.pos.x - L.x, player.pos.z - L.z) > 140) return; const R = LMB.get(L.id); if (!R) return;
+    const sp = (R.spots && R.spots[2]) || R.bossAt || [0, 0], [x, z] = lmWorld(L, sp[0], sp[1]);
+    const N = { id: 's5esc', n: A.o.who || '幸存者', role: '求救', look: A.o.look || S5_ESC[A.key.length % 2 ? 'm' : 'f'], story: true };
+    const vv = npcSpawn(N, x, z, null, null); vv.h.g.position.y = (typeof hillH === 'function' ? hillH(x, z) : 0) + (R.lift || 0);
+    E = S5.esc = { key: A.key, vv, st: 'wait', hp: 100, amb: 14, x, z, home: [x, z], ph: 0 }; }
+  const g = E.vv.h.g, T = s5To(A.o); if (!T) return;
+  if (E.st === 'wait') { E.ph += dt; g.rotation.y = Math.sin(E.ph * .8) * .6; if (E.vv.h.armR) E.vv.h.armR.rotation.x = -2.6 + Math.sin(E.ph * 6) * .4;   /* waving for help */
+    if (Math.hypot(player.pos.x - g.position.x, player.pos.z - g.position.z) < 4) { E.st = 'go'; if (E.vv.h.armR) E.vv.h.armR.rotation.x = 0;
+      banner('护送', (A.o.who || '幸存者') + '跟着你了 · 带他到「' + T.n + '」', 3); if (A.o.hi) storyTalk([A.o.hi]); try { sfxTone(660, 990, .2, .06, 'triangle'); } catch (e) { } }
+    return; }
+  // follow 2.4 m behind
+  const f = player.face, tx = player.pos.x - Math.sin(f) * 2.4, tz = player.pos.z - Math.cos(f) * 2.4, dx = tx - g.position.x, dz = tz - g.position.z, dd = Math.hypot(dx, dz);
+  if (dd > 40) { g.position.x = tx; g.position.z = tz; }
+  else if (dd > .4) { const sp = Math.min(dd * 2.2, 9) * dt; g.position.x += dx / dd * sp; g.position.z += dz / dd * sp; g.rotation.y = Math.atan2(dx, dz); E.ph += dt * Math.min(9, dd * 3); }
+  g.position.y = (typeof hillH === 'function' ? hillH(g.position.x, g.position.z) : 0);
+  const sw = Math.sin(E.ph * 2.2) * Math.min(.6, dd * .3); if (E.vv.h.legL) { E.vv.h.legL.rotation.x = sw; E.vv.h.legR.rotation.x = -sw; } if (E.vv.h.armL) { E.vv.h.armL.rotation.x = -sw * .7; E.vv.h.armR.rotation.x = sw * .7; }
+  // zombies next to him hurt him
+  let hurt = 0; for (const z of zombies) { if (z.dead || z.animal || z.mirror || z.pvp) continue; if (Math.hypot(z.pos.x - g.position.x, z.pos.z - g.position.z) < 1.5) hurt++; }
+  if (hurt) { const was = E.hp; E.hp -= 7 * hurt * dt; if (was > 50 && E.hp <= 50) feed((A.o.who || '幸存者') + '受伤了！保护他', '#ff9b8a'); if (was > 25 && E.hp <= 25) feed((A.o.who || '幸存者') + '快撑不住了！', '#ff6a5a');
+    if (E.hp <= 0) { banner((A.o.who || '幸存者') + '倒下了', '他逃回了「' + A.o.place + '」，回去重新找他', 3); s5EscDrop(); return; } }
+  // ambush on the way
+  E.amb -= dt; if (E.amb <= 0) { E.amb = 22; const t = L.t || tierAt(L.x, L.z), rz = typeof RZ !== 'undefined' && RZ[t] && ZT[RZ[t]] ? RZ[t] : 'runner', a = Math.atan2(T.x - player.pos.x, T.z - player.pos.z);
+    for (let k = 0; k < 3; k++) { const b = a + (k - 1) * .5, r = 24; try { const z = spawnZombie(k ? 'runner' : rz, player.pos.x + Math.sin(b) * r, player.pos.z + Math.cos(b) * r); if (z) { z.chasing = true; z.aggro = 50; } } catch (e) { } } }
+  if (Math.hypot(g.position.x - T.x, g.position.z - T.z) < T.r) { const th = A.o.thank; s5EscDrop(); banner('护送成功', (A.o.who || '幸存者') + '安全到了「' + T.n + '」', 2.6); if (th) storyTalk([th]); s5Prog(A, 1); } }
+
+/* ---- fixed bosses and 地洞: a new cooldown entry = it was just beaten ---- */
+function s5CdPoll() { const cd = S.lairCd || {}; if (!S5.cd) { S5.cd = Object.assign({}, cd); return; }
+  for (const k in cd) { if (cd[k] === S5.cd[k]) continue; S5.cd[k] = cd[k]; if (cd[k] < Date.now()) continue;
+    if (k[0] === 'P') { const L = (P2_LIST || []).find(l => 'P' + l.id === k); if (L) s5Ev('pboss', L.name); }
+    else if (k[0] === 'U') { const L = lmFixed().find(l => 'U' + l.id === k); if (L) s5Ev('ug', L.name); } } }
+// a fixed boss that is still on cooldown: say so once when you arrive
+function s5Warn() { for (const A of s5Objs()) { if (A.o.k !== 'pboss') continue; const L = s5L(A.o.place); if (!L) continue;
+  if (Math.hypot(player.pos.x - L.x, player.pos.z - L.z) > L.R + 10) continue; const cd = (S.lairCd || {})['P' + L.id] || 0;
+  if (cd > Date.now() && !S5.warn[L.id]) { S5.warn[L.id] = 1; feed('「' + L.P.n + '」刚被打倒过，' + Math.ceil((cd - Date.now()) / 60000) + ' 分钟后才会回来', '#ffd27a'); } } }
+
+petsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { if (S.started) { S5.t -= dt; if (S5.t <= 0) { S5.t = .5; s5ClueTick(); s5CdPoll(); s5Warn(); s5Skip(); } s5CluePick(); s5DefTick(dt); s5EscTick(dt); } } catch (e) { console.warn('s5', e); }
+  return r; })(petsTick);
+// inside a dungeon petsTick still runs the cooldown poll (the 地洞 boss dies there)
+zSpecialTick = (o => function (dt) { o(dt); try { if (S.dun) { S5.t2 -= dt; if (S5.t2 <= 0) { S5.t2 = .5; s5CdPoll(); } } } catch (e) { } })(zSpecialTick);
+// a story step whose place could not be put on the map is skipped
+function s5Skip() { const st = s5Story(); if (st && st.place && !s5L(st.place)) { feed('（' + st.place + ' 不在地图上，这一步跳过）', '#999'); stAdvance(); } }
+
+/* ---- map marker: the place, or the village while escorting ---- */
+function s5Target(o) { if (o.k === 'escort' && S5.esc && S5.esc.st === 'go') { const T = s5To(o); return T && { x: T.x, z: T.z, n: T.n }; }
+  const L = s5L(o.place); return L && { x: L.x, z: L.z, n: o.place }; }
+qmTarget = (o => function () { try { if (!S.dead && !(typeof DUN !== 'undefined' && DUN.on)) { const st = s5Story(); if (st) { if (S.isl) return QM_PIER(); const T = s5Target(st); if (T) return T; } } } catch (e) { } return o.apply(this, arguments); })(qmTarget);
+vbTarget = (o => function () { const r = o.apply(this, arguments); if (r) return r; try { const id = VBD.track, s = vqS(); if (!id || !(id in s.a)) return null; const q = VQ.by[id];
+    if (q && S5_K[q.need.k] && !vqReady(q)) return s5Target(q.need); } catch (e) { } return null; })(vbTarget);
+
+/* ---- save: which clues were picked ---- */
+shopSave = (o => function () { const r = o.apply(this, arguments); try { r.s5c = S.s5c || {}; } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o.apply(this, arguments); S.s5c = {}; S5.cd = null; S5.warn = {}; s5EscDrop(); for (const id of [...S5.clue.keys()]) s5ClueDrop(id);
+  try { const c = d && d.sh && d.sh.s5c; if (c && typeof c === 'object') for (const k in c) S.s5c[k] = c[k] | 0; } catch (e) { } })(shopLoad);
+
+/* ============ 2. the main story: new steps ============ */
+const s5S = (who, t) => [who, t];
+const S5_INS = [
+  // 第 2 章 · 林中的求救 (枯木林)
+  [2, s => s.k === 'talk' && s.npc === 'thor', [
+    { k: 'goto', place: '枯木林火车站', d: '去枯木林火车站，看看灰袍人从哪里来', say: '托尔说那些灰袍人是从铁路那边过来的。去火车站看看。' },
+    { k: 'clue', place: '枯木林火车站', n: 3, d: '在火车站里找 3 条线索', lines: [s5S('你', '（一张车票，终点那一栏写着「北线 · 余烬」。）'), s5S('你', '（一块灰色的布条，上面绣着一团蓝色的火。）'), s5S('你', '（一份烧掉一半的名单……上面有「林岚」两个字。）')] },
+    { k: 'pboss', place: '枯木林火车站', n: 1, d: '打倒变成丧尸的站长', say: '站台上有东西在动……是站长，他还穿着制服。让他安息吧。' },
+    { k: 'talk', npc: 'astrid', d: '回鸦巢村，把线索告诉阿斯特丽', lines: [s5S('阿斯特丽', '北线？那条铁路三年前就断了。'), s5S('阿斯特丽', '灰袍人……他们叫自己「守火会」。我在林子里见过他们的火堆，火是蓝色的。'), s5S('阿斯特丽', '林间老教堂里还有人没逃出来，你去看看吧。')] },
+    { k: 'defend', place: '林间老教堂', n: 40, d: '守住林间老教堂 40 秒', say: '教堂里还有人！守住门口，给他们时间。' },
+    { k: 'escort', place: '林间老教堂', n: 1, who: '躲在教堂的伐木工', look: { sex: 'm', age: 'adult', hat: 'beanie', top: 0x7a4a2a, bottom: 0x3a3028, beard: 1 }, hi: s5S('伐木工', '你……你是来救我的？好，我跟着你。'), thank: s5S('伐木工', '谢谢你。我会告诉托尔，你是个好人。') }]],
+  // 第 3 章 · 沙中的孩子 (流沙原)
+  [3, s => s.k === 'talk' && s.npc === 'hasan', [
+    { k: 'goto', place: '绿洲研究所', d: '去绿洲研究所', say: '哈桑说沙漠里有个研究所，以前是林岚博士的。去看看。' },
+    { k: 'clue', place: '绿洲研究所', n: 4, d: '在研究所里找 4 条线索', lines: [s5S('你', '（实验记录：「样本 X 能让丧尸安静下来」。）'), s5S('你', '（一张照片：穿白大褂的女人抱着一个小女孩。背面写着：小禾，五岁。）'), s5S('录音', '「如果有人找到这里……带她走，别让守火会找到她。」'), s5S('你', '（一张地图，黄沙古堡被红笔圈了起来。）')] },
+    { k: 'pboss', place: '流沙古寺', n: 1, d: '打倒流沙古寺的守寺人，替商队打水', say: '哈桑的商队没水了。流沙古寺有口老井，可是守寺人已经变成了丧尸。' },
+    { k: 'escort', place: '流沙古寺', n: 1, who: '被困的商队伙计', look: { sex: 'm', age: 'adult', hat: 'turban', top: 0xd8c8a8, bottom: 0x6a5a48 }, hi: s5S('伙计', '水桶装满了！快走，它们又来了！'), thank: s5S('伙计', '这桶水够商队喝三天了。哈桑会记住你的。') }]],
+  [3, s => s.k === 'goto' && s.place === '黄沙古堡', [
+    { k: 'defend', place: '黄沙古堡', n: 30, d: '在黄沙古堡守 30 秒，等孩子敢出来', say: '古堡里有个孩子在偷看你。先把外面的丧尸挡住，她才敢出来。' }]],
+  // 第 4 章 · 毒沼的药师 (腐沼)
+  [4, s => s.k === 'talk' && s.npc === 'meipo', [
+    { k: 'goto', place: '腐沼生化研究所', d: '去腐沼生化研究所', say: '梅婆说药方的另一半在研究所里。' },
+    { k: 'clue', place: '腐沼生化研究所', n: 3, d: '在研究所里找 3 条线索', lines: [s5S('你', '（药方的第一页：「沼泽百合 + 变异血清」。）'), s5S('你', '（研究员的日记：「我们在病人身上试了药，他们没有醒来。」）'), s5S('你', '（一张门禁卡：「腐沼疗养院 · 地下室」。）')] },
+    { k: 'pboss', place: '腐沼生化研究所', n: 1, d: '打倒研究所的首席研究员', say: '那个穿白大褂的……他就是写日记的人。' },
+    { k: 'goto', place: '腐沼疗养院', d: '拿着门禁卡去腐沼疗养院' },
+    { k: 'escort', place: '腐沼疗养院', n: 1, who: '疗养院的护士', look: { sex: 'f', age: 'adult', hat: 'scarf', hatC: 0xeeeeee, top: 0xd8e0e8, bottom: 0x8a9aa8 }, hi: s5S('护士', '有人来了……真的有人来了！地下室里还有药，我都带上了。'), thank: s5S('护士', '这些药，梅婆一定用得上。') }]],
+  // 第 5 章 · 冰下的故事 (寒霜岭)
+  [5, s => s.k === 'talk' && s.npc === 'nuya', [
+    { k: 'goto', place: '寒霜岭寄宿学校', d: '去寒霜岭寄宿学校', say: '努雅奶奶说，三年前那所寄宿学校的孩子，都画过同一个发光的巨人。' },
+    { k: 'clue', place: '寒霜岭寄宿学校', n: 3, d: '在学校里找 3 条线索', lines: [s5S('你', '（一幅蜡笔画：冰下面有个发光的巨人，旁边站着一个小女孩。）'), s5S('你', '（宿舍的日记：「白大褂的阿姨给我们打针，说是疫苗。」）'), s5S('你', '（点名册……最后一页，只有一个名字没有被划掉：小禾。）')] },
+    { k: 'pboss', place: '寒霜岭寄宿学校', n: 1, d: '打倒寄宿学校的宿管', say: '走廊尽头有脚步声……是宿管，她还拿着那串钥匙。' }]],
+  [5, s => s.k === 'goto' && s.place === '雪山冰洞', [
+    { k: 'ug', place: '雪山冰洞', n: 1, d: '下到雪山冰洞的地洞，打倒洞底的首领', say: '冰洞侧边有个地洞，绳子还挂着。林岚的人就是从这里下去的。' }]],
+  [5, s => s.k === 'boss' && s.tier === 5, [
+    { k: 'defend', place: '冰河发电厂', n: 45, d: '在冰河发电厂守 45 秒，阿库在修发电机', say: '阿库要用发电厂的电打开冰洞深处的门。帮他守住！' },
+    { k: 'escort', place: '寒霜岭火车站', n: 1, who: '冻僵的列车员', look: { sex: 'm', age: 'old', hat: 'fur', top: 0x3a4a6a, bottom: 0x2a2a3a }, hi: s5S('列车员', '我……我在车厢里躲了三天，手都冻僵了。'), thank: s5S('列车员', '火……终于看到火了。') }]],
+  // 第 6 章 · 锈城的广播 (铁锈城)
+  [6, s => s.k === 'talk' && s.npc === 'laotie', [
+    { k: 'goto', place: '铁锈城中心商场', d: '去铁锈城中心商场找零件', say: '老铁说，商场的电器城里电子元件最多。' },
+    { k: 'clue', place: '铁锈城中心商场', n: 3, d: '在商场里找 3 条线索', lines: [s5S('你', '（仓库清单：「电子元件 ×200 —— 已被灰袍人提走」。）'), s5S('你', '（墙上喷着一团蓝色的火。守火会来过这里。）'), s5S('你', '（一台收音机还开着，一直在重复：「……余烬会净化一切……」）')] },
+    { k: 'pboss', place: '铁锈城中心商场', n: 1, d: '打倒商场经理', say: '商场经理还在巡他的店……他的店里不许有人。' }]],
+  [6, s => s.k === 'have' && s.item === 'circuit', [
+    { k: 'escort', place: '铁锈城人民医院', n: 1, who: '受伤的修理工', look: { sex: 'm', age: 'adult', hat: 'hardhat', top: 0xd8902a, bottom: 0x3a4a5a }, hi: s5S('修理工', '老铁让你来的？我腿伤了，扶我一把。'), thank: s5S('修理工', '电视塔的线路我熟。告诉老铁，我马上去帮他。') },
+    { k: 'defend', place: '铁锈城体育场', n: 45, d: '在铁锈城体育场守 45 秒，修理工在接灯塔的线', say: '修理工要从体育场的灯塔上拉一根线。守住他！' }]],
+  // 第 7 章 · 赤岩谷的誓言 (赤岩谷)
+  [7, s => s.k === 'talk' && s.npc === 'xiaoque', [
+    { k: 'goto', place: '赤岩神庙', d: '去赤岩神庙', say: '小雀说守火会在神庙里烧了部落的图腾。' },
+    { k: 'clue', place: '赤岩神庙', n: 3, d: '在神庙里找 3 条线索', lines: [s5S('你', '（一根烧焦的图腾柱，上面刻着部落的祖先。）'), s5S('你', '（地上用灰写着：「司火者会在第十个满月醒来」。）'), s5S('你', '（一块面具的碎片——跟小雀说的首领面具一模一样。）')] },
+    { k: 'pboss', place: '赤岩神庙', n: 1, d: '打倒神庙的守庙人', say: '守庙人还守着烧焦的祭坛……' },
+    { k: 'escort', place: '赤岩矿场', n: 1, who: '被抓的部落少年', look: { sex: 'm', age: 'kid', hat: 'feather', top: 0xa85a3a, bottom: 0x6a3a2a }, hi: s5S('少年', '你是岩鹰派来的？我就知道！'), thank: s5S('少年', '我看到了！他们往北边走了，背着一个发光的箱子！') },
+    { k: 'defend', place: '赤岩水坝', n: 45, d: '守住赤岩水坝 45 秒，岩鹰的人在关闸', say: '守火会想放水淹掉断崖村。守住水坝，等闸门关上！' }]],
+  [7, s => s.k === 'goto' && s.place === '赤岩深洞', [
+    { k: 'ug', place: '赤岩深洞', n: 1, d: '下到赤岩深洞的地洞，打倒洞底的首领', say: '守火会的营地在洞底下。下去！' }]],
+  // 第 8 章 · 火山下的矿工 (熔火原)
+  [8, s => s.k === 'goto' && s.place === '坠落的运输机', [
+    { k: 'goto', place: '熔火前哨基地', d: '去熔火前哨基地', say: '运输机的货单上写着，这批货要送到前哨基地。' },
+    { k: 'clue', place: '熔火前哨基地', n: 3, d: '在前哨基地找 3 条线索', lines: [s5S('你', '（货单：「样本运输 · 收件人：林岚」。）'), s5S('你', '（值班日志：「守火会冲进来了，他们不怕丧尸，丧尸也不咬他们。」）'), s5S('你', '（一张撕下来的地图，余烬之心被画了一个圈。）')] },
+    { k: 'pboss', place: '熔火前哨基地', n: 1, d: '打倒前哨指挥官', say: '指挥官还守着他的基地……一步也没离开过。' }]],
+  [8, s => s.k === 'crate' && s.tier === 8, [
+    { k: 'defend', place: '熔火地热电站', n: 50, d: '在熔火地热电站守 50 秒，卡琳在关蒸汽阀', say: '电站的蒸汽阀要爆了！卡琳在关阀门，挡住丧尸！' },
+    { k: 'escort', place: '熔火地热电站', n: 1, who: '被困的矿工', look: { sex: 'm', age: 'adult', hat: 'hardhat', hatC: 0xd8c040, top: 0x5a4a3a, bottom: 0x2a2a2a, beard: 1 }, hi: s5S('矿工', '卡琳队长没事吧？我跟你走！'), thank: s5S('矿工', '回家了……终于回家了。') }]],
+  // 第 9 章 · 暗影中的寺 (暗影原)
+  [9, s => s.k === 'talk' && s.npc === 'tenzin', [
+    { k: 'goto', place: '暗影精神病院', d: '去暗影精神病院', say: '丹增喇嘛说，精神病院里有个病人一直在写种子的事。' },
+    { k: 'clue', place: '暗影精神病院', n: 4, d: '在精神病院里找 4 条线索', lines: [s5S('你', '（墙上写满了同一句话：「它在叫我」。）'), s5S('你', '（病人的日记：「司火者说，只要把孩子交给种子，所有人都会得救。」）'), s5S('你', '（一张手画的符号：一团火，中间一只眼睛。）'), s5S('你', '（院长的病历：「病人 0 号——林岚的助手」。）')] },
+    { k: 'pboss', place: '暗影精神病院', n: 1, d: '打倒疯狂院长', say: '院长……他把病人都关在这里，自己也疯了。' }]],
+  [9, s => s.k === 'goto' && s.place === '暗影古树', [
+    { k: 'defend', place: '暗影原废弃学校', n: 40, d: '在暗影原废弃学校守 40 秒', say: '学校里有个小喇嘛被困住了。先把外面的东西挡住！' },
+    { k: 'escort', place: '暗影原废弃学校', n: 1, who: '迷路的小喇嘛', look: { sex: 'm', age: 'kid', hat: 'none', top: 0x9a2a2a, bottom: 0xd8902a, acc: ['robe'] }, hi: s5S('小喇嘛', '我……我只是想找经书。'), thank: s5S('小喇嘛', '丹增师父说，你是种子要等的那个人。') }]],
+  // 第 10 章 · 余烬之心 (余烬之心)
+  [10, s => s.k === 'talk' && s.npc === 'qinyue', [
+    { k: 'goto', place: '余烬终点站', d: '去余烬终点站', say: '秦岳说，守火会的人是坐最后一班车进来的。' },
+    { k: 'pboss', place: '余烬终点站', n: 1, d: '打倒末班车长', say: '车长还在等最后一班车……' },
+    { k: 'goto', place: '余烬研究所', d: '去余烬研究所' },
+    { k: 'clue', place: '余烬研究所', n: 4, d: '在余烬研究所找林岚最后的录音', lines: [s5S('录音', '「第 1095 天。种子醒了。我封不住它了。」'), s5S('录音', '「守火会以为种子是神。它不是。它只是饿了。」'), s5S('录音', '「小禾的血能让它睡着，可是我不能……我不能用我的女儿。」'), s5S('录音', '「如果你听到这段话，请替我告诉她：妈妈一直在。」')] }]],
+  [10, s => s.k === 'kill' && s.tier === 10, [
+    { k: 'defend', place: '余烬最后堡垒', n: 60, d: '回到余烬最后堡垒，和秦岳一起守 60 秒', say: '守火会召来了尸潮，冲着堡垒去了！回去帮秦岳！' }]]
+];
+// old saves: remember every chapter's steps BEFORE the insert, then map the saved index onto the same step object
+const S5_OLD = {}; for (let c = 2; c <= 10; c++) if (STORY[c]) S5_OLD[c] = STORY[c].steps.slice();
+(() => { for (const [c, pred, add] of S5_INS) { const C = STORY[c]; if (!C) continue; let i = C.steps.findIndex(pred); if (i < 0) i = Math.max(0, C.steps.length - 2);
+    for (const s of add) { s._s5 = 1; if (s.k === 'escort') Object.defineProperty(s, 'd', { get() { return s5Txt(s); }, configurable: true }); } C.steps.splice(i + 1, 0, ...add); } })();
+storySave = (o => function () { const a = o(); try { a[6] = 1; } catch (e) { } return a; })(storySave);
+storyLoad = (o => function (a) { o(a); try { const c = S.story.c; if (Array.isArray(a) && (a[4] | 0) >= 4 && (a[6] | 0) < 1 && S5_OLD[c]) { const st = S5_OLD[c][S.story.s | 0]; const i = st ? STORY[c].steps.indexOf(st) : -1; if (i >= 0) S.story.s = i; } } catch (e) { } })(storyLoad);
+
+/* ============ 3. side stories (支线), one chain per land ============ */
+// [land, giver npc, title, lv, quests: [title, d, need, intro, done, rw]]
+const S5_SIDE = [
+  [1, 'meiling', '嘉嘉的学校', 4, [
+    ['教室还在吗', '美玲想知道嘉嘉的学校还在不在。', { k: 'goto', place: '灰港第一中学' }, '嘉嘉一直问她的学校还在不在。你路过的时候，帮我看一眼好吗？', '还在啊……那她的作业本呢？', { coin: 100, xp: .1 }],
+    ['嘉嘉的作业本', '去学校里找嘉嘉留下的东西。', { k: 'clue', place: '灰港第一中学', n: 3, lines: [s5S('你', '（嘉嘉的作业本，封面画着一只猫。）'), s5S('你', '（黑板上写着：「明天停课，大家回家」。日期是三年前。）'), s5S('你', '（老校长的日记：「我锁了门，想护住孩子们……可是我自己先倒下了。」）')] }, '她说作业本放在教室的抽屉里，还有她最喜欢的那支笔。', '谢谢你……她会高兴得睡不着的。', { coin: 140, xp: .12, med: 1 }],
+    ['让老校长安息', '打倒变成丧尸的老校长。', { k: 'pboss', place: '灰港第一中学' }, '嘉嘉说老校长对每个孩子都很好。如果他变成了那样……请让他安息吧。', '……谢谢你。我们会给他立一块碑。', { coin: 200, xp: .2, estone: 1 }],
+    ['警察局的求救', '护送被困在警察局的舅舅。', { k: 'escort', place: '灰港警察总局', who: '嘉嘉的舅舅', look: { sex: 'm', age: 'adult', hat: 'cap', hatC: 0x2a3a6a, top: 0x2a3a6a, bottom: 0x2a2a3a } }, '警察局里还有人在发求救信号……是嘉嘉的舅舅！', '哥哥！你还活着！……谢谢你，真的谢谢你。', { coin: 260, xp: .2, ammo: 40 }],
+    ['医院里的院长', '打倒灰港中央医院的疯狂院长（大首领）。', { k: 'pboss', place: '灰港中央医院' }, '舅舅说，医院的院长把病人都锁在里面做实验。很多人去了没回来。等你够强了再去。', '院长倒下了？灰港终于能睡个安稳觉了。', { coin: 500, xp: .3, estone: 3, gear: 3 }, 10]]],
+  [2, 'bjorn', '水坝下的铁', 12, [
+    ['老水坝', '比约恩想要水坝里的好铁。', { k: 'goto', place: '枯木林水坝' }, '水坝的闸门是用最好的钢做的。你去看看还在不在？', '还在？好！我的炉子等这块铁等了三年。', { coin: 160, xp: .1 }],
+    ['拆闸门', '守住水坝，等比约恩拆下钢件。', { k: 'defend', place: '枯木林水坝', n: 40 }, '我自己去拆，你帮我挡住丧尸。四十秒就够。', '好铁！你看这颜色。', { coin: 220, xp: .15, steel: 2 }],
+    ['水坝管理员', '打倒水坝的管理员。', { k: 'pboss', place: '枯木林水坝' }, '管理员还在水坝上走来走去……他以前是我的酒友。', '……老伙计，安息吧。', { coin: 260, xp: .2, estone: 1 }],
+    ['儿子的学校', '去林场小学找小奥拉夫的东西。', { k: 'clue', place: '林场小学', n: 3, lines: [s5S('你', '（一把小木剑，上面刻着「奥拉夫」。）'), s5S('你', '（墙上贴着一张画：一个大胡子铁匠，旁边写着「我爸爸」。）'), s5S('你', '（女校长的点名册：「全班都送回家了。只剩我一个。」）')] }, '小奥拉夫以前在林场小学上学。他想要回他的木剑。', '他的木剑……他会抱着睡觉的。', { coin: 260, xp: .2, med: 2 }],
+    ['女校长', '打倒林场小学的女校长。', { k: 'pboss', place: '林场小学' }, '女校长把所有孩子都送走了，自己留了下来……', '她是个好人。比约恩会记住她。', { coin: 400, xp: .25, estone: 2, gear: 3 }]]],
+  [3, 'layla', '沙漠里的飞机', 22, [
+    ['废弃机场', '莱拉的丈夫是飞行员。', { k: 'goto', place: '流沙废弃机场' }, '我丈夫三年前开飞机去了废弃机场，再也没回来。你去看看那里还有什么？', '那里还有飞机……他会不会还在？', { coin: 200, xp: .1 }],
+    ['飞行日志', '在机场里找飞行日志。', { k: 'clue', place: '流沙废弃机场', n: 3, lines: [s5S('你', '（飞行日志：「最后一趟：运送样本到沙漠军事基地」。）'), s5S('你', '（一张照片：莱拉和一个穿飞行服的男人。）'), s5S('你', '（一封没寄出的信：「莱拉，等我回来，我们去海边。」）')] }, '他每次飞行都会写日志。找到它，我就知道他去了哪里。', '……他写了信给我。他没有忘记我。', { coin: 280, xp: .15, serum: 1 }],
+    ['老飞行员', '打倒守在机场的老飞行员。', { k: 'pboss', place: '流沙废弃机场' }, '日志说机场里还有一个老飞行员守着……', '不是他……那就好。他还在别的地方。', { coin: 320, xp: .2, estone: 1 }],
+    ['基地的俘虏', '护送被困在军事基地的人。', { k: 'escort', place: '沙漠军事基地', who: '被关的士兵', look: { sex: 'm', age: 'adult', hat: 'helmet', top: 0x6a6a4a, bottom: 0x4a4a3a } }, '日志最后写着沙漠军事基地。那里也许有人知道他的事。', '他说，我丈夫……开着飞机往北飞了。他还活着！', { coin: 360, xp: .2, ammo: 60 }],
+    ['沙漠将军', '打倒沙漠军事基地的沙漠将军（大首领）。', { k: 'pboss', place: '沙漠军事基地' }, '基地里那个将军，把所有人都当成敌人。只有打倒他，基地才能重新用。', '基地空了。哈桑的商队终于有地方躲风沙了。', { coin: 700, xp: .3, estone: 3, gear: 3 }, 30]]],
+  [4, 'laocai', '沼泽大监狱', 32, [
+    ['儿子的监狱', '老蔡的儿子是狱警。', { k: 'goto', place: '沼泽大监狱' }, '我儿子是沼泽大监狱的狱警。那天晚上，他打了最后一个电话就没声音了。', '监狱的门还关着……他可能还在里面。', { coin: 240, xp: .1 }],
+    ['狱警的柜子', '在监狱里找老蔡儿子的东西。', { k: 'clue', place: '沼泽大监狱', n: 3, lines: [s5S('你', '（一个饭盒，盖子上刻着「阿明」。）'), s5S('你', '（值班表：「阿明 · 夜班 · 东区」。）'), s5S('你', '（一张字条：「爸，我把犯人都放出去了。不能让他们关在这里等死。」）')] }, '他的柜子在警卫室。帮我找找他的东西。', '他把犯人放了……这才是我的儿子。', { coin: 320, xp: .15, med: 2 }],
+    ['守住监狱', '守住监狱，等老蔡的人把粮仓搬空。', { k: 'defend', place: '沼泽大监狱', n: 45 }, '监狱的粮仓还有米。我叫了几个人去搬，你帮我们守着。', '够沉船湾吃一个月了！', { coin: 360, xp: .2, roast: 3 }],
+    ['疯牧师', '打倒沼泽小教堂的疯牧师。', { k: 'pboss', place: '沼泽小教堂' }, '阿明的字条最后说，他往沼泽小教堂去了。可是那里的牧师疯了……', '牧师倒下了。教堂后面……有一块新的墓碑，写着阿明。', { coin: 400, xp: .2, estone: 2 }],
+    ['典狱长', '打倒沼泽大监狱的典狱长（大首领）。', { k: 'pboss', place: '沼泽大监狱' }, '把阿明逼死的，是那个典狱长。他还在监狱里走来走去。', '……谢谢你。阿明可以安心了。', { coin: 800, xp: .3, estone: 4, gear: 3 }, 40]]],
+  [5, 'aila', '冰雪体育馆', 42, [
+    ['发电厂的灯', '艾拉想让白桦营有电。', { k: 'clue', place: '冰河发电厂', n: 3, lines: [s5S('你', '（发电机的说明书，被翻得很旧。）'), s5S('你', '（总工程师的笔记：「只要换掉三号线圈，整个山谷都能亮起来」。）'), s5S('你', '（一卷还能用的铜线圈。）')] }, '冰河发电厂要是能修好，白桦营的人冬天就不会冻死了。去找找修发电机的东西。', '线圈！老尼尔斯说他能装上。', { coin: 280, xp: .12 }],
+    ['总工程师', '打倒冰河发电厂的总工程师。', { k: 'pboss', place: '冰河发电厂' }, '总工程师还守着他的发电机，谁也不让碰。', '灯……亮了！你看山谷那边！', { coin: 360, xp: .2, estone: 1 }],
+    ['体育馆的鹿群', '守住冰雪体育馆，让艾拉把鹿群赶进去避风。', { k: 'defend', place: '冰雪体育馆', n: 45 }, '暴风雪要来了，我得把鹿群赶进体育馆。你帮我挡住丧尸！', '鹿群都进去了，一只都没少！', { coin: 400, xp: .2, roast: 4 }],
+    ['冠军教练', '打倒冰雪体育馆的冠军教练（大首领）。', { k: 'pboss', place: '冰雪体育馆' }, '体育馆深处有个很大的东西……以前是冰球队的教练。鹿群一靠近就跑。', '体育馆安全了。鹿群有家了。', { coin: 900, xp: .3, estone: 4, gear: 3 }, 50]]],
+  [6, 'hongjie', '锈城的游乐园', 52, [
+    ['欢乐谷', '红姐想把游乐园变成新集市。', { k: 'goto', place: '欢乐谷游乐园' }, '欢乐谷地方大，有围墙。要是能清干净，就是最好的集市。', '摩天轮还在转……好地方。', { coin: 300, xp: .1 }],
+    ['游乐园的秘密', '在游乐园里找线索。', { k: 'clue', place: '欢乐谷游乐园', n: 3, lines: [s5S('你', '（售票亭里有一本账：每天都有人来「领孩子」。）'), s5S('你', '（旋转木马下面藏着一个箱子，里面是守火会的灰袍。）'), s5S('你', '（小丑的化妆镜上写着：「笑……一直笑……」）')] }, '有人说游乐园晚上有音乐声。我不信鬼，但你去看看。', '守火会在这里藏东西？……这事我会查到底。', { coin: 380, xp: .15, circuit: 3 }],
+    ['小丑', '打倒欢乐谷游乐园的小丑。', { k: 'pboss', place: '欢乐谷游乐园' }, '那个小丑……把每个进去的人都吓疯了。', '游乐园是我们的了！', { coin: 420, xp: .2, estone: 2 }],
+    ['车站的乘客', '护送困在中央车站的乘客。', { k: 'escort', place: '铁锈城中央车站', who: '困在车站的乘客', look: { sex: 'f', age: 'old', hat: 'scarf', top: 0x6a4a6a, bottom: 0x3a2a3a } }, '中央车站的地下通道还有人。新集市需要人手。', '欢迎来到新集市，老奶奶。', { coin: 440, xp: .2, ammo: 60 }],
+    ['钢铁厂的厂长', '打倒铁锈城钢铁厂的厂长（大首领）。', { k: 'pboss', place: '铁锈城钢铁厂' }, '有了集市，还要有铁。钢铁厂的厂长占着整个厂……', '钢铁厂的炉子又烧起来了。锈城活过来了。', { coin: 1000, xp: .3, estone: 4, gear: 3 }, 60]]],
+  [6, 'drhe', '监狱里的医生', 54, [
+    ['第一监狱', '何医生的老师被关在第一监狱。', { k: 'goto', place: '铁锈城第一监狱' }, '我的老师张医生，三年前在第一监狱的医务室工作。', '医务室的灯……还亮着？', { coin: 300, xp: .1 }],
+    ['医务室', '在监狱里找张医生的笔记。', { k: 'clue', place: '铁锈城第一监狱', n: 3, lines: [s5S('你', '（张医生的笔记：「被咬的人，三小时内注射血清，有一半能活」。）'), s5S('你', '（一盒没开过的血清。）'), s5S('你', '（墙上的字：「我去机场了，那里有直升机」。）')] }, '他的笔记里有救人的办法。帮我找回来。', '一半能活……一半！这能救多少人啊。', { coin: 380, xp: .15, serum: 2 }],
+    ['守住医务室', '守住第一监狱，等何医生的人搬走药品。', { k: 'defend', place: '铁锈城第一监狱', n: 45 }, '医务室里的药够集市用一年。帮我们守着。', '药都搬走了。谢谢你。', { coin: 420, xp: .2, med: 3 }],
+    ['机场的机长', '打倒铁锈城国际机场的机长。', { k: 'pboss', place: '铁锈城国际机场' }, '老师说他去了机场……可是机场里只剩下那个机长。', '……老师没有上飞机。他最后还是留下来照顾病人了。', { coin: 440, xp: .2, estone: 2 }],
+    ['典狱长', '打倒铁锈城第一监狱的典狱长（大首领）。', { k: 'pboss', place: '铁锈城第一监狱' }, '监狱里那个典狱长，不让任何人离开。', '监狱空了。下一个病人，我一定救得回来。', { coin: 1000, xp: .3, estone: 4, gear: 3 }, 60]]],
+  [7, 'shugen', '赤岩港', 62, [
+    ['赤岩港', '老树根想看看部落的老码头。', { k: 'goto', place: '赤岩港货运站' }, '赤岩港以前是我们部落的渔港。后来来了货船，来了集装箱……', '海还是那片海。', { coin: 320, xp: .1 }],
+    ['集装箱里', '在货运站找线索。', { k: 'clue', place: '赤岩港货运站', n: 3, lines: [s5S('你', '（一个集装箱里堆满了蓝色的火盆。守火会的。）'), s5S('你', '（货单：「收货人：司火者」。）'), s5S('你', '（一张船票：「赤岩港 → 余烬之心 · 单程」。）')] }, '晚上港口有蓝色的火光。帮我去看看。', '守火会从港口运东西去北边……我要告诉岩鹰。', { coin: 400, xp: .15, crystal: 1 }],
+    ['码头工头', '打倒赤岩港的码头工头。', { k: 'pboss', place: '赤岩港货运站' }, '码头工头守着那些集装箱，谁也不让靠近。', '港口是部落的了。', { coin: 440, xp: .2, estone: 2 }],
+    ['港口的孩子', '护送港口里的孩子回村。', { k: 'escort', place: '赤岩港货运站', who: '藏在集装箱的孩子', look: { sex: 'f', age: 'kid', hat: 'none', top: 0xa85a3a, bottom: 0x6a3a2a } }, '集装箱里有孩子在哭！快去！', '孩子回来了……部落又多了一个人。', { coin: 460, xp: .2, roast: 4 }],
+    ['水坝管理员', '打倒赤岩水坝的水坝管理员。', { k: 'pboss', place: '赤岩水坝' }, '水坝的管理员还在那里开开关关，下游的田全淹了。', '水退了。明年，我们又能种玉米了。', { coin: 700, xp: .3, estone: 3, gear: 3 }]]],
+  [8, 'haldo', '熔火冶炼厂', 72, [
+    ['冶炼厂', '哈尔多想重新点燃冶炼炉。', { k: 'goto', place: '熔火冶炼厂' }, '熔火冶炼厂的炉子是这片大陆最好的。去看看还能不能用。', '炉子还在！只是冷了三年。', { coin: 360, xp: .1 }],
+    ['炉子的配方', '在冶炼厂找炼钢的配方。', { k: 'clue', place: '熔火冶炼厂', n: 3, lines: [s5S('你', '（炼钢配方：「余烬晶体 + 铁矿 = 不会生锈的钢」。）'), s5S('你', '（厂长的记录：「守火会订了一千把剑」。）'), s5S('你', '（一把没打完的剑，剑身上有蓝色的火纹。）')] }, '炉子要用特别的配方。厂长的办公室里一定有。', '不会生锈的钢……有了它，黑石营的墙就塌不了。', { coin: 440, xp: .15, steel: 3 }],
+    ['点火', '守住冶炼厂，等哈尔多点燃炉子。', { k: 'defend', place: '熔火冶炼厂', n: 50 }, '点火要五十秒。火一起来，丧尸就全冲过来了。', '火！火起来了！', { coin: 480, xp: .2, estone: 2 }],
+    ['重刑监狱', '打倒熔火重刑监狱的典狱长（大首领）。', { k: 'pboss', place: '熔火重刑监狱' }, '重刑监狱里关着最危险的东西。典狱长……他已经不是人了。', '监狱塌了一半。里面的东西再也出不来了。', { coin: 1000, xp: .3, estone: 4, gear: 3 }, 80],
+    ['厂长', '打倒熔火冶炼厂的厂长（大首领）。', { k: 'pboss', place: '熔火冶炼厂' }, '厂长还想替守火会打剑。不能让他打完那一千把。', '炉子是我们的了。第一把剑，送给你。', { coin: 1100, xp: .3, estone: 5, gear: 4 }, 80]]],
+  [9, 'yangjin', '暗影神殿', 82, [
+    ['神殿', '央金想知道神殿里的光是什么。', { k: 'goto', place: '暗影神殿' }, '暗影神殿每天晚上都会亮。我采药的时候看到过。', '光是从神殿底下来的……', { coin: 400, xp: .1 }],
+    ['研究所的记录', '在暗影研究所找线索。', { k: 'clue', place: '暗影研究所', n: 3, lines: [s5S('你', '（研究记录：「暗影原的雾是种子呼出的气」。）'), s5S('你', '（一份地图：暗影神殿下面有一条通道，通往余烬之心。）'), s5S('你', '（博士的录音：「我能让雾散开……只要再给我一点时间。」）')] }, '暗影研究所的博士说他能让雾散掉。去看看他的记录。', '神殿下面有路通到余烬之心……我要告诉丹增喇嘛。', { coin: 480, xp: .15, crystal: 1 }],
+    ['疯狂博士', '打倒暗影研究所的疯狂博士（大首领）。', { k: 'pboss', place: '暗影研究所' }, '博士疯了。他想把雾放出整个暗影原。', '雾淡了一点……我能看到星星了。', { coin: 1100, xp: .3, estone: 4, gear: 3 }, 90],
+    ['守夜', '在暗影神殿守夜。', { k: 'defend', place: '暗影神殿', n: 50 }, '今晚神殿的光最亮。帮我守着，我要采神殿门口的药。', '这些药能救很多人。谢谢你。', { coin: 520, xp: .2, med: 3 }],
+    ['大祭司', '打倒暗影神殿的大祭司（大首领）。', { k: 'pboss', place: '暗影神殿' }, '大祭司是守火会的人。他守着通往余烬之心的路。', '路通了。孩子，愿光保佑你。', { coin: 1200, xp: .3, estone: 5, gear: 4 }, 90]]],
+  [10, 'luoying', '最后的防线', 92, [
+    ['堡垒的弱点', '洛英要找出堡垒的弱点。', { k: 'clue', place: '余烬最后堡垒', n: 3, lines: [s5S('你', '（东墙有一道裂缝，用木板挡着。）'), s5S('你', '（弹药库只剩三箱子弹。）'), s5S('你', '（一张守火会的进攻图，箭头全指向东墙。）')] }, '守火会迟早会来。帮我把堡垒从里到外看一遍。', '东墙……我会叫人连夜补上。', { coin: 500, xp: .15, ammo: 80 }],
+    ['末日将军', '打倒余烬最后堡垒的末日将军（大首领）。', { k: 'pboss', place: '余烬最后堡垒' }, '堡垒的旧指挥官……他变成了那个东西，还在指挥一群丧尸。', '堡垒是我们的了。秦岳会很高兴的。', { coin: 1300, xp: .3, estone: 5, gear: 4 }],
+    ['研究所的守卫', '守住余烬研究所，等洛英取回资料。', { k: 'defend', place: '余烬研究所', n: 60 }, '林岚的资料还在研究所里。我去拿，你守着门。', '资料到手了。也许……我们还有办法。', { coin: 600, xp: .2, estone: 3 }],
+    ['首席研究员', '打倒余烬研究所的首席研究员（大首领）。', { k: 'pboss', place: '余烬研究所' }, '首席研究员是林岚以前的助手。他把自己变成了种子的一部分。', '研究所安静了。林岚的东西，我们会好好保管。', { coin: 1400, xp: .3, estone: 6, gear: 4 }, 100]]]
+];
+(() => { for (const [t, giver, title, lv, qs] of S5_SIDE) { const N = NPC_BY[giver]; if (!N) continue; N.q = N.q || []; let pre = null;
+    qs.forEach(([qt, d, need, intro, done, rw, qlv], i) => { const id = 's5_' + giver + '_' + i, q = { id, t: '支线·' + title + '（' + (i + 1) + '/' + qs.length + '）' + qt, d, need: Object.assign({ n: 1 }, need), intro, done, rw, lv: qlv || lv + i * 2, side: title, npc: giver };
+      if (pre) q.pre = pre; pre = id; N.q.push(q); VQ.by[id] = q; }); } })();
+// a quest whose place is not on the map is hidden (never offered)
+vqState = (o => function (q) { try { if (q && q.need && S5_K[q.need.k] && q.need.place && !s5L(q.need.place)) return 'lock'; } catch (e) { } return o.apply(this, arguments); })(vqState);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -32117,4 +32416,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795907397').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795908767').catch(()=>{});</script></body></html>
