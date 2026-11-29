@@ -31916,6 +31916,30 @@ try { const st = document.createElement('style'); st.textContent = '.gbxhero .gi
   '.gitxt s{text-decoration:none;opacity:.45}.gitxt u{text-decoration:none;color:#ffe08a;font-weight:700}.oddsnote{font-size:12.5px!important;color:#cbbfb4!important}.oddsnote b{min-width:0!important;margin:0!important;color:#ffe08a}' +
   '.oddse{font-size:11px;opacity:.65;margin-left:3px}.oddsg{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.oddsg i{font-style:normal;display:flex;flex-direction:column;align-items:center;min-width:58px;padding:4px 6px;border-radius:8px;background:rgba(255,77,141,.12);border:1px solid rgba(255,77,141,.35);font-weight:700;color:#ffd0e0}.oddsg small{font-size:10.5px;font-weight:400;color:#d8c0c8}';
   document.head.appendChild(st); } catch (e) { }
+/* ============ 狙击枪削弱 (owner 29 Nov: 狙击枪太op 了，穿透又能很远，除了攻速慢; he picked 穿透衰减 + 不开镜不准; boss damage and the
+   abyss monster life stay as they are) ============
+   - PIERCE_K: damage of the 1st / 2nd / 3rd monster one bullet passes through = 100 % / 60 % / 35 % (was 100 / 80 / 64). Used in
+     d_main's shoot loop; only the sniper has `pierce`.
+   - snpSpread: the game has no scope, so "aiming" = standing still. While you move the sniper's shot strays: walking ±.05 rad,
+     running ±.10 rad (at 30 m that is about ±1.5 / ±3 m); after you stop it settles back to dead-on over .35 s. The crosshair
+     ring #snpRing next to the fire button shows it (open = moving, closed = steady). */
+const PIERCE_K = [1, .6, .35];
+const SNP = { still: 1, el: null };
+function snpMoving() { try { return (typeof jswMv === 'function' ? jswMv() : Math.hypot(input.mx || 0, input.mz || 0)) > .15; } catch (e) { return false; } }
+function snpSpread(W) { if (!W || W !== WEAP.sniper) return 0; const k = clamp(1 - SNP.still / .35, 0, 1); return k * (S.sprint ? .1 : .05); }
+petsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { if (snpMoving() && !S.paused) SNP.still = 0; else SNP.still = Math.min(1, SNP.still + dt); snpHud(); } catch (e) { } return r; })(petsTick);
+// a small ring over the fire button: wide and orange while the shot would stray, a tight green dot once you stand still
+function snpHud() { const on = S.started && !S.dead && curW && curW() === WEAP.sniper && !(typeof isMelee === 'function' && isMelee());
+  let e = SNP.el; if (!e) { const f = $('bFire'); if (!f) return; e = SNP.el = document.createElement('div'); e.id = 'snpRing'; e.innerHTML = '<i></i>'; f.appendChild(e); }
+  e.style.display = on ? '' : 'none'; if (!on) return; const k = clamp(1 - SNP.still / .35, 0, 1), m = k * (S.sprint ? 1 : .5);
+  e.style.setProperty('--k', m.toFixed(2)); e.classList.toggle('st', m < .05); }
+/* owner 29 Nov (2nd message): 攻击速度可以再慢 → 1.15 s → 1.4 s between shots */
+WEAP.sniper.iv = 1.4;
+try { WEAP.sniper.d = WEAP.sniper.d.replace('一枪穿透 3 个', '一枪穿透 3 个（第 2 个 60%、第 3 个 35% 伤害）').replace('射得慢，被围住会吃力。', '射得很慢；走动时射击会偏，站稳一下才准，被围住会吃力。'); } catch (e) { }
+try { const st = document.createElement('style'); st.textContent = '#snpRing{position:absolute;left:2px;top:2px;width:22px;height:22px;pointer-events:none;--k:0}' +
+  '#snpRing i{position:absolute;left:50%;top:50%;width:calc(6px + 14px * var(--k));height:calc(6px + 14px * var(--k));transform:translate(-50%,-50%);border-radius:50%;border:2px solid #ffa04a;box-sizing:border-box;transition:width .08s,height .08s}' +
+  '#snpRing.st i{border-color:#7dff9a;background:#7dff9a;box-shadow:0 0 6px #7dff9a}'; document.head.appendChild(st); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -32359,7 +32383,7 @@ function shoot() {
   const FPS = typeof fpOn === 'function' && fpOn(), AS = FPS ? fpAimAt() : null, eyeY = FPS ? camera.position.y : 1.5, tp = FPS ? Math.tan(FP.pitch) : 0, gnd = FPS && tp < -.002 && !AS ? Math.max(.4, eyeY / -tp - mz) : 1e9;
   const yAt = d => eyeY + tp * (d + mz), PY = (typeof playerY === 'function' && playerY()) || 0;   // standing on a second floor or a stair: shots start up there
   for (let p = 0; p < W.pel; p++) {
-    const sp = rand(-1, 1) * (W.spr + (W.pel > 1 ? 0 : .01)) * (AS && W.pel <= 1 ? .35 : 1), c = Math.cos(sp), s = Math.sin(sp), ndx = dirx * c - dirz * s, ndz = dirx * s + dirz * c;
+    const sp = rand(-1, 1) * (W.spr + (W.pel > 1 ? 0 : .01) + (typeof snpSpread === 'function' ? snpSpread(W) : 0)) * (AS && W.pel <= 1 ? .35 : 1), c = Math.cos(sp), s = Math.sin(sp), ndx = dirx * c - dirz * s, ndz = dirx * s + dirz * c;
     const len = Math.min(gnd, PY > 1.4 ? upRayLen(ox, oz, ndx, ndz, W.rng, Math.round(PY / UPY)) : rayLen(ox, oz, ndx, ndz, W.rng)), hits = [];
     for (const z of zombies) { if (z.dead) continue; const d = segHit({ t: 0, x: z.pos.x, z: z.pos.z, r: z.r * 1.15 }, ox, oz, ndx, ndz, len); if (d >= 0 && d < len) { if (FPS && z !== AS) { const y = yAt(d); if (y < -.1 || y > 2.3 * (z.sc || 1)) continue; } hits.push([d, z]); } }
     hits.sort((a, b) => a[0] - b[0]);
@@ -32369,7 +32393,7 @@ function shoot() {
       tracer(fm ? fm.x : ox, fm ? fm.y : 1.55 + PY, fm ? fm.z : oz, ox + ndx * end, FPS ? Math.max(.02, yAt(end)) : 1.45 + PY, oz + ndz * end, MK ? MK.tr : W.pierce ? 0xbfe6ff : 0xffe0a0); if (FPS) { const t = tracePool[(traceI - 1) % tracePool.length]; t.m.scale.x = t.m.scale.y = .3; } if (MK) try { mythShot(MK, ox, oz, ndx, ndz, end, n > 0, fm, p); } catch (e) { } }
     if (p === 0) mpShot(ox, oz, ndx, ndz, end, (typeof wsMyth === "function" && wsMyth()) ? wsMyth().tr : W.pierce ? 0xbfe6ff : 0xffe0a0, W.pel, W.spr);
     for (let i = 0; i < n; i++) {
-      const z = hits[i][1], r = dmgRoll(z, base * Math.pow(.8, i)); hurtZombie(z, r.d, ndx, ndz); traitHit(z, r.d, r.crit); if (ts('burn') && !z.dead) { z.burnD = Math.max(z.burnT > 0 ? (z.burnD || 0) : 0, r.d * .1 * ts('burn')); z.burnT = 3; }
+      const z = hits[i][1], r = dmgRoll(z, base * (typeof PIERCE_K !== 'undefined' ? PIERCE_K[Math.min(i, PIERCE_K.length - 1)] : Math.pow(.8, i))); hurtZombie(z, r.d, ndx, ndz); traitHit(z, r.d, r.crit); if (ts('burn') && !z.dead) { z.burnD = Math.max(z.burnT > 0 ? (z.burnD || 0) : 0, r.d * .1 * ts('burn')); z.burnT = 3; }
       if (W.kb && !z.boss) { z.knx = ndx * W.kb * 2.4; z.knz = ndz * W.kb * 2.4; }
       if (r.crit) burst(z.pos.x, 1.9 * z.sc, z.pos.z, 0xffe070, 5, 3);
     }
@@ -32994,4 +33018,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795927543').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795928221').catch(()=>{});</script></body></html>
