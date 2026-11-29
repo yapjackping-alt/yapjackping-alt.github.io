@@ -31535,6 +31535,73 @@ try { const st = document.createElement('style'); st.textContent =
   '#bstM .bdsec{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.05)}#bstM .bdsec b{font-size:12.5px;color:#ffc98a}#bstM .bdsec span{font-size:12.5px;line-height:1.5;opacity:.9}#bstM .bdsec .bdtip:before{content:"▸ ";color:#ff9a5a}#bstM .bmap{align-self:flex-start;margin-top:2px}' +
   '@media (orientation:landscape){#bstM .bstg{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}}';
   document.head.appendChild(st); } catch (e) { }
+/* ============ 僵直槽 (owner 29 Nov item 20: a poise bar; his worry 「只要攻击就会导致玩家根本不能死」 → it must NOT lock monsters down;
+   look = 踉跄 / 跪下; everywhere, abyss and PvP too) ============
+   - Every monster (not animals / co-op mirrors) has a poise bar `z.pz` that fills with the damage it takes (melee ×1.3, axe / pick ×1.6,
+     shotgun within 6 m ×1.2, sniper ×1.3). Full = `POISE` share of its max life: normal .45, elite / tough .35, boss .12.
+     Untouched for 2 s it drains 30 % a second. Shown as a thin yellow bar under the life bar while it is not empty.
+   - Full → 僵直: it stumbles back, drops to one knee, gets up (normal 1.3 s, elite 1.0, boss 1.6): no moving, no attacking
+     (boss skills reset to idle, warning rings hidden).
+   - So it can never be chained: afterwards it is immune for 5 s (boss 15 s, bar shown grey) and every later 僵直 needs ×1.5 more
+     (max ×3). A horde still gets to you.
+   - PvP: the enemy player's game fills YOUR own bar from the damage you take there (full = 35 % of your max life):
+     you stagger .7 s (move ×.15, no firing / swinging), then 8 s immune. */
+const POISE = { k: .45, el: .35, boss: .12, t: 1.3, tEl: 1, tBoss: 1.6, imm: 5, immBoss: 15, grow: 1.5, growMax: 3, wait: 2, drain: .3 };
+const pzOk = z => z && !z.dead && !z.animal && !z.mirror && !z.pvp;
+function pzMax(z) { return z.max * (z.boss ? POISE.boss : (z.elite || z.tough) ? POISE.el : POISE.k) * (z.pzG || 1); }
+function pzMul() { try { const id = curW().id; if (isMelee()) return id === 'axe' || id === 'pick' ? 1.6 : 1.3; if (id === 'sniper') return 1.3; return 1; } catch (e) { return 1; } }
+const PZM = new THREE.SpriteMaterial({ map: hpTex, color: 0xffd23a, transparent: true, depthWrite: false, depthTest: false });
+const PZG = new THREE.SpriteMaterial({ map: hpTex, color: 0x9a9a9a, transparent: true, depthWrite: false, depthTest: false });
+function pzBar(z) { if (z.pzFg || !z.g) return; try { const y = (z.hpBg ? z.hpBg.position.y : 2.4 * (z.sc || 1)) - .12;
+    const bg = new THREE.Sprite(hpBgMat); bg.scale.set(1.06, .085, 1); bg.position.set(0, y, 0); bg.renderOrder = 9;
+    const fg = new THREE.Sprite(PZM); fg.scale.set(1, .045, 1); fg.position.set(0, y, 0); fg.renderOrder = 10; z.g.add(bg); z.g.add(fg); z.pzFg = fg; z.pzBg = bg; } catch (e) { } }
+function pzShow(z) { const fg = z.pzFg; if (!fg) return; const imm = z.pzI > 0 && !(z.stg > 0), k = z.stg > 0 ? 1 : imm ? z.pzI / (z.boss ? POISE.immBoss : POISE.imm) : clamp((z.pz || 0) / pzMax(z), 0, 1);
+  const on = !z.dead && k > .005; fg.visible = z.pzBg.visible = on; if (!on) return; fg.material = imm ? PZG : PZM;
+  const w = Math.max(.002, k); fg.scale.x = w; if (fg.center && fg.center.set) fg.center.set(.5 / w, .5); }
+hurtZombie = (o => function (z, dmg, dx, dz) { const ok = pzOk(z), hp0 = ok ? z.hp : 0; const r = o.apply(this, arguments);
+  try { if (!ok || z.dead || z.stg > 0) return r; const took = Math.max(0, hp0 - z.hp) || 0; if (!took) return r; z.pzT = 0; if (z.pzI > 0) return r;
+    let m = pzMul(); try { if (curW().id === 'shotgun' && Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) < 6) m = 1.2; } catch (e) { }
+    z.pz = (z.pz || 0) + took * m; pzBar(z); if (z.pz >= pzMax(z)) pzStart(z); } catch (e) { console.warn('poise', e); }
+  return r; })(hurtZombie);
+function pzStart(z) { z.pz = 0; z.stg = z.stg0 = z.boss ? POISE.tBoss : (z.elite || z.tough) ? POISE.tEl : POISE.t; z.pzG = Math.min(POISE.growMax, (z.pzG || 1) * POISE.grow);
+  z.atkT = 0; z.knx = z.knz = 0;
+  if (z.boss) { z.state = 'idle'; z.st = 0; z.dirx = z.dirz = 0; try { slamRing.visible = false; boltRings.forEach(m => { m.visible = false; }); } catch (e) { } }
+  try { burst(z.pos.x, 1.6 * (z.sc || 1), z.pos.z, 0xffd23a, z.boss ? 14 : 7, 4); fxRing(z.pos.x, z.pos.z, .3, 1.6 * (z.sc || 1), .4, 0xffd23a, .8); } catch (e) { }
+  try { const a = AC; if (a && a.state === 'running') { const t = a.currentTime, os = a.createOscillator(), g = a.createGain(); os.type = 'triangle'; os.frequency.setValueAtTime(z.boss ? 120 : 220, t); os.frequency.exponentialRampToValueAtTime(z.boss ? 55 : 90, t + .25);
+      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.22, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .3); os.connect(g); g.connect(BUS || a.destination); os.start(t); os.stop(t + .32); } } catch (e) { }
+  if (z.boss) try { banner((z.title || '首领') + ' 僵直了！', '趁现在打它', 1.6); } catch (e) { } }
+function pzEnd(z) { z.stg = 0; z.pzI = z.boss ? POISE.immBoss : POISE.imm; try { z.h.body.position.y = 0; z.h.body.rotation.x = z.crawl ? 1.2 : 0; z.h.head.rotation.x = 0; } catch (e) { } }
+// the stagger pose: stumble back (0-22%), sink to one knee (22-80%), get up (80-100%)
+function pzPose(z) { const h = z.h; if (!h) return; const p = 1 - z.stg / z.stg0, sc = 1;
+  let lean, sink;
+  if (p < .22) { const q = p / .22; lean = -.45 * Math.sin(q * Math.PI / 2); sink = .08 * q; }
+  else if (p < .8) { const q = Math.min(1, (p - .22) / .2); lean = -.45 + (.95) * q; sink = .08 + .34 * q; }
+  else { const q = (p - .8) / .2; lean = .5 * (1 - q); sink = .42 * (1 - q); }
+  const kneel = sink / .42;
+  h.body.position.y = -sink * sc; h.body.rotation.x = (z.crawl ? 1.2 : 0) + lean; h.body.rotation.z = Math.sin(p * 18) * .05 * (1 - kneel);
+  if (h.legL) h.legL.rotation.x = -1.25 * kneel; if (h.legR) h.legR.rotation.x = .9 * kneel;
+  if (h.armL) { h.armL.rotation.x = -.25 - .5 * (1 - kneel); h.armL.rotation.z = .15; } if (h.armR) { h.armR.rotation.x = -.6 * kneel - .2; h.armR.rotation.z = -.15; }
+  if (h.head) h.head.rotation.x = .35 * kneel; }
+function pzTick(z, dt) { if (z.pzI > 0) z.pzI -= dt; if (!(z.stg > 0) && z.pz > 0) { z.pzT = (z.pzT || 0) + dt; if (z.pzT > POISE.wait) z.pz = Math.max(0, z.pz - pzMax(z) * POISE.drain * dt); } }
+updateZombie = (o => function (z, dt) { if (!(z.stg > 0) || z.dead) { const r = o.apply(this, arguments); try { pzTick(z, dt); pzShow(z); } catch (e) { } return r; }
+  z.stg -= dt; const sp = z.spd, cd = z.cd; z.spd = 0; z.cd = Math.max(cd || 0, 1); z.stagger = 1;
+  try { o.apply(this, arguments); } finally { z.spd = sp; z.cd = cd; } z.atkT = 0; z.knx = z.knz = 0;
+  try { if (z.stg <= 0) pzEnd(z); else pzPose(z); pzShow(z); } catch (e) { } })(updateZombie);
+updateBoss = (o => function (b, dt) { if (!(b.stg > 0) || b.dead) { const r = o.apply(this, arguments); try { pzTick(b, dt); pzShow(b); } catch (e) { } return r; }
+  b.stg -= dt; try { if (b.stg <= 0) pzEnd(b); else pzPose(b); pzShow(b); } catch (e) { } })(updateBoss);
+
+/* ---- PvP: your own bar, filled by the enemy's hits ---- */
+const PPZ = { v: 0, t: 0, stg: 0, imm: 0 };
+/* takeDamage(…, {pvp: peer}) is how an enemy player's hits arrive (pvpOnHit is bound to the room listener, so it is not wrapped) */
+takeDamage = (o => function (d, src) { const hp0 = S.hp; const r = o.apply(this, arguments);
+  try { if (src && src.pvp) { const took = Math.max(0, hp0 - S.hp); if (took && !(PPZ.imm > 0) && !(PPZ.stg > 0) && !S.dead) { PPZ.v += took; PPZ.t = 0;
+        if (PPZ.v >= maxHpNow() * .35) { PPZ.v = 0; PPZ.stg = .7; PPZ.imm = 8.7; S.shake = Math.max(S.shake || 0, .35); try { banner('你被打僵直了！', '', 1); inputReset(); } catch (e) { } } } } } catch (e) { }
+  return r; })(takeDamage);
+swimMul = (o => function () { const v = o.apply(this, arguments); return PPZ.stg > 0 ? v * .15 : v; })(swimMul);
+shoot = (o => function () { if (PPZ.stg > 0) return; return o.apply(this, arguments); })(shoot);
+swing = (o => function () { if (PPZ.stg > 0) return; return o.apply(this, arguments); })(swing);
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { if (PPZ.stg > 0) PPZ.stg -= dt; if (PPZ.imm > 0) PPZ.imm -= dt;
+    if (PPZ.v > 0) { PPZ.t += dt; if (PPZ.t > 2) PPZ.v = Math.max(0, PPZ.v - maxHpNow() * .1 * dt); } if (typeof pvpIn === 'function' && !pvpIn()) { PPZ.v = 0; PPZ.stg = 0; } } catch (e) { } return r; })(petsTick);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -32613,4 +32680,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795911480').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795911871').catch(()=>{});</script></body></html>
