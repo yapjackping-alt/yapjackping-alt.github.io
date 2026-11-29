@@ -1876,6 +1876,17 @@ const segPt = (s, x, z) => { const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx *
 function nearestRoad(x, z, r) { let best = null; for (const s of segsIn(x - r, z - r, x + r, z + r)) { const p = segPt(s, x, z), d = Math.hypot(x - p[0], z - p[1]); if (!best || d < best.d) best = { d, s, px: p[0], pz: p[1] }; } return best; }
 // distance from (x,z) to the edge of the nearest road (negative = on the road)
 function roadDist(x, z) { const n = nearestRoad(x, z, 30); return n ? n.d - n.s.w / 2 : 99; }
+/* roadDistRaw: the same distance straight from the road shapes (roadsIn), WITHOUT chunkPieces. chunkPieces asks lmNear (roads stop
+   at landmarks), and lmAt / hills / caves asked roadDist → chunkPieces → lmNear → lmAt … for every new cell: a teleport to a far
+   village took ~9 s of this cascade (owner 29 Nov: 传送卡住). Placement checks use this one. */
+function roadDistRaw(x, z, r = 30) { let best = 99;
+  for (const R of roadsIn(x - r, z - r, x + r, z + r)) { const p = R.pts;
+    for (let q = 0; q + 3 < p.length; q += 2) { const ax = p[q], az = p[q + 1], bx = p[q + 2], bz = p[q + 3];
+      if (Math.max(ax, bx) < x - r || Math.min(ax, bx) > x + r || Math.max(az, bz) < z - r || Math.min(az, bz) > z + r) continue;
+      if (rLifted(R, (ax + bx) / 2, (az + bz) / 2)) continue;
+      const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+      const d = Math.hypot(x - ax - dx * t, z - az - dz * t) - R.w / 2; if (d < best) best = d; } }
+  return best; }
 const nearSpecial = (x, z, r) => Math.hypot(x - HOME.x, z - HOME.z) < r || (typeof hillNear === 'function' && hillNear(x, z, r)) || waterAt(x, z) > -.35 || villageNear(x, z, r) || (typeof lmNear === 'function' && !!lmNear(x, z, r));
 const WIN_LIT = 0xffb454, WIN_DARK = 0x1b1218;
 /* ---- regions: RS x RS squares, each assigned danger tier 1..10 (tier t = monster Lv 10t-9 .. 10t).
@@ -26564,7 +26575,7 @@ function lmAt(i, j) { const k = i + ',' + j; if (LM_CACHE.has(k)) return LM_CACH
       if (ok) for (let a = 0; a < 8 && ok; a++) { const px = x + Math.cos(a * .785) * R, pz = z + Math.sin(a * .785) * R; if (waterAt(px, pz) > -.6 && type !== 'bridge') ok = false; }
       if (ok && waterAt(x, z) > -.6) ok = false;
       if (ok && lmFixed().some(F => Math.hypot(F.x - x, F.z - z) < F.R + R + 120)) ok = false;
-      if (ok && type !== 'bridge' && roadDist(x, z) < R * .7) ok = false;
+      if (ok && type !== 'bridge' && roadDistRaw(x, z) < R * .7) ok = false;
       if (ok) L = { id: 'lm' + i + '_' + j, i, j, type, x, z, rot, R, t };
     } } catch (e) { L = null; }
   if (LM_CACHE.size > 4000) LM_CACHE.clear(); LM_CACHE.set(k, L); return L; }
@@ -30345,7 +30356,7 @@ function hlOk(x, z, R) {
   try { for (const T of teleAll()) if (Math.hypot(T.x - x, T.z - z) < R + 20) return false; } catch (e) { }
   if (waterAt(x, z) > -1.2) return false;
   for (let a = 0; a < 12; a++) for (const f of [.5, 1.08]) if (waterAt(x + Math.cos(a * .524) * R * f, z + Math.sin(a * .524) * R * f) > -1.2) return false;
-  if (roadDist(x, z) < R + 8) return false;
+  if (roadDistRaw(x, z) < R + 8) return false;
   if (lmNear(x, z, R + 8)) return false;
   return true; }
 function hlCell(i, j) { const k = i + ',' + j; if (HL.cells.has(k)) return HL.cells.get(k); if (typeof MAPV !== 'undefined' && MAPV.on) return null;
@@ -30882,7 +30893,7 @@ killZombie = (o => function (z) { const was = z && z.dead, r = o.apply(this, arg
 /* ---- caves half way up a hill ---- */
 const CVH = new Map();
 function cvTerr(L) { if (CVH.has(L.id)) return CVH.get(L.id); if (typeof MAPV !== 'undefined' && MAPV.on) return 0;
-  let h = 0; try { const x = L.x, z = L.z, [qx, qz] = lmWorld(L, -3, -60); let ok = Math.hypot(x - HOME.x, z - HOME.z) > 2000 && Math.hypot(x, z) < coastR(x, z) - 260 && roadDist(x, z) > 88 && roadDist(qx, qz) > 80 && !villageNear(x, z, 120) && !villageNear(qx, qz, 110);
+  let h = 0; try { const x = L.x, z = L.z, [qx, qz] = lmWorld(L, -3, -60); let ok = Math.hypot(x - HOME.x, z - HOME.z) > 2000 && Math.hypot(x, z) < coastR(x, z) - 260 && roadDistRaw(x, z) > 88 && roadDistRaw(qx, qz) > 80 && !villageNear(x, z, 120) && !villageNear(qx, qz, 110);
     if (ok) for (const T of TOWNS) if (Math.hypot(qx - T[0], qz - T[1]) < T[2] + 90) ok = false;
     if (ok) for (let a = 0; a < 12 && ok; a++) if (waterAt(qx + Math.cos(a * .524) * 60, qz + Math.sin(a * .524) * 60) > -1.2) ok = false;
     if (ok) for (const T of TOWNS) if (Math.hypot(x - T[0], z - T[1]) < T[2] + 100) ok = false;
@@ -31957,6 +31968,16 @@ try { WEAP.sniper.d = WEAP.sniper.d.replace('一枪穿透 3 个', '一枪穿透 
 try { const st = document.createElement('style'); st.textContent = '#snpRing{position:absolute;left:2px;top:2px;width:22px;height:22px;pointer-events:none;--k:0}' +
   '#snpRing i{position:absolute;left:50%;top:50%;width:calc(6px + 14px * var(--k));height:calc(6px + 14px * var(--k));transform:translate(-50%,-50%);border-radius:50%;border:2px solid #ffa04a;box-sizing:border-box;transition:width .08s,height .08s}' +
   '#snpRing.st i{border-color:#7dff9a;background:#7dff9a;box-shadow:0 0 6px #7dff9a}'; document.head.appendChild(st); } catch (e) { }
+
+/* owner 29 Nov (2nd): he did not know what the ring was → 老陈 explains it once, the first time a sniper is in hand on the main
+   screen (S.snpTold, saved r.snpT) */
+function snpTell() { if (S.snpTold || !S.started || S.dead || S.paused || S.dun || curW() !== WEAP.sniper) return; S.snpTold = 1;
+  try { storyTalk([['老陈', '拿上狙击枪了？看开火按钮左上角那个小圈：变成绿点就是站稳了，打得最准。'],
+    ['老陈', '一走动它就散开成橙色的圈，跑起来圈更大——这时候开枪子弹会偏。想打远处的目标，先停下来，等圈收成绿点再开枪。']]); } catch (e) { }
+  try { saveGame(); } catch (e) { } }
+setInterval(() => { try { snpTell(); } catch (e) { } }, 1000);
+shopSave = (o => function () { const r = o.apply(this, arguments); try { if (S.snpTold) r.snpT = 1; } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o.apply(this, arguments); try { S.snpTold = d && d.sh && d.sh.snpT ? 1 : 0; } catch (e) { } })(shopLoad);
 /* ============ 丧尸会游泳 (owner 29 Nov: 僵尸在海上走路，可以给他们加入游泳动作；海上不会生成僵尸) ============
    Answers: they SWIM and slowly chase you; no spawning in the sea outside the mainland; a swimming zombie still grabs you.
    - Mainland (not island, not dungeon): in water deeper than ZSW.deep a zombie sinks to the shoulders (pos.y = −1.05 × size, small
@@ -33070,4 +33091,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795929020').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795942341').catch(()=>{});</script></body></html>
