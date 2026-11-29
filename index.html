@@ -29958,6 +29958,9 @@ document.addEventListener('touchcancel', e => mtEnd(e, true), { capture: true, p
    - The old rule 'all waystones of a land lit → the land clears' is GONE.
    - Story chapters 2-4: buy the full maps of 灰港 / 枯木林 / 流沙原 / 腐沼 from their cartographer (step 'fmap').
    Saved r.fmap {l, m, t, k, lm}. */
+/* the story step that asks for this land's full map: half price the first time (owner 29 Nov) */
+function fmStoryHalf(t) { try { const st = stStep(); return !!(st && st.k === 'fmap' && st.t === t && !stDone() && !stLocked() && !fmS().l[t]); } catch (e) { return false; } }
+function fmFullP(t) { return fmStoryHalf(t) ? Math.round(FMAP.full(t) / 2) : FMAP.full(t); }
 const FMAP = { full: t => 1000 * t, boss: t => 150 * t, lm: t => 200 * t, tre: t => 300 * t };
 const fmS = () => { const s = S.fmap || (S.fmap = {}); s.l = s.l || {}; s.m = s.m || {}; s.t = s.t || {}; s.lm = s.lm || {}; return s; };
 const fmLandN = t => (BIOMES[t - 1] ? BIOMES[t - 1].n : '');
@@ -30027,7 +30030,7 @@ drawExtraRadar = (o => function (tx, tz, edgeMark) { o(tx, tz, edgeMark);
 function fmPay(p) { if (S.coin < p) { feed('余烬币不够：要 ' + p + '，你有 ' + Math.floor(S.coin), '#ff8a7a'); return false; } S.coin -= p; try { refreshHud(); sfx.build(); } catch (e) { } return true; }
 function fmAfter() { try { mp2Dirty(); } catch (e) { } try { saveGame(); } catch (e) { } }
 function fmBuy(kind, t, type, redraw) { const s = fmS(), L = fmLandN(t);
-  if (kind === 'l') { if (s.l[t] || !fmPay(FMAP.full(t))) return; s.l[t] = 1; try { fogRevealLand(t); } catch (e) { } banner(L + ' 全图', '整片' + L + '的迷雾散开了', 3); try { st2Ev('fmap'); } catch (e) { } }
+  if (kind === 'l') { if (s.l[t] || !fmPay(fmFullP(t))) return; s.l[t] = 1; try { fogRevealLand(t); } catch (e) { } banner(L + ' 全图', '整片' + L + '的迷雾散开了', 3); try { st2Ev('fmap'); } catch (e) { } }
   else if (kind === 'b') { const left = fmLairs(t).filter(l => !lairKnown(l)); if (!left.length) return; if (!fmPay(FMAP.boss(t))) return;
     const px = S.isl ? REGC[t][0] : player.pos.x, pz = S.isl ? REGC[t][1] : player.pos.z; left.sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz)); const l = left[0];
     S.lairK = S.lairK || {}; S.lairK[l.id] = 1; try { fogReveal(l.x, l.z, 120); } catch (e) { } banner('首领图', (l.name || l.bn) + ' · ' + (l.title || BOSS_TYPES[l.tp].name) + ' Lv.' + l.lv + ' 已标在地图上', 3.2); }
@@ -30043,7 +30046,7 @@ function fmOpen(t, N) { let m = $('fmapM'); if (m) m.remove(); m = document.crea
     const card = (key, ic, title, txt, p, state) => '<div class="fmc' + (state ? ' own' : '') + '"><div class="fmi">' + FM_SVG[ic] + '</div><div class="fmt"><b>' + title + '</b><span>' + txt + '</span></div>' +
       (state ? '<em>' + state + '</em>' : '<button data-k="' + key + '"' + (S.coin < p ? ' class="poor"' : '') + '>' + p + ' 余烬币</button>') + '</div>';
     let h = '<div class="fmb"><div class="fmh"><b>' + (N ? N.n + ' · ' : '') + '制图师</b><button class="fmx">✕</button></div><div class="fmn">只卖' + L + '的地图。你有 ' + Math.floor(S.coin) + ' 余烬币。</div>' +
-      card('l', 'full', L + ' 全图', '整片' + L + '的迷雾马上散开：道路、村庄、地标都在上面。首领巢穴不画在上面。', FMAP.full(t), s.l[t] && '已拥有') +
+      card('l', 'full', L + ' 全图', '整片' + L + '的迷雾马上散开：道路、村庄、地标都在上面。首领巢穴不画在上面。' + (fmStoryHalf(t) ? '<i class="fmhalf">剧情任务 · 半价（原价 ' + FMAP.full(t) + '）</i>' : ''), fmFullP(t), s.l[t] && '已拥有') +
       card('b', 'boss', '首领图', '标出离你最近、还没找到的一个首领巢穴。想找下一个就再买一张。已找到 ' + found + ' / ' + lairs.length, FMAP.boss(t), found >= lairs.length && '全找到了') +
       card('t', 'tre', '藏宝图', '在' + L + '某个地方画一个红叉，走过去就能挖出宝藏。一次只能拿一张。', FMAP.tre(t), s.t[t] && '还没挖') +
       '<div class="fmsub">地标图</div>';
@@ -30067,17 +30070,17 @@ npcMenu = (o => function () { const r = o.apply(this, arguments);
 
 /* ---- story: buy the full maps of the first four lands (chapters 2-4) ---- */
 const FM_SAY = {
-  1: '先别急着走远。灰港大得很，你只认得自己走过的路。渔光村有个画地图的老墨，找他买一张「灰港全图」。他还卖首领图、藏宝图，有钱了可以看看。',
-  2: '枯木林里雾大，路也乱。这一带的地图要找制图师林娜，她就住在这片林子的村子里。',
-  3: '沙漠里迷路就是死路一条。流沙原的制图师叫萨利姆，找他买张地图再走。',
-  4: '腐沼的路一半泡在水里。腐沼的制图师阿蒲那里有地图，别一头扎进毒水里。'
+  1: '灰港这一带你也跑得差不多了。离开之前，去渔光村找画地图的老墨，买一张「灰港全图」，以后回来就不会迷路。第一张他算你半价。他还卖首领图、藏宝图，有钱了可以看看。',
+  2: '这片林子你走了一大圈，雾里绕了不少冤枉路吧。去千年古树之前，找制图师林娜买一张「枯木林全图」，以后再回来就不会迷路了。我跟她打过招呼，这一张给你半价。',
+  3: '流沙原的事快办完了。动手之前，去找制图师萨利姆买一张「流沙原全图」，往后来来回回都用得上。他说这一张算你半价。',
+  4: '药快熬好了。趁这会儿去找腐沼的制图师阿蒲，买一张「腐沼全图」，下回来就不用在毒水里乱踩了。阿蒲答应这一张收你半价。'
 };
 // [chapter, insert after this ORIGINAL step index, land]
 const FM_INS = [[2, 0, 1], [2, 2, 2], [3, 1, 3], [4, 2, 4]];
 const FM_POS = {};
 (() => { const by = {}; for (const [c, a, t] of FM_INS) (by[c] = by[c] || []).push([a, t]);
   for (const c in by) { const C = STORY[c]; if (!C || !C.steps) continue; const add = by[c].sort((x, y) => y[0] - x[0]);
-    for (const [a, t] of add) C.steps.splice(a + 1, 0, { k: 'fmap', t, d: '找' + fmLandN(t) + '的制图师' + fmCarto(t).n + '，买「' + fmLandN(t) + ' 全图」', say: FM_SAY[t] });
+    for (const [a, t] of add) C.steps.splice(a + 1, 0, { k: 'fmap', t, d: '找' + fmLandN(t) + '的制图师' + fmCarto(t).n + '，买「' + fmLandN(t) + ' 全图」（半价）', say: FM_SAY[t] });
     FM_POS[c] = []; C.steps.forEach((s, i) => { if (s.k === 'fmap') FM_POS[c].push(i); }); } })();
 st2Poll = (o => function (st) { if (st && st.k === 'fmap') return [fmS().l[st.t] ? 1 : 0, 1]; return o.apply(this, arguments); })(st2Poll);
 qmTarget = (o => function () { try { if (!S.dead && !(typeof DUN !== 'undefined' && DUN.on) && !stDone() && !stLocked() && S.story.seen === S.story.c) { const st = stStep();
@@ -30108,7 +30111,7 @@ try { const st = document.createElement('style'); st.textContent =
   '#fmapM .fmc{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;background:rgba(255,236,200,.08);border:1px solid rgba(255,210,140,.28)}#fmapM .fmc.own{opacity:.65}' +
   '#fmapM .fmi{width:42px;height:42px;flex:none}#fmapM .fmi svg{width:100%;height:100%}#fmapM .fmt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}#fmapM .fmt b{font-size:14.5px;color:#ffe6b8}#fmapM .fmt span{font-size:11.5px;line-height:1.45;opacity:.8}' +
   '#fmapM .fmc button{flex:none;padding:8px 10px;border-radius:10px;border:1px solid #ffc94a;background:linear-gradient(#ffcf5a,#e09a2a);color:#3a1e08;font-weight:800;font-size:12.5px;white-space:nowrap}#fmapM .fmc button.poor{filter:grayscale(.7);opacity:.7}' +
-  '#fmapM .fmc em{flex:none;font-style:normal;font-size:12px;color:#9fe8a0}' +
+  '#fmapM .fmc em{flex:none;font-style:normal;font-size:12px;color:#9fe8a0}#fmapM .fmhalf{display:block;font-style:normal;color:#ffd27a;font-weight:700;opacity:1}' +
   '#npcDlg .fmbtn{border-color:#ffc94a!important;color:#ffe08a!important}';
   document.head.appendChild(st); } catch (e) { }
 /* ============ 任务栏只有一条主线 (owner 28 Nov item 12) ============
@@ -31304,6 +31307,20 @@ const S5_SIDE = [
       if (pre) q.pre = pre; pre = id; N.q.push(q); VQ.by[id] = q; }); } })();
 // a quest whose place is not on the map is hidden (never offered)
 vqState = (o => function (q) { try { if (q && q.need && S5_K[q.need.k] && q.need.place && !s5L(q.need.place)) return 'lock'; } catch (e) { } return o.apply(this, arguments); })(vqState);
+/* ============ 买全图 at the END of each land's chapter (owner 29 Nov: 买全景地图应该是在这个区任务要结束才买，不是一开始就买) ============
+   z_fmap.js put the map steps early (right after the first talk of each land). For 枯木林 / 流沙原 / 腐沼 (chapters 2-4) the step now
+   sits just before the chapter's LAST step. 灰港's map stays where it is in chapter 2 (before you leave 灰港 for 枯木林: 灰港's own
+   tasks are chapter 1 + that first talk). Runs after z_story5 so the moved step lands after its inserted steps too.
+   Saves made with the old order (storySave a[7] < 1, but already with z_story5's order: a[6] >= 1) are re-mapped by step object;
+   a save standing ON the old map step goes to the step after it (the map comes again later; if already bought it ticks at once). */
+const FMV_OLD = {};
+(() => { for (const c of [2, 3, 4]) { const C = STORY[c]; if (!C || !C.steps) continue; FMV_OLD[c] = C.steps.slice();
+    const i = C.steps.findIndex(s => s.k === 'fmap' && s.t !== 1); if (i < 0) continue;
+    const st = C.steps.splice(i, 1)[0]; C.steps.splice(C.steps.length - 1, 0, st); } })();
+storySave = (o => function () { const a = o(); try { a[7] = 1; } catch (e) { } return a; })(storySave);
+storyLoad = (o => function (a) { o(a); try { const c = S.story.c, L = FMV_OLD[c];
+    if (Array.isArray(a) && (a[4] | 0) >= 4 && (a[6] | 0) >= 1 && (a[7] | 0) < 1 && L) { let st = L[S.story.s | 0]; if (st && st.k === 'fmap' && st.t !== 1) st = L[(S.story.s | 0) + 1];
+      const i = st ? STORY[c].steps.indexOf(st) : -1; if (i >= 0) S.story.s = i; } } catch (e) { } })(storyLoad);
 /* ============ 丧尸图鉴 (owner 29 Nov: 像明日之后那样的图鉴；丧尸 + 巢穴首领 + 地方首领 + 副本/地洞首领 + 深渊首领；
    遇到 = 显示照片和名字，打死 = 点亮；第一次击败给奖励 + 收集进度大奖；介绍 + 弱点/技能、出没地区、击败数量 + 第一次遇到的时间；
    不要旋转模型，放全身照；入口放在「更多」里) ============
@@ -33108,4 +33125,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795943037').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795943988').catch(()=>{});</script></body></html>
