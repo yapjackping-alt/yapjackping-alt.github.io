@@ -9884,7 +9884,9 @@ function compSpawn(c) { let P = COMPS.get(c.id); if (P) return P; const h = comp
 function compDespawn(id) { const P = COMPS.get(id); if (P) { scene.remove(P.g); COMPS.delete(id); } }
 
 /* ---- the cry for help ---- */
-const SOS = { s: null, t: 140 };
+const SOS = { s: null, t: 240 };
+/* owner 29 Nov: 太多人求救了，概率难点 — a check every 4-7 min, and only SOS_P of the checks bring a cry for help (≈ one every 15 min) */
+const SOS_P = .35;
 function sosSpawn() {
   const a = Math.random() * 6.283, d = rand(38, 55); let x = player.pos.x + Math.cos(a) * d, z = player.pos.z + Math.sin(a) * d;
   try { const p = safeSpot(x, z); x = p.x; z = p.z; } catch (e) { }
@@ -9900,7 +9902,7 @@ function sosSpawn() {
 function sosEnd(msg, col) { const s = SOS.s; if (!s) return; scene.remove(s.h.g); SOS.s = null; SOS.t = rand(160, 300); if (msg) feed(msg, col || '#c1a597'); recruitBtn(); }
 function sosTick(dt) {
   if (S.isl || S.dead) { if (SOS.s && S.isl) sosEnd(); return; }
-  if (!SOS.s) { SOS.t -= dt; if (SOS.t <= 0) { SOS.t = rand(160, 300); if (S.level >= 2 && !(typeof ID !== 'undefined' && ID.on)) sosSpawn(); } return; }
+  if (!SOS.s) { SOS.t -= dt; if (SOS.t <= 0) { SOS.t = rand(240, 420); if (S.level >= 2 && !(typeof ID !== 'undefined' && ID.on) && Math.random() < SOS_P) sosSpawn(); } return; }
   const s = SOS.s, dP = Math.hypot(player.pos.x - s.x, player.pos.z - s.z); s.t -= dt;
   if (dP > 140 || (s.t <= 0 && !s.safe)) return sosEnd(s.c.n + ' 没等到救援……', '#c1a597');
   let near = 0; for (const z of zombies) { if (z.dead || z.animal) continue; const d = Math.hypot(z.pos.x - s.x, z.pos.z - s.z); if (d < 11) near++; if (d < 1.7) s.hp -= (z.dmg || 8) * .55 * dt; }
@@ -29554,7 +29556,21 @@ function cineUi() { let el = $('cineBox'); if (el) return el; el = document.crea
     '#cineBox .cln{position:absolute;left:50%;bottom:calc(11vh + 14px);transform:translateX(-50%);width:min(92vw,620px);padding:12px 16px 10px;border-radius:14px;background:rgba(16,10,8,.82);border:1px solid rgba(255,200,120,.45);color:#fff0dc;text-align:left;display:none}' +
     '#cineBox .cln.on{display:block;animation:clnIn .35s ease}@keyframes clnIn{from{opacity:0;transform:translate(-50%,10px)}}#cineBox .cln b{display:block;color:#ffc94a;font-size:14px;margin-bottom:3px}#cineBox .cln span{font-size:15px;line-height:1.5}#cineBox .cln small{display:block;text-align:right;font-size:10px;opacity:.5;margin-top:4px}';
   document.head.appendChild(st); return el; }
-const CINE_SAIL = 13;   // seconds before the lines start
+const CINE_SAIL = 16.5;   // seconds before the lines start (the ship / sub is in by 12 s, then the jetty is laid plank by plank: CINE_JB … +4 s)
+const CINE_ARR = 12, CINE_JB = 12.2, CINE_JD = 4;
+/* owner 29 Nov: 码头不要直接生出来 — the jetty is built in front of you: piles rise out of the water, planks drop in one by one
+   from the pier side toward the ship, the gangplank last; a knock for every few pieces */
+function jettyPrep(J) { if (!J || J.userData.jb) return; const L = [];
+  J.children.forEach(c => { c.userData.j0 = { y: c.position.y, sx: c.scale.x, sy: c.scale.y, sz: c.scale.z };
+    const post = c.geometry && c.geometry.parameters && c.geometry.parameters.height >= 1.5, slope = Math.abs(c.rotation.x) > .05 || Math.abs(c.rotation.y) > .05;
+    L.push([Math.abs(c.position.x) + (slope ? 100 : 0) + (post ? -.5 : 0), c, post]); });
+  L.sort((a, b) => a[0] - b[0]); J.userData.jb = L; }
+function jettyAnim(J, Tb) { if (!J) return; jettyPrep(J); const L = J.userData.jb, n = L.length, gap = (CINE_JD - .4) / Math.max(1, n);
+  J.visible = Tb > 0;
+  L.forEach(([, c, post], i) => { const p = Math.max(0, Math.min(1, (Tb - i * gap) / .4)), e = 1 - Math.pow(1 - p, 3), o = c.userData.j0;
+    if (p > 0 && !c.userData.jk) { c.userData.jk = 1; if (i % 3 === 0) try { sfxTone(post ? 150 : 420, post ? 110 : 300, .06, .05, 'square'); } catch (e2) { } }
+    c.visible = p > 0; c.position.y = o.y + (1 - e) * (post ? -2.4 : 1.1); c.scale.set(o.sx, o.sy * (.3 + .7 * e), o.sz); }); }
+function jettyDone(J) { if (!J || !J.userData.jb) return; for (const [, c] of J.userData.jb) { const o = c.userData.j0; c.visible = true; c.position.y = o.y; c.scale.set(o.sx, o.sy, o.sz); c.userData.jk = 0; } }
 function cineStart(k) { CINE.on = true; CINE.k = k; CINE.t0 = performance.now(); CINE.ln = -1; CINE.lt = 0; S.paused = true; S._cinePause = true;
   try { audioInit(); } catch (e) { }
   try { if (typeof fx28Reset === 'function') fx28Reset(); } catch (e) { }
@@ -29571,12 +29587,13 @@ function cineEnd(skip) { if (!CINE.on) return; const k = CINE.k; CINE.on = false
   // ships back to where they live (the island tick moves only their bobbing)
   try { if (QS.g) { QS.g.position.set(QS.rx, -.25, QS.rz); QS.g.rotation.y = -Math.PI / 2; } } catch (e) { }
   try { if (ABS.g && ABS.g.position) { ABS.g.position.set(ABS.rx, -.25, ABS.rz); ABS.g.rotation.y = 0; } } catch (e) { }
+  try { jettyDone(QS.jetty); jettyDone(ABS.jetty); } catch (e) { }
   shipVis();
   banner(k === 'q' ? '老钱的商船到了' : '深渊号到了', k === 'q' ? '码头东边的小码头 · 收藏品换遗物币' : '码头西边的小码头 · 无尽深渊', 3);
   try { saveGame(); } catch (e) { } }
 // path of the ship / sub for a time T (seconds), in island-local coordinates
 function cinePose(k, T) {
-  if (k === 'q') { const u = Math.min(1, T / (CINE_SAIL - 1)), e = 1 - Math.pow(1 - u, 2.2);   /* slows down as it comes in */
+  if (k === 'q') { const u = Math.min(1, T / CINE_ARR), e = 1 - Math.pow(1 - u, 2.2);   /* slows down as it comes in */
     const P0 = [QS.rx - 60, QS.rz - 48], P1 = [QS.rx - 26, QS.rz - 3], P2 = [QS.rx, QS.rz];
     const a = (1 - e) * (1 - e), b = 2 * (1 - e) * e, c = e * e, x = a * P0[0] + b * P1[0] + c * P2[0], z = a * P0[1] + b * P1[1] + c * P2[1];
     let dx = 2 * (1 - e) * (P1[0] - P0[0]) + 2 * e * (P2[0] - P1[0]), dz = 2 * (1 - e) * (P1[1] - P0[1]) + 2 * e * (P2[1] - P1[1]);
@@ -29595,8 +29612,8 @@ try { const R0 = renderer.render.bind(renderer);
   renderer.render = function (sc, cam) { if (!CINE.on || sc !== scene || cam !== camera) return R0(sc, cam);
     const T = (performance.now() - CINE.t0) / 1000, k = CINE.k;
     try { const p = cinePose(k, T), G = k === 'q' ? QS.g : ABS.g;
-      if (G && G.position) { G.visible = true; G.position.set(p.x, p.y, p.z); G.rotation.y = p.ry; G.rotation.z = p.rz; if (k === 'q' && QS.jetty) QS.jetty.visible = T > CINE_SAIL - 1; }
-      if (k === 'a') { if (ABS.jetty) ABS.jetty.visible = true; if (ABS.buoy) ABS.buoy.visible = T > 10; if (p.up > 0 && p.up < 1 && Math.random() < .5) try { burst(HOME.x + ABS.rx + (Math.random() - .5) * 3, -.1, HOME.z + ABS.rz + (Math.random() - .5) * 12, 0xdff6ff, 3, 2); } catch (e) { } }
+      if (G && G.position) { G.visible = true; G.position.set(p.x, p.y, p.z); G.rotation.y = p.ry; G.rotation.z = p.rz; if (k === 'q' && QS.jetty) jettyAnim(QS.jetty, T - CINE_JB); }
+      if (k === 'a') { if (ABS.jetty) jettyAnim(ABS.jetty, T - CINE_JB); if (ABS.buoy) ABS.buoy.visible = T > 10; if (p.up > 0 && p.up < 1 && Math.random() < .5) try { burst(HOME.x + ABS.rx + (Math.random() - .5) * 3, -.1, HOME.z + ABS.rz + (Math.random() - .5) * 12, 0xdff6ff, 3, 2); } catch (e) { } }
       // sounds: a ship's horn / deep bubbling
       if (CINE.snd.length && T > CINE.snd[0]) { CINE.snd.shift(); try { if (k === 'q') { sfxTone(196, 180, 1.4, .09, 'sawtooth'); sfxTone(147, 140, 1.4, .07, 'sawtooth'); } else sfxNoise(1.6, .08, 380, { type: 'lowpass' }); } catch (e) { } }
       if (T > CINE_SAIL && CINE.ln < 0) cineNext();
@@ -33053,4 +33070,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795928572').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795929020').catch(()=>{});</script></body></html>
