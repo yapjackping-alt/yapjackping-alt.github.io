@@ -14614,7 +14614,7 @@ if (IMM_ON) {
     return out; })(cabRoll);
 }
 /* ============ 副本柜子 2（owner 21 Nov）============
-   - 格子少了：每个柜子 3~5 格。
+   - 格子少了：每个柜子 2~4 格（保险柜 3~4，owner 29 Nov 太容易拿好东西；以前 3~5）。
    - 每一格可能是收藏品，概率按这个柜子原来调好的收藏品机会算出来（平均约 15% 一格，见 lq2ColP）；是哪一件，按每件收藏品
      自己的概率（COLX.ch 当权重）抽。保底 / 本周主题照旧。
    - 其他格子：每一格自己抽：先抽东西，再在它有的品质里抽品质（同一样东西可以再出现）。五个品质的「价值」按晶石算：普通 .25 · 稀有 .5 · 史诗 1 · 传说 2 · 神话 4 晶石
@@ -14622,10 +14622,12 @@ if (IMM_ON) {
      最低品质越高：一个都给不起的品质，这样东西就没有（例：医疗包最低是传说 ×1）。
      连神话都给不起一个的珍贵东西（腐化晶体、终焉核心、精钢锭……）只会以「神话 ×1」出现，而且按价值调低出现的机会，
      所以平均下来不会多给。
-   - 品质的概率：普通 52% · 稀有 28% · 史诗 13% · 传说 6% · 神话 1%，没有的品质不算，其余按比例。
+   - 品质的概率：普通 62% · 稀有 26% · 史诗 9% · 传说 2.5% · 神话 .5%（owner 29 Nov；以前 52/28/13/6/1），没有的品质不算，其余按比例。
    - 装备格照旧（z_lootq 的品质 + z_imm 的不朽概率）。副本越后面数量越多（副本二 ×1.2 …）。 */
-const LQ2 = { COL: .3, FL: .1, PW: .3, TV: [.25, .5, 1, 2, 4], P: [.52, .28, .13, .06, .01], R: [0, 2, 3, 4, 5], N: ['普通', '稀有', '史诗', '传说', '神话'],
-  C: { med: [3, 5], locker: [3, 5], tool: [3, 5], file: [3, 5], safe: [3, 5], lab: [3, 5] },   /* owner 21 Nov: 3-5 cells */
+/* owner 29 Nov: gear cells give good pieces less often (was 28/30/24/12/4.7/.8/.5) */
+LQ_GW.splice(0, LQ_GW.length, 34, 32, 21, 9, 2.6, .35, .5);
+const LQ2 = { COL: .3, FL: .1, PW: .3, TV: [.25, .5, 1, 2, 4], P: [.62, .26, .09, .025, .005], R: [0, 2, 3, 4, 5], N: ['普通', '稀有', '史诗', '传说', '神话'],
+  C: { med: [2, 4], locker: [2, 4], tool: [2, 4], file: [2, 4], safe: [3, 4], lab: [2, 4] },   /* owner 29 Nov: 太容易拿好东西 → 2-4 cells (safe 3-4) and rarer high grades (was 3-5, 52/28/13/6/1 %) */
   // 晶石 shop has no price for these: what one is worth in 晶石
   V: { apart: 1, elem: 7.5, roast: .5, zs1: .3, zs2: .6, zs3: .9, zs4: 1.2 } };
 function lq2Val(k) { try { const g = econGem(); if (g[k] != null) return g[k]; } catch (e) { } if (k === 'coin') return 1 / 20; if (LQ2.V[k] != null) return LQ2.V[k]; if (/^zs\d+$/.test(k)) return .3 * (+k.slice(2) || 1); return 1; }
@@ -21297,8 +21299,15 @@ dunCleanup = (o => function () { const G = DUN.on ? DUN.G : null; const r = o.ap
    at most 2 per call and never more than 4 of its summons alive at once. Outside the abyss nothing changes. */
 const ABYSUM = { left: 0, b: null };
 const abySumMax = () => Math.min(10, 4 + Math.floor((ABY.floor || 0) / 10));
+/* owner 29 Nov: EVERY boss outside the abyss too (dungeon finals, lairs, places, 地洞): the boss that calls (the one standing at x,z)
+   gets a budget of `BOSS_SUM` 8 summons for the whole fight, ≤ 3 per call, ≤ 4 of its own alive (was: every 15 s up to 28 alive). */
+const BOSS_SUM = { max: 8, call: 3, alive: 4 };
 spawnAround = (o => function (x, z, n) {
-  if (!(typeof abyOn === 'function' && abyOn())) return o(x, z, n);
+  if (!(typeof abyOn === 'function' && abyOn())) { let b = null; for (const q of zombies) if (q.boss && !q.dead && Math.hypot(q.pos.x - x, q.pos.z - z) < 1.5) { b = q; break; }
+    if (!b) return o(x, z, n);
+    if (b.sumLeft == null) b.sumLeft = BOSS_SUM.max;
+    const alive = zombies.filter(q => q.sumBy === b && !q.dead).length, k = Math.max(0, Math.min(n, BOSS_SUM.call, b.sumLeft, BOSS_SUM.alive - alive)); if (!k) return;
+    const before = new Set(zombies); o(x, z, k); b.sumLeft -= k; for (const q of zombies) if (!before.has(q)) q.sumBy = b; return; }
   const b = ABY.boss; if (b !== ABYSUM.b) { ABYSUM.b = b; ABYSUM.left = abySumMax(); }
   const alive = zombies.filter(q => q.abySum && !q.dead).length;
   const k = Math.max(0, Math.min(n, 2, ABYSUM.left, 4 - alive)); if (!k) return;
@@ -31355,7 +31364,11 @@ vqState = (o => function (q) { try { if (q && q.need && S5_K[q.need.k] && q.need
    - The old 活动 · 图鉴 lists 丧尸图鉴 / 区域丧尸图鉴 / 首领图鉴 are hidden there (their data stays) — this window replaces them.
    Saved r.bst {s, k, m}. */
 const BST_CAT = [['z', '丧尸'], ['l', '巢穴首领'], ['p', '地方首领'], ['d', '副本·地洞'], ['a', '深渊首领']];
-const BST_Z = ['walker', 'runner', 'crawler', 'brute', 'spitter', 'bomber', 'screamer', 'shield', 'healer', 'dog', 'bark', 'sand', 'bloat', 'frost', 'hook', 'roll', 'magma', 'shade', 'herald'];
+/* every zombie kind in ZT goes in by itself (owner 29 Nov: new kinds must show up automatically) — this list only fixes the order;
+   a kind that must stay out sets ZT.x.noBst. Give a new kind n / d in ZT (and a line in BST_ZN for its weak point). */
+const BST_ZO = ['walker', 'runner', 'crawler', 'brute', 'spitter', 'bomber', 'screamer', 'shield', 'healer', 'dog', 'bark', 'sand', 'bloat', 'frost', 'hook', 'roll', 'magma', 'shade', 'herald'];
+const BST_Z = []; function bstZList() { BST_Z.length = 0; const ks = Object.keys(ZT).filter(k => !ZT[k].noBst); BST_ZO.forEach(k => { if (ks.includes(k)) BST_Z.push(k); }); ks.forEach(k => { if (!BST_Z.includes(k)) BST_Z.push(k); }); return BST_Z; }
+bstZList();
 const BST_ZN = { walker: ['行尸', '最常见的丧尸，走得慢，成群出现', '一枪一个，别被围住就好'], runner: ['疾跑者', '跑得很快的瘦丧尸，会突然冲过来', '血少，先打它；翻滚躲开扑击'],
   crawler: ['爬行者', '贴着地面爬，草丛里很难看到', '血少，近战两下就倒'], brute: ['巨尸', '又高又壮，血多、打人很痛', '拉开距离慢慢打，镐子对它伤害更高'],
   spitter: ['喷吐者', '远远吐出毒液，落地会留下毒水', '看到它先打，别站在绿水里'], bomber: ['自爆者', '身体鼓胀，死的时候会爆炸', '远处打死，别让它贴身'],
@@ -31375,7 +31388,7 @@ const BSTS = () => (S.bst = S.bst || { s: {}, k: {}, m: {} });
 const bstLand = t => { try { return regionLabel(t); } catch (e) { return '地区 ' + t; } };
 const bstSkills = T => (T && T.skills ? T.skills.map(k => BST_SK[k]).filter(Boolean) : []);
 let BST_E = null;
-function bstEntries() { if (BST_E) return BST_E; const E = []; const add = o => E.push(o);
+function bstEntries() { if (BST_E) return BST_E; bstZList(); const E = []; const add = o => E.push(o);
   try { for (const k of BST_Z) { if (!ZT[k]) continue; const n = BST_ZN[k], rt = (typeof RZ !== 'undefined') ? RZ.indexOf(k) : -1;
       add({ key: 'Z:' + k, c: 'z', n: (n && n[0]) || ZT[k].n || k, d: (n && n[1]) || ZT[k].d || '', tip: n ? [n[2]] : [ZT[k].d || ''], where: rt > 0 ? bstLand(rt) + '（这个地区特有）' : '所有地区', t: rt > 0 ? rt : 0 }); } } catch (e) { }
   try { const L = [...lairsAll().values()].sort((a, b) => a.rb - b.rb || a.x - b.x); for (const l of L) { const T = BOSS_TYPES[(l.tp || 0) % BOSS_TYPES.length];
@@ -32600,4 +32613,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795911108').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795911480').catch(()=>{});</script></body></html>
