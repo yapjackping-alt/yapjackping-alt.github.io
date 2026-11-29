@@ -32282,6 +32282,604 @@ try {
 } catch (e) { console.warn('fauna bestiary', e); }
 // a flying animal that dies falls to the ground instead of hanging in the air
 animalUpdate = (o => function (a, dt) { if (a && a.dead && SPEC[a.animal] && SPEC[a.animal].fly && a.pos.y > 0) { a.pos.y = Math.max(0, a.pos.y - dt * 7); } return o.apply(this, arguments); })(animalUpdate);
+/* ============ 神兽 · the 4th pet stage (owner 30 Nov: 超神兽, 麒麟…, 不要卡通, 要超级帅) ============
+   Sample first: 麒麟 (the deer's 神兽 form). Built only from THREE (no game helpers) so the modelling bench can load it alone.
+   Method: lofted bodies (cross-section rings along a spine, few sides + flat shading = faceted, armour-like surfaces),
+   extruded bevelled plates for armour, Tube horns, instanced scales, additive scrolling flame planes + sprite motes.
+   beastBuild(kind) → { g, b, legs[4], head } like animalMesh (legs pivot at the hip so animalAnim can swing them);
+   g.userData.tick(dt, t) animates flames / motes / glow (called from a host mesh's onBeforeRender). */
+const BEAST = { T: {} };
+// ---- shared textures (transparent canvases: additive effects must never sit on black) ----
+function bstFlameTex(c1, c2) { const k = c1 + c2; if (BEAST.T[k]) return BEAST.T[k];
+  /* tileable up/down: wavy streaks whose wobble repeats every 256 px, so the texture can scroll forever */
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; const x = cv.getContext('2d'); x.clearRect(0, 0, 64, 256); x.lineCap = 'round';
+  for (let i = 0; i < 16; i++) { const cx = 8 + Math.random() * 48, amp = 4 + Math.random() * 7, ph = Math.random() * 6.28, w = 6 + Math.random() * 10, n = 1 + (i % 2);
+    for (let pass = 0; pass < 2; pass++) { x.strokeStyle = pass ? c2 : c1; x.lineWidth = pass ? w * .4 : w; x.globalAlpha = pass ? 1 : .7; x.beginPath();
+      for (let y = 0; y <= 256; y += 4) { const xx = cx + Math.sin(y / 256 * 6.283 * n + ph) * amp; y ? x.lineTo(xx, y) : x.moveTo(xx, y); } x.stroke(); } }
+  x.globalAlpha = 1; const t = new THREE.CanvasTexture(cv); t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping; BEAST.T[k] = t; return t; }
+/* a flame sheet: subdivided plane with a per-vertex fade (soft sides, soft root, thin tip) drawn by a tiny shader:
+   colour from the scrolling streak texture, alpha = texture alpha × fade, so it reads on bright skies too (normal blending),
+   with an additive copy on top for the glow. */
+function bstFlameGeo(w, h) { const g = new THREE.PlaneGeometry(w, h, 4, 8); g.translate(0, h / 2, 0); const p = g.attributes.position, c = [];
+  for (let i = 0; i < p.count; i++) { const u = p.getX(i) / (w / 2), v = p.getY(i) / h, k = Math.max(0, 1 - u * u) * Math.min(1, v * 5) * Math.pow(1 - v, 1.1); c.push(k); }
+  g.setAttribute('fade', new THREE.Float32BufferAttribute(c, 1)); return g; }
+function bstFlameMat(tex, op, add) { return new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, uOff: { value: 0 }, uOp: { value: op } }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
+  vertexShader: 'attribute float fade; varying vec2 vUv; varying float vF; void main(){ vUv = uv; vF = fade; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform sampler2D map; uniform float uOff; uniform float uOp; varying vec2 vUv; varying float vF; void main(){ vec4 t = texture2D(map, vec2(vUv.x, vUv.y + uOff)); float a = t.a * vF * uOp; if (a < .01) discard; gl_FragColor = vec4(t.rgb * 1.15, a); }' }); }
+function bstDotTex() { if (BEAST.T.dot) return BEAST.T.dot; const cv = document.createElement('canvas'); cv.width = cv.height = 64; const x = cv.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.3, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64); return (BEAST.T.dot = new THREE.CanvasTexture(cv)); }
+// ---- loft: rings along a path. P = [[x,y,z, rx, ry], ...]; side vector from the path tangent × world up (or the given up) ----
+function bstLoft(P, sides, opt) { opt = opt || {}; const V = THREE.Vector3, pos = [], col = [], idx = [], n = P.length, up0 = opt.up || new V(0, 1, 0);
+  const pts = P.map(a => new V(a[0], a[1], a[2])), cA = new THREE.Color(opt.c0 == null ? 0x2a6a5a : opt.c0), cB = new THREE.Color(opt.c1 == null ? 0x7ae0c0 : opt.c1), tmp = new THREE.Color();
+  for (let i = 0; i < n; i++) { const t = new V().subVectors(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)]).normalize();
+    let s = new V().crossVectors(t, up0); if (s.lengthSq() < 1e-4) s.set(1, 0, 0); s.normalize(); const u = new V().crossVectors(s, t).normalize();
+    const rx = P[i][3], ry = P[i][4], tw = P[i][5] || 0;
+    for (let j = 0; j < sides; j++) { const a = j / sides * Math.PI * 2 + tw, cx = Math.cos(a), sy = Math.sin(a);
+      /* a flatter belly and a ridged back: sections are pinched under and lifted on top */
+      const k = sy > 0 ? 1 + (opt.ridge || 0) * Math.pow(sy, 6) : 1 - (opt.flat || 0) * Math.pow(-sy, 2);
+      const p = new V().copy(pts[i]).addScaledVector(s, cx * rx).addScaledVector(u, sy * ry * k); pos.push(p.x, p.y, p.z);
+      tmp.copy(cA).lerp(cB, Math.max(0, Math.min(1, .5 + sy * .6))); col.push(tmp.r, tmp.g, tmp.b); } }
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < sides; j++) { const a = i * sides + j, b = i * sides + (j + 1) % sides, c = a + sides, d = b + sides; idx.push(a, c, b, b, c, d); }
+  // caps
+  for (const [i, rev] of [[0, 1], [n - 1, 0]]) { const ci = pos.length / 3, p = pts[i]; pos.push(p.x, p.y, p.z); col.push(cA.r, cA.g, cA.b);
+    for (let j = 0; j < sides; j++) { const a = i * sides + j, b = i * sides + (j + 1) % sides; if (rev) idx.push(ci, b, a); else idx.push(ci, a, b); } }
+  let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
+  g = g.toNonIndexed(); g.computeVertexNormals(); return g; }
+// a smooth path → loft input (Catmull-Rom through key points, radii interpolated)
+function bstPath(K, n) { const C = new THREE.CatmullRomCurve3(K.map(k => new THREE.Vector3(k[0], k[1], k[2]))), out = [];
+  for (let i = 0; i <= n; i++) { const t = i / n, f = t * (K.length - 1), a = Math.floor(f), b = Math.min(K.length - 1, a + 1), w = f - a, p = C.getPoint(t);
+    out.push([p.x, p.y, p.z, K[a][3] + (K[b][3] - K[a][3]) * w, K[a][4] + (K[b][4] - K[a][4]) * w, (K[a][5] || 0) + ((K[b][5] || 0) - (K[a][5] || 0)) * w]); }
+  return out; }
+// a bevelled extruded plate from a 2D outline (x right, y up), depth d
+function bstPlate(pts, d, bev) { const s = new THREE.Shape(); pts.forEach((p, i) => i ? s.lineTo(p[0], p[1]) : s.moveTo(p[0], p[1])); s.closePath();
+  const g = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 1, steps: 1 }); g.translate(0, 0, -d / 2); return g; }
+// a tapered tube along points (radius r0 → r1) built as a loft
+function bstHorn(K, r0, r1, sides) { const P = bstPath(K.map((k, i) => [k[0], k[1], k[2], r0 + (r1 - r0) * i / (K.length - 1), r0 + (r1 - r0) * i / (K.length - 1)]), 14);
+  return bstLoft(P, sides || 6, { c0: 0xffffff, c1: 0xffffff }); }
+
+/* ---------------- 麒麟 ----------------
+   Reference: a war-horse build (deep chest, heavy neck, strong haunch), dragon head, gold antlers, flame mane.
+   Three things that make it read: (1) big branched gold antlers  (2) jade flame mane + flame tail streaming back
+   (3) armoured body: dark-jade scales, gold-rimmed plates, sharp jade crystal fins breaking the back line. */
+function bstFlame(B, fx, w, h, x, y, z, ry, rx, c1, c2, sp, op) { const tex = bstFlameTex(c1, c2), g = bstFlameGeo(w, h);
+  const m = new THREE.Mesh(g, bstFlameMat(tex, op == null ? .9 : op, false)), m2 = new THREE.Mesh(g, bstFlameMat(tex, .55, true)); m.add(m2);
+  m.position.set(x, y, z); m.rotation.set(rx || 0, ry || 0, 0, 'YXZ'); B.add(m); fx.fl.push({ m, mats: [m.material, m2.material], sp: sp || 1.2, ph: Math.random() * 6, rx: rx || 0 }); return m; }
+BEAST.qilin = function () {
+  const G = new THREE.Group(), B = new THREE.Group(); G.add(B); const legs = [], fx = { fl: [], mote: [], glow: [] };
+  const M = {
+    body: new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 60, specular: 0x2a5a4a }),
+    gold: new THREE.MeshPhongMaterial({ color: 0xc89a48, emissive: 0x1e1204, specular: 0xffe8b0, shininess: 110, flatShading: true }),
+    goldD: new THREE.MeshPhongMaterial({ color: 0x8a6428, emissive: 0x120a02, specular: 0xffd890, shininess: 90, flatShading: true }),
+    scale: new THREE.MeshPhongMaterial({ color: 0x1e5a4a, emissive: 0x04140e, specular: 0x9affe0, shininess: 120, flatShading: true }),
+    jade: new THREE.MeshPhongMaterial({ color: 0x4ad8b0, emissive: 0x0c5a44, specular: 0xffffff, shininess: 130, flatShading: true }),
+    hoof: new THREE.MeshPhongMaterial({ color: 0x14100c, specular: 0xffd27a, shininess: 80, flatShading: true }),
+    eye: new THREE.MeshBasicMaterial({ color: 0xfff0a0 }), edge: new THREE.LineBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: .8 })
+  };
+  const add = (geo, m, p, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); (p || B).add(o); return o; };
+  const edges = (o, a) => { const l = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, a || 30), M.edge); o.add(l); return o; };
+  const BODY = [0x061a16, 0x2a8a72];
+  // --- torso (forward = +z): deep chest, tucked waist, heavy haunch ---
+  add(bstLoft(bstPath([[0, 1.3, -1.0, .2, .22], [0, 1.4, -.78, .44, .46], [0, 1.4, -.45, .46, .5], [0, 1.33, -.08, .4, .44], [0, 1.36, .28, .46, .56], [0, 1.3, .58, .4, .52], [0, 1.46, .8, .28, .36]], 16), 13, { ridge: .12, flat: .15, c0: BODY[0], c1: BODY[1] }), M.body);
+  // --- neck: short, heavy, rising forward ---
+  add(bstLoft(bstPath([[0, 1.42, .72, .3, .38], [0, 1.72, .94, .24, .28], [0, 2.0, 1.06, .2, .23], [0, 2.18, 1.1, .19, .21]], 10), 9, { ridge: .2, c0: BODY[0], c1: BODY[1] }), M.body);
+  // --- head ---
+  const H = new THREE.Group(); H.position.set(0, 2.22, 1.12); H.scale.setScalar(1.35); B.add(H);
+  /* head 2 (owner: 头部很丑): a dragon-lion head — broad crown, strong cheekbones, a BLUNT square muzzle (no pointy snout),
+     heavy gold brow ridges diving into a V frown, narrow slanted glowing eyes recessed under them, a flat nose pad with
+     curled ridges (no holes), a strong half-open jaw with fangs, a jade crystal beard and swept cheek blades. */
+  const HC = [0x0a2a22, 0x4ac8a6];
+  add(bstLoft(bstPath([[0, .03, -.2, .15, .15], [0, .08, -.04, .2, .17], [0, .07, .12, .2, .14], [0, .02, .26, .155, .11], [0, -.01, .4, .13, .095], [0, -.02, .52, .125, .085], [0, -.03, .58, .1, .07]], 12), 8, { ridge: .3, flat: .35, c0: HC[0], c1: HC[1] }), M.body, H);
+  // lower jaw: strong, a little open
+  { const jw = add(bstLoft(bstPath([[0, -.06, -.02, .13, .06], [0, -.1, .22, .11, .05], [0, -.11, .44, .09, .04], [0, -.11, .52, .07, .035]], 8), 7, { c0: 0x061612, c1: 0x1a4a3c }), M.body, H); jw.rotation.x = .1;
+    add(bstLoft(bstPath([[0, -.06, .1, .1, .03], [0, -.06, .48, .07, .025]], 4), 6, { c0: 0x3a0a0e, c1: 0x5a1418 }), M.body, H); }
+  // flat nose pad on the muzzle end with two curled ridges (relief, no holes)
+  edges(add(bstPlate([[-.08, .06], [.08, .06], [.1, -.02], [0, -.07], [-.1, -.02]], .008, .006), M.goldD, H, 0, .065, .52)).rotation.x = -Math.PI / 2 + .25;
+  for (const s of [-1, 1]) { const c = add(new THREE.TorusGeometry(.03, .009, 4, 10, Math.PI * 1.3), M.gold, H, s * .055, .03, .585); c.rotation.set(0, s * .3, s > 0 ? .4 : Math.PI - .4); }
+  // bridge ridges running from the nose up between the brows
+  add(bstHorn([[0, .06, .54], [0, .1, .36], [0, .13, .2], [0, .15, .08]], .018, .012, 4), M.gold, H);
+  for (const s of [-1, 1]) {
+    // heavy brow ridge: thick gold plate from the temple diving toward the nose = V frown
+    add(bstHorn([[s * .19, .12, .02], [s * .17, .14, .16], [s * .12, .135, .26], [s * .05, .11, .33]], .034, .014, 5), M.gold, H);
+    add(bstHorn([[s * .2, .09, .0], [s * .26, .14, -.1], [s * .3, .2, -.2]], .02, .006, 4), M.gold, H);
+    // narrow slanted almond eye with slit pupil, recessed under the brow, turned a little forward
+    const eg0 = new THREE.Group(); eg0.position.set(s * .15, .075, .2); eg0.rotation.set(0, s * .45, s * -.32); H.add(eg0);
+    const eye = add(new THREE.SphereGeometry(.07, 10, 6), M.eye, eg0); eye.scale.set(1, .34, .3); eye.material = new THREE.MeshBasicMaterial({ color: 0xffb428 });
+    add(new THREE.BoxGeometry(.012, .028, .02), new THREE.MeshBasicMaterial({ color: 0x1a0a00 }), eg0, 0, 0, .008);
+    const rim = add(new THREE.TorusGeometry(.07, .007, 3, 14), new THREE.MeshBasicMaterial({ color: 0x0a0604 }), eg0); rim.scale.set(1, .34, 1);
+    const eg = new THREE.Sprite(new THREE.SpriteMaterial({ map: bstDotTex(), color: 0xffb040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); eg.scale.setScalar(.16); eg.position.set(s * .16, .075, .22); H.add(eg); fx.glow.push(eg);
+    // cheekbone plate + swept cheek blades breaking the outline
+    edges(add(bstPlate([[.1, 0], [-.28, .1], [-.52, .04], [-.3, -.04], [0, -.05]], .012, .006), M.jade, H, s * .19, -.02, .0)).rotation.set(0, Math.PI / 2 - s * .25, 0);
+    edges(add(bstPlate([[.06, 0], [-.24, .16], [-.4, .1], [-.18, -.03]], .012, .006), M.gold, H, s * .17, .07, -.08)).rotation.set(0, Math.PI / 2 - s * .35, 0);
+    // fangs: two long upper fangs at the front, a small row behind; lower tusks up
+    for (let f = 0; f < 3; f++) { const fg = add(new THREE.ConeGeometry(f ? .012 : .018, f ? .05 : .1, 4), M.eye, H, s * (.075 - f * .008), -.07 - (f ? 0 : .02), .5 - f * .07); fg.rotation.x = Math.PI; fg.material = new THREE.MeshPhongMaterial({ color: 0xfff6e0, shininess: 80, flatShading: true }); }
+    add(new THREE.ConeGeometry(.014, .07, 4), M.eye, H, s * .07, -.06, .44).material = new THREE.MeshPhongMaterial({ color: 0xfff6e0, flatShading: true });
+    // whiskers from the nose pad, short and swept back
+    add(bstHorn([[s * .1, .0, .55], [s * .22, -.04, .46], [s * .32, -.14, .3], [s * .36, -.28, .12]], .013, .004, 4), M.gold, H); }
+  // jade crystal beard under the chin
+  for (let k = 0; k < 5; k++) { const c = edges(add(new THREE.OctahedronGeometry(.05, 0), M.jade, H, (k - 2) * .045, -.17 - Math.abs(k - 2) * -.015, .3 - Math.abs(k - 2) * .04)); c.scale.set(.5, 1.8 - Math.abs(k - 2) * .35, .5); c.rotation.x = .5; }
+  for (const s of [-1, 1]) {
+    // antlers: main beam + three tines
+    add(bstHorn([[s * .07, .14, .02], [s * .15, .36, -.08], [s * .22, .6, -.26], [s * .23, .82, -.5], [s * .2, .96, -.8]], .055, .012, 6), M.gold, H);
+    add(bstHorn([[s * .16, .4, -.11], [s * .32, .55, -.04], [s * .46, .74, -.1]], .03, .008, 5), M.gold, H);
+    add(bstHorn([[s * .22, .64, -.3], [s * .36, .86, -.27], [s * .42, 1.06, -.38]], .026, .007, 5), M.gold, H);
+    add(bstHorn([[s * .22, .82, -.56], [s * .34, .96, -.6], [s * .38, 1.04, -.76]], .022, .006, 5), M.gold, H); }
+  { const c = edges(add(new THREE.OctahedronGeometry(.08, 0), M.jade, H, 0, .22, .02)); c.scale.set(.7, 1.6, .7); }
+  // head flame mane (behind the jaw)
+  for (const s of [-1, 1]) bstFlame(H, fx, .5, .7, s * .1, .02, -.12, s * 1.2, -1.1, 'rgba(40,230,190,1)', 'rgba(255,235,160,1)', 1.4, .8);
+  // --- armour: chest plate, layered pauldrons, hip plates, gold collar ring ---
+  { const cp = edges(add(bstPlate([[-.3, .34], [.3, .34], [.38, .06], [.2, -.3], [0, -.44], [-.2, -.3], [-.38, .06]], .05, .022), M.gold, B, 0, 1.3, 1.0)); cp.rotation.x = -.38; cp.scale.set(.85, .85, 1);
+    const ci = edges(add(bstPlate([[-.1, .16], [.1, .16], [.07, -.1], [0, -.22], [-.07, -.1]], .03, .012), M.jade, B, 0, 1.28, 1.05)); ci.rotation.x = -.38;
+    add(new THREE.TorusGeometry(.27, .035, 5, 14), M.gold, B, 0, 1.62, .9).rotation.x = Math.PI / 2 - .7; }
+  // war caparison: one armoured cloth-plate draped over the back from shoulder to haunch, its lower hem cut into sharp points
+  { const RZ = [[-.85, .42, .44], [-.5, .5, .54], [-.1, .44, .48], [.28, .5, .6], [.6, .44, .56]], rr = z => { let a = RZ[0], b = RZ[RZ.length - 1]; for (let k = 0; k < RZ.length - 1; k++) if (z >= RZ[k][0] && z <= RZ[k + 1][0]) { a = RZ[k]; b = RZ[k + 1]; } const w = (z - a[0]) / ((b[0] - a[0]) || 1); return [a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w]; };
+    const NZ = 24, NA = 14, pos = [], idx = [], z0 = -.82, z1 = .62;
+    for (let i = 0; i <= NZ; i++) { const z = z0 + (z1 - z0) * i / NZ, [rx, ry] = rr(z), tooth = (i % 3 === 0) ? .42 : (i % 3 === 1 ? .12 : .2), ph = 1.05 + tooth;
+      for (let j = 0; j <= NA; j++) { const a = -ph + 2 * ph * j / NA, e = 1.05 + .02 * Math.abs(Math.sin(a * 3)); pos.push(Math.sin(a) * rx * e, 1.36 + Math.cos(a) * ry * e, z); } }
+    for (let i = 0; i < NZ; i++) for (let j = 0; j < NA; j++) { const a = i * (NA + 1) + j, b = a + 1, c = a + NA + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
+    let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g = g.toNonIndexed(); g.computeVertexNormals();
+    const cap = BEAST._cap = add(g, new THREE.MeshPhongMaterial({ color: 0xc89a48, emissive: 0x1e1204, specular: 0xffe8b0, shininess: 110, flatShading: true, side: THREE.DoubleSide })); cap.castShadow = true;
+    // a jade trim line along the top edge of the hem, and gold studs
+    for (const s of [-1, 1]) { const pts = []; for (let i = 0; i <= 16; i++) { const z = z0 + (z1 - z0) * i / 16, [rx, ry] = rr(z); pts.push(new THREE.Vector3(s * Math.sin(1.05) * rx * 1.07, 1.36 + Math.cos(1.05) * ry * 1.07, z)); }
+      add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, .02, 5, false), M.jade);
+      for (let i = 1; i < 8; i++) { const z = z0 + (z1 - z0) * i / 8, [rx, ry] = rr(z); add(new THREE.OctahedronGeometry(.035, 0), M.gold, B, s * Math.sin(.6) * rx * 1.08, 1.36 + Math.cos(.6) * ry * 1.08, z); } }
+    // a raised saddle seat in the middle (the rider sits here)
+    const seat = add(bstPlate([[-.3, .0], [-.2, .12], [.2, .12], [.3, 0], [.22, -.06], [-.22, -.06]], .34, .03), M.goldD, B, 0, 1.92, -.12); seat.rotation.y = Math.PI / 2; }
+  // --- dorsal crystal fins (silhouette breakers) ---
+  for (let i = 0; i < 8; i++) { const t = i / 7, z = .7 - t * 1.6, y = 1.8 + Math.sin(t * Math.PI) * .06 - t * .12, h = (.42 - t * .2) * (i === 0 ? 1.3 : 1);
+    const f = edges(add(bstPlate([[0, 0], [-.16, h * .5], [-.34, h], [.02, h * .45], [.12, 0]], .025, .01), M.jade, B, 0, y, z)); f.rotation.set(-.1, Math.PI / 2, 0); }
+  // --- scales: overlapping hex plates lying on the flanks and haunch ---
+  { const sg = new THREE.CylinderGeometry(.06, .06, .02, 5); const N = 110, im = new THREE.InstancedMesh(sg, M.scale, N); const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(); let n = 0;
+    for (const s of [-1, 1]) for (let r = 0; r < 3; r++) for (let i = 0; i < 13 && n < N; i++) { const z = .62 - i * .13 + (r % 2) * .065, a = -.25 - r * .26, yy = 1.36 + Math.sin(a) * .42, R = (z > .1 ? .44 : z < -.3 ? .45 : .4) * Math.cos(a) + .02;
+        e.set(0, 0, s * (Math.PI / 2 - a), 'XYZ'); q.setFromEuler(e); const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), .35); q.multiply(tilt);
+        m4.compose(new THREE.Vector3(s * R, yy, z), q, new THREE.Vector3(1, 1, 1)); im.setMatrixAt(n++, m4); }
+    im.count = n; B.add(im); }
+  // --- dragon veins: thin glowing jade lines running along the flanks and up the neck ---
+  { const vm = new THREE.MeshBasicMaterial({ color: 0x6affd8 }); fx.vein = vm;
+    for (const s of [-1, 1]) for (const [a0, z0, z1] of [[.15, .75, -.95], [-.25, .6, -.9]]) { const pts = []; for (let i = 0; i <= 12; i++) { const t = i / 12, z = z0 + (z1 - z0) * t, R = .46 + Math.sin(t * Math.PI) * .02, a = a0 + Math.sin(t * 9) * .08; pts.push(new THREE.Vector3(s * Math.cos(a) * R, 1.36 + Math.sin(a) * .5, z)); }
+      add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, .012, 4, false), vm); }
+    for (const s of [-1, 1]) add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(s * .26, 1.5, .78), new THREE.Vector3(s * .2, 1.8, .96), new THREE.Vector3(s * .15, 2.1, 1.1)]), 20, .012, 4, false), vm); }
+  // --- legs: thick, muscled, with gold greaves, fetlock flames and dark hooves ---
+  const legDef = [[.22, 1.18, .58, 0], [-.22, 1.18, .58, 0], [.25, 1.24, -.66, 1], [-.25, 1.24, -.66, 1]];
+  for (const [x, y, z, hind] of legDef) { const L = new THREE.Group(); L.position.set(x, y, z); B.add(L); legs.push(L);
+    const K = hind ? [[0, .1, .04, .26, .3], [0, -.3, -.14, .18, .2], [0, -.6, -.22, .1, .1], [0, -.92, -.08, .075, .075], [0, -1.12, -.03, .08, .08]]
+      : [[0, .08, .02, .22, .26], [0, -.32, .08, .14, .16], [0, -.62, .03, .085, .09], [0, -.94, .06, .07, .07], [0, -1.08, .08, .078, .078]];
+    add(bstLoft(bstPath(K, 10), 7, { c0: BODY[0], c1: 0x2e8a70 }), M.body, L);
+    edges(add(bstPlate([[-.08, .18], [.08, .18], [.09, -.12], [0, -.2], [-.09, -.12]], .025, .012), M.gold, L, 0, hind ? -.74 : -.7, hind ? -.17 : .12)).rotation.y = hind ? Math.PI : 0;
+    const hy = hind ? -1.16 : -1.12, hz = hind ? -.03 : .09;
+    add(new THREE.CylinderGeometry(.07, .1, .1, 6), M.hoof, L, 0, hy, hz);
+    add(new THREE.TorusGeometry(.095, .014, 4, 8), M.gold, L, 0, hy + .05, hz).rotation.x = Math.PI / 2;
+    for (let k = 0; k < 2; k++) bstFlame(L, fx, .36, .5, 0, hy - .02, hz - .05, k * Math.PI / 2 + .4, -.5, 'rgba(255,150,40,1)', 'rgba(255,240,170,1)', 1.8, .9); }
+  // --- flame mane along the neck crest, spine flames, and a big flame tail ---
+  for (let i = 0; i < 6; i++) { const t = i / 5; for (let k = 0; k < 2; k++) bstFlame(B, fx, .8 - t * .2, 1.4 - t * .3, 0, 1.6 + t * .62, .84 + t * .28, k ? -.45 : .45, -1.05 - t * .2, 'rgba(20,210,170,1)', 'rgba(255,240,170,1)', 1.3 + t * .3, .95); }
+  for (let i = 0; i < 4; i++) for (let k = 0; k < 2; k++) bstFlame(B, fx, .7, 1.0, 0, 1.78 - i * .05, .45 - i * .4, k ? -.4 : .4, -1.25, 'rgba(20,210,170,1)', 'rgba(255,240,170,1)', 1.2, .8);
+  add(bstHorn([[0, 1.32, -.98], [0, 1.3, -1.2], [0, 1.4, -1.36]], .1, .05, 6), M.goldD);
+  for (let k = 0; k < 3; k++) bstFlame(B, fx, 1.2, 2.1, 0, 1.4, -1.3, (k - 1) * .55, -1.15, 'rgba(255,120,40,1)', 'rgba(110,255,215,1)', 1.6, .95);
+  // --- motes ---
+  for (let i = 0; i < 18; i++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: bstDotTex(), color: i % 3 ? 0x8affd8 : 0xffd27a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    sp.userData.o = new THREE.Vector3(); sp.userData.t = Math.random(); B.add(sp); fx.mote.push(sp); }
+  G.userData.tick = (dt, T) => { for (const f of fx.fl) { for (const mm of f.mats) mm.uniforms.uOff.value = -T * f.sp * .6; const k = 1 + Math.sin(T * 8 + f.ph) * .07; f.m.scale.set(k, 1 / k + Math.sin(T * 5.3 + f.ph) * .08, 1); f.m.rotation.x = f.rx + Math.sin(T * 3 + f.ph) * .06; }
+    for (const s of fx.mote) { let t = (s.userData.t += dt * .4); if (t > 1) { t = s.userData.t = 0; const r = Math.random(); s.userData.o.set((Math.random() - .5) * .5, r < .5 ? 1.8 + r * 1.2 : 1.5, r < .5 ? .9 + r * .5 : -1.2 + Math.random() * .3); }
+      s.position.set(s.userData.o.x + Math.sin(T * 2 + s.id) * .1, s.userData.o.y + t * 1.2, s.userData.o.z - t * .5); s.scale.setScalar(.1 * (1 - t) + .02); s.material.opacity = (1 - t) * .9; }
+    for (const g of fx.glow) g.material.opacity = .65 + Math.sin(T * 3) * .25; if (fx.vein) fx.vein.color.setHSL(.45, .9, .55 + Math.sin(T * 2.2) * .15); };
+  { const host = new THREE.Mesh(new THREE.BoxGeometry(.001, .001, .001), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); let last = 0;
+    host.onBeforeRender = () => { const now = performance.now() / 1000, dt = Math.min(.1, last ? now - last : .016); last = now; G.userData.tick(dt, now); }; host.frustumCulled = false; B.add(host); }
+  G.traverse(o => { if (o.isMesh && !o.material.blending) o.castShadow = true; });
+  const seat = BEAST._cap; BEAST._cap = null; return { g: G, b: B, legs, head: H, seat };
+};
+
+/* ================= the kit every other 神兽 is built from (same look as 麒麟) =================
+   pal: c0 / c1 = body belly / back colours, gold, acc (crystal / accent), eye, fA / fB = flame colours (rgba strings), glow */
+function bstKit(pal) {
+  const G = new THREE.Group(), B = new THREE.Group(); G.add(B); const fx = { fl: [], mote: [], glow: [], pulse: [] }, legs = [];
+  const ph = (c, o) => new THREE.MeshPhongMaterial(Object.assign({ color: c, flatShading: true, shininess: 90, specular: 0xffffff }, o || {}));
+  const M = { body: new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 60, specular: pal.spec || 0x2a3a4a }),
+    gold: ph(pal.gold || 0xc89a48, { emissive: 0x1e1204, specular: 0xffe8b0, shininess: 110 }), goldD: ph(pal.goldD || 0x8a6428, { emissive: 0x120a02, specular: 0xffd890 }),
+    acc: ph(pal.acc, { emissive: pal.accE == null ? 0x0c3040 : pal.accE, shininess: 130 }), dark: ph(pal.dark || 0x14100c, { specular: 0x886644, shininess: 70 }),
+    fang: ph(0xfff6e0, { shininess: 80 }), eye: new THREE.MeshBasicMaterial({ color: pal.eye || 0xffb428 }), glow: new THREE.MeshBasicMaterial({ color: pal.glow || 0x6affd8 }),
+    edge: new THREE.LineBasicMaterial({ color: pal.edge || 0xffe2a0, transparent: true, opacity: .8 }) };
+  const K = { G, B, fx, legs, M, pal };
+  K.add = (geo, m, p, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); (p || B).add(o); return o; };
+  K.edges = (o, a) => { o.add(new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, a || 30), M.edge)); return o; };
+  K.loft = (keys, sides, opt, p, n) => K.add(bstLoft(bstPath(keys, n || 12), sides || 10, Object.assign({ c0: pal.c0, c1: pal.c1 }, opt || {})), M.body, p);
+  K.horn = (keys, r0, r1, m, p, sides) => K.add(bstHorn(keys, r0, r1, sides || 6), m || M.gold, p);
+  K.plate = (pts, d, m, p, x, y, z, rx, ry, rz) => { const o = K.edges(K.add(bstPlate(pts, d, Math.min(.02, d * .5)), m || M.gold, p, x, y, z)); o.rotation.set(rx || 0, ry || 0, rz || 0); return o; };
+  K.flame = (p, w, h, x, y, z, ry, rx, sp, op, a, b) => bstFlame(p || B, fx, w, h, x, y, z, ry, rx, a || pal.fA, b || pal.fB, sp, op);
+  K.crystal = (p, x, y, z, w, h, rx, rz, m) => { const c = K.edges(K.add(new THREE.OctahedronGeometry(w, 0), m || M.acc, p, x, y, z)); c.scale.set(1, h / w, 1); c.rotation.set(rx || 0, 0, rz || 0); return c; };
+  K.glowDot = (p, x, y, z, s, col) => { const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: bstDotTex(), color: col || pal.eye || 0xffb040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); g.scale.setScalar(s); g.position.set(x, y, z); (p || B).add(g); fx.glow.push(g); return g; };
+  // fierce slanted slit eye (the eyes matter most — owner's dragon rule)
+  K.eye = (p, s, x, y, z, r, ry, rz) => { const g = new THREE.Group(); g.position.set(s * x, y, z); g.rotation.set(0, s * (ry == null ? .45 : ry), s * (rz == null ? -.32 : rz)); p.add(g);
+    const e = K.add(new THREE.SphereGeometry(r, 10, 6), M.eye, g); e.scale.set(1, .34, .3); K.add(new THREE.BoxGeometry(r * .17, r * .4, r * .3), new THREE.MeshBasicMaterial({ color: 0x0a0400 }), g, 0, 0, r * .12);
+    const rim = K.add(new THREE.TorusGeometry(r, r * .1, 3, 14), new THREE.MeshBasicMaterial({ color: 0x060404 }), g); rim.scale.set(1, .34, 1); K.glowDot(p, s * x, y, z + .02, r * 3.2); return g; };
+  K.brow = (p, s, a, b, c, r, m) => K.horn([[s * a[0], a[1], a[2]], [s * b[0], b[1], b[2]], [s * c[0], c[1], c[2]]], r, r * .45, m || M.gold, p, 5);
+  K.fangs = (p, s, x, y, z, n, big) => { for (let f = 0; f < n; f++) { const fg = K.add(new THREE.ConeGeometry(f ? big * .6 : big, f ? big * 2.8 : big * 5.5, 4), M.fang, p, s * (x - f * .01), y, z - f * big * 4); fg.rotation.x = Math.PI; } };
+  // a leg: a group pivoting at the hip; keys go down from 0; foot 'hoof' | 'paw' | 'claw'
+  K.leg = (x, y, z, keys, foot, opt) => { opt = opt || {}; const L = new THREE.Group(); L.position.set(x, y, z); B.add(L); legs.push(L);
+    K.loft(keys, 7, { c0: pal.c0, c1: opt.c1 || pal.c1 }, L, 10); const e = keys[keys.length - 1];
+    if (foot === 'hoof') { K.add(new THREE.CylinderGeometry(.07, .1, .1, 6), M.dark, L, e[0], e[1] - .04, e[2]); K.add(new THREE.TorusGeometry(.095, .014, 4, 8), M.gold, L, e[0], e[1], e[2]).rotation.x = Math.PI / 2; }
+    else { const pw = K.add(new THREE.SphereGeometry(e[3] * 1.5, 7, 4), M.body, L, e[0], e[1] - .02, e[2] + .04); pw.scale.set(1, .55, 1.3); pw.material = new THREE.MeshPhongMaterial({ color: opt.paw || pal.paw || 0x222222, flatShading: true });
+      for (let c = -1; c <= 1; c++) { const cl = K.add(new THREE.ConeGeometry(.02, .1, 4), M.fang, L, e[0] + c * .045, e[1] - .03, e[2] + .13); cl.rotation.x = Math.PI / 2 + .5; if (foot === 'claw') cl.scale.setScalar(1.6); } }
+    if (opt.greave) K.plate([[-.08, .17], [.08, .17], [.09, -.12], [0, -.2], [-.09, -.12]], .025, opt.greave, L, keys[2][0], keys[2][1] - .06, keys[2][2] + (opt.back ? -.08 : .08), 0, opt.back ? Math.PI : 0, 0);
+    if (opt.flame) for (let k = 0; k < 2; k++) K.flame(L, .34, .48, e[0], e[1] - .06, e[2], k * Math.PI / 2 + .4, -.5, 1.8, .85, opt.flame[0], opt.flame[1]);
+    return L; };
+  // the usual four legs
+  K.legs4 = (o) => { const fy = o.fy || 1.15, hy = o.hy || 1.2, fz = o.fz || .55, hz = o.hz || -.65, w = o.w || .22, sc = o.sc || 1, foot = o.foot || 'paw';
+    const F = [[0, .08, .02, .22 * sc, .26 * sc], [0, -fy * .28, .08, .14 * sc, .16 * sc], [0, -fy * .55, .03, .09 * sc, .09 * sc], [0, -fy * .82, .06, .07 * sc, .07 * sc], [0, -fy + .06, .08, .075 * sc, .075 * sc]];
+    const Hd = [[0, .1, .04, .26 * sc, .3 * sc], [0, -hy * .26, -.14, .18 * sc, .2 * sc], [0, -hy * .5, -.22, .1 * sc, .1 * sc], [0, -hy * .78, -.08, .075 * sc, .075 * sc], [0, -hy + .06, -.03, .08 * sc, .08 * sc]];
+    for (const s of [1, -1]) K.leg(s * w, fy, fz, F, foot, o); for (const s of [1, -1]) K.leg(s * (w + .03), hy, hz, Hd, foot, Object.assign({ back: 1 }, o)); };
+  K.motes = (n, spawn, cols) => { for (let i = 0; i < n; i++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: bstDotTex(), color: cols[i % cols.length], blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+      sp.userData.o = new THREE.Vector3(); sp.userData.t = Math.random(); sp.userData.sp = spawn; B.add(sp); fx.mote.push(sp); } };
+  K.finish = (head, rise) => { rise = rise || [1.2, .5];
+    G.userData.tick = (dt, T) => { for (const f of fx.fl) { for (const mm of f.mats) mm.uniforms.uOff.value = -T * f.sp * .6; const k = 1 + Math.sin(T * 8 + f.ph) * .07; f.m.scale.set(k, 1 / k + Math.sin(T * 5.3 + f.ph) * .08, 1); f.m.rotation.x = f.rx + Math.sin(T * 3 + f.ph) * .06; }
+      for (const s of fx.mote) { let t = (s.userData.t += dt * .4); if (t > 1) { t = s.userData.t = 0; const o = s.userData.sp(); s.userData.o.set(o[0], o[1], o[2]); }
+        s.position.set(s.userData.o.x + Math.sin(T * 2 + s.id) * .1, s.userData.o.y + t * rise[0], s.userData.o.z - t * rise[1]); s.scale.setScalar(.1 * (1 - t) + .02); s.material.opacity = (1 - t) * .9; }
+      for (const g of fx.glow) g.material.opacity = .65 + Math.sin(T * 3) * .25; for (const f of fx.pulse) f(T, dt); };
+    const host = new THREE.Mesh(new THREE.BoxGeometry(.001, .001, .001), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); let last = 0;
+    host.onBeforeRender = () => { const now = performance.now() / 1000, dt = Math.min(.1, last ? now - last : .016); last = now; G.userData.tick(dt, now); }; host.frustumCulled = false; B.add(host);
+    G.traverse(o => { if (o.isMesh && o.material && !o.material.isShaderMaterial && !(o.material.blending === THREE.AdditiveBlending)) o.castShadow = true; });
+    let seat = null; for (const c of B.children) if (c.isMesh && c.material === M.body) { seat = c; break; }
+    return { g: G, b: B, legs, head, seat }; };
+  return K; }
+// canvas text glyph (王 / 法 seals) on a transparent plane
+function bstGlyph(ch, col, size) { const k = 'g' + ch + col; let t = BEAST.T[k]; if (!t) { const cv = document.createElement('canvas'); cv.width = cv.height = 128; const x = cv.getContext('2d'); x.clearRect(0, 0, 128, 128);
+    x.font = '900 100px serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.shadowColor = col; x.shadowBlur = 14; x.fillStyle = col; x.fillText(ch, 64, 70); t = BEAST.T[k] = new THREE.CanvasTexture(cv); }
+  return new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })); }
+
+/* ---- shared heads ---- */
+// canine (天狼 哮天犬 霜狼神): long wedge snout, tall swept ears, gold brow ridges in a V, slit eyes, snarling fangs
+function bstHeadCanine(K, H, o) { o = o || {};
+  K.loft([[0, .04, -.18, .17, .16], [0, .08, -.02, .2, .17], [0, .05, .14, .16, .13], [0, -.02, .32, .1, .085], [0, -.05, .48, .07, .06], [0, -.06, .54, .05, .045]], 8, { ridge: .3, flat: .3, c0: o.c0 || K.pal.c0, c1: o.c1 || K.pal.c1 }, H);
+  const jw = K.loft([[0, -.08, -.04, .12, .05], [0, -.12, .2, .09, .04], [0, -.13, .44, .05, .028]], 7, { c0: 0x0a0a0a, c1: o.c0 || K.pal.c0 }, H); jw.rotation.x = .16;
+  K.add(new THREE.SphereGeometry(.035, 6, 4), K.M.dark, H, 0, -.03, .55).scale.set(1.3, .8, .8);
+  for (const s of [-1, 1]) { const ear = K.loft([[0, 0, 0, .07, .03], [0, .14, -.04, .04, .018], [0, .28, -.12, .01, .008]], 4, { c0: o.c0 || K.pal.c0, c1: o.c1 || K.pal.c1 }, H); ear.position.set(s * .11, .16, -.08); ear.rotation.z = s * -.25;
+    K.brow(H, s, [.16, .1, .02], [.11, .13, .18], [.04, .09, .3], .03, o.brow);
+    K.eye(H, s, .135, .07, .18, .055); K.fangs(H, s, .055, -.08, .46, 3, .016);
+    const lf = K.add(new THREE.ConeGeometry(.012, .06, 4), K.M.fang, H, s * .05, -.1, .42); }
+  return H; }
+// feline (白虎 九尾灵猫): broad short muzzle, round skull, short ears, sabre fangs, cheek ruff
+function bstHeadCat(K, H, o) { o = o || {};
+  K.loft([[0, .04, -.16, .18, .17], [0, .07, 0, .21, .18], [0, .02, .16, .17, .13], [0, -.03, .28, .12, .09], [0, -.05, .34, .09, .07]], 9, { ridge: .2, flat: .3, c0: o.c0 || K.pal.c0, c1: o.c1 || K.pal.c1 }, H);
+  K.loft([[0, -.08, -.02, .12, .05], [0, -.11, .18, .09, .04], [0, -.12, .3, .06, .03]], 7, { c0: 0x101010, c1: o.c0 || K.pal.c0 }, H).rotation.x = .12;
+  K.add(new THREE.SphereGeometry(.03, 6, 4), K.M.dark, H, 0, -.02, .35).scale.set(1.4, .8, .8);
+  for (const s of [-1, 1]) { const ear = K.loft([[0, 0, 0, .07, .03], [0, .1, -.02, .03, .015], [0, .16, -.05, .006, .006]], 4, { c0: o.c0 || K.pal.c0, c1: o.c1 || K.pal.c1 }, H); ear.position.set(s * .13, .17, -.06); ear.rotation.z = s * -.35;
+    K.brow(H, s, [.17, .11, .0], [.12, .14, .14], [.04, .1, .24], .03, o.brow);
+    K.eye(H, s, .135, .08, .15, .055, .35, -.25);
+    const sab = K.add(new THREE.ConeGeometry(.02, .16, 4), K.M.fang, H, s * .06, -.14, .27); sab.rotation.x = Math.PI - .15;
+    for (let r = 0; r < 3; r++) K.plate([[0, 0], [-.22, .06 - r * .04], [-.3, -.02 - r * .05], [-.1, -.06]], .012, o.ruff || K.M.body, H, s * .17, .0 - r * .06, -.02, 0, Math.PI / 2 - s * .3, s * -(.1 + r * .2)); }
+  return H; }
+// dragon-lion (麒麟-style; 白泽 獬豸 烛龙 鼍龙 use variants)
+function bstHeadDragon(K, H, o) { o = o || {}; const c0 = o.c0 || K.pal.c0, c1 = o.c1 || K.pal.c1, L = o.long || 1;
+  K.loft([[0, .03, -.2, .15, .15], [0, .08, -.04, .2, .17], [0, .07, .12, .2, .14], [0, .02, .26 * L, .155, .11], [0, -.01, .4 * L, .13, .095], [0, -.02, .52 * L, .125, .085], [0, -.03, .58 * L, .1, .07]], 8, { ridge: .3, flat: .35, c0, c1 }, H);
+  K.loft([[0, -.06, -.02, .13, .06], [0, -.1, .22 * L, .11, .05], [0, -.11, .44 * L, .09, .04], [0, -.11, .52 * L, .07, .035]], 7, { c0: 0x0a0606, c1: c0 }, H).rotation.x = .1;
+  K.plate([[-.08, .06], [.08, .06], [.1, -.02], [0, -.07], [-.1, -.02]], .008, K.M.goldD, H, 0, .065, .52 * L, -Math.PI / 2 + .25);
+  for (const s of [-1, 1]) { const c = K.add(new THREE.TorusGeometry(.03, .009, 4, 10, Math.PI * 1.3), K.M.gold, H, s * .055, .03, .585 * L); c.rotation.set(0, s * .3, s > 0 ? .4 : Math.PI - .4);
+    K.brow(H, s, [.19, .12, .02], [.14, .14, .2], [.05, .11, .33], .034, o.brow);
+    K.eye(H, s, .15, .075, .2, .07); K.fangs(H, s, .075, -.08, .5 * L, 3, .018);
+    if (o.whisker !== false) K.horn([[s * .1, .0, .55 * L], [s * .22, -.04, .46 * L], [s * .32, -.14, .3 * L], [s * .36, -.28, .12 * L]], .013, .004, o.brow || K.M.gold, H, 4);
+    if (o.blade) K.plate([[.1, 0], [-.28, .1], [-.52, .04], [-.3, -.04], [0, -.05]], .012, o.blade, H, s * .19, -.02, .0, 0, Math.PI / 2 - s * .25, 0); }
+  return H; }
+
+/* ================= the other 15 ================= */
+// 天狼 (wolf): night-sky body with a glowing constellation along the back, a huge crescent moon floating behind, star-flame mane
+BEAST.tianlang = function () { const K = bstKit({ c0: 0x070a1e, c1: 0x34449a, acc: 0x9fd8ff, accE: 0x24508a, eye: 0x7affff, glow: 0x9fd8ff, fA: 'rgba(90,150,255,1)', fB: 'rgba(230,245,255,1)', paw: 0x101428, spec: 0x6a8aff });
+  const { B, M } = K;
+  K.loft([[0, 1.25, -1.0, .2, .2], [0, 1.32, -.76, .38, .42], [0, 1.3, -.42, .4, .44], [0, 1.24, -.08, .34, .38], [0, 1.32, .28, .42, .54], [0, 1.28, .58, .36, .5], [0, 1.44, .8, .27, .35]], 12, { ridge: .15, flat: .2 }, B, 16);
+  K.loft([[0, 1.42, .72, .3, .38], [0, 1.7, .96, .25, .3], [0, 1.94, 1.1, .21, .25]], 9, { ridge: .3 });
+  const H = new THREE.Group(); H.position.set(0, 2.0, 1.18); H.scale.setScalar(1.45); B.add(H); bstHeadCanine(K, H, { brow: M.acc });
+  // ruff of silver-blue blades round the neck
+  for (let i = 0; i < 9; i++) { const a = (i / 8 - .5) * 2.6; K.plate([[0, 0], [-.1, .34], [.06, .44], [.1, .1]], .015, i % 2 ? M.acc : M.gold, B, Math.sin(a) * .33, 1.72 + Math.cos(a) * .1, .92 - Math.abs(a) * .05, -.9, a * .6, -a * .5); }
+  // constellation: glowing stars on the back joined by thin light lines
+  { const st = [[.14, 1.74, .5], [-.1, 1.78, .22], [.08, 1.72, -.08], [-.12, 1.7, -.38], [.1, 1.66, -.66], [0, 1.6, -.92]], pts = st.map(a => new THREE.Vector3(a[0], a[1], a[2]));
+    st.forEach(a => { K.crystal(B, a[0], a[1], a[2], .05, .12, 0, 0, M.glow); K.glowDot(B, a[0], a[1], a[2], .35, 0xbfe4ff); });
+    K.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'chordal'), 40, .01, 4, false), M.glow); }
+  // the crescent moon floating behind the shoulders
+  { const mg = new THREE.Group(); mg.position.set(0, 2.3, -.1); B.add(mg); const moon = K.add(new THREE.TorusGeometry(.85, .1, 6, 40, Math.PI * 1.25), new THREE.MeshPhongMaterial({ color: 0xe8f0ff, emissive: 0x6a88c8, flatShading: true }), mg); moon.rotation.z = Math.PI * .62;
+    K.add(new THREE.TorusGeometry(.98, .012, 3, 60), M.glow, mg); K.glowDot(mg, 0, 0, 0, 2.2, 0x6a8aff).material.opacity = .4; K.fx.pulse.push((T) => { mg.rotation.y = Math.sin(T * .4) * .3; }); }
+  // star flame mane + tail
+  for (let i = 0; i < 5; i++) { const t = i / 4; for (const k of [-1, 1]) K.flame(B, .7 - t * .15, 1.2 - t * .2, 0, 1.6 + t * .34, .78 + t * .3, k * .45, -1.0 - t * .2, 1.3); }
+  K.loft([[0, 1.3, -.98, .12, .12], [0, 1.24, -1.25, .1, .1], [0, 1.32, -1.5, .05, .05]], 6, {}, B, 8);
+  for (let k = 0; k < 3; k++) K.flame(B, 1.0, 1.9, 0, 1.34, -1.35, (k - 1) * .55, -1.2, 1.5, .9);
+  K.legs4({ foot: 'claw', greave: M.goldD, flame: ['rgba(90,150,255,1)', 'rgba(230,245,255,1)'] });
+  K.motes(16, () => [(Math.random() - .5) * .6, 1.6 + Math.random() * .5, .6 - Math.random() * 1.8], [0xbfe4ff, 0xffffff, 0x7aa8ff]);
+  return K.finish(H); };
+
+// 白虎 (snow leopard): white tiger with black stripe plates, 王 on the brow, ice crystal spines, gold war harness, frost aura
+BEAST.baihu = function () { const K = bstKit({ c0: 0x8a909e, c1: 0xffffff, acc: 0xbfeaff, accE: 0x2a6a9a, eye: 0x6ae8ff, glow: 0xbfeaff, fA: 'rgba(160,220,255,1)', fB: 'rgba(255,255,255,1)', paw: 0xd8dce4, spec: 0xaaccff });
+  const { B, M } = K;
+  K.loft([[0, 1.18, -1.0, .2, .2], [0, 1.26, -.76, .42, .44], [0, 1.24, -.4, .42, .44], [0, 1.18, -.04, .36, .38], [0, 1.26, .3, .44, .52], [0, 1.22, .6, .38, .48], [0, 1.36, .82, .28, .34]], 12, { ridge: .1, flat: .2 }, B, 16);
+  K.loft([[0, 1.36, .74, .32, .38], [0, 1.6, .98, .28, .3], [0, 1.82, 1.1, .24, .26]], 9, { ridge: .2 });
+  const H = new THREE.Group(); H.position.set(0, 1.9, 1.2); H.scale.setScalar(1.5); B.add(H); bstHeadCat(K, H, { brow: M.gold, ruff: new THREE.MeshPhongMaterial({ color: 0xf4f6ff, flatShading: true }) });
+  // 王 on the forehead
+  { const w = bstGlyph('王', '#1a1a22', .22); w.material.blending = THREE.NormalBlending; w.position.set(0, .16, .1); w.rotation.x = -1.1; H.add(w); }
+  // black stripe plates wrapping the flanks
+  const stM = new THREE.MeshPhongMaterial({ color: 0x14141a, flatShading: true, shininess: 40 });
+  for (const s of [-1, 1]) for (let i = 0; i < 7; i++) { const z = .55 - i * .24, rx = (z > .1 ? .44 : .41) * 1.03, ry = (z > .1 ? .5 : .44) * 1.03, pts = []; for (let k = 0; k <= 8; k++) { const t = k / 8, an = -.5 + t * 1.25; pts.push(new THREE.Vector3(s * rx * Math.cos(an), 1.24 + ry * Math.sin(an), z + Math.sin(t * 3) * .04)); } K.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, .028, 4, false), stM).scale.set(1, 1, 1); }
+  // gold harness over the shoulders + ice spines
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) K.plate([[-.26, .14], [.24, .18], [.3, -.02], [.06, -.18], [-.24, -.09]], .03, k ? M.goldD : M.gold, B, s * (.47 - k * .02), 1.5 - k * .12, .4 - k * .03, 0, s * Math.PI / 2, s * (.4 + k * .12));
+  for (let i = 0; i < 8; i++) { const t = i / 7; K.crystal(B, 0, 1.68 - t * .1, .62 - t * 1.5, .06, .24 + Math.sin(t * Math.PI) * .2, -.3, 0); }
+  K.loft([[0, 1.24, -.98, .1, .1], [0, 1.0, -1.3, .08, .08], [0, .9, -1.6, .07, .07], [0, 1.1, -1.85, .05, .05]], 6, {}, B, 10);
+  for (let k = 0; k < 2; k++) K.flame(B, .6, 1.0, 0, 1.0, -1.75, k * Math.PI / 2, -.6, 1.4, .8);
+  // frost aura round the body
+  for (let i = 0; i < 6; i++) K.flame(B, .9, .9, Math.sin(i) * .3, .2, .6 - i * .3, i * 1.1, 0, .9, .5);
+  K.legs4({ foot: 'claw', sc: 1.15, greave: M.gold });
+  K.motes(16, () => [(Math.random() - .5) * 1.2, .3 + Math.random() * 1.4, .8 - Math.random() * 2], [0xffffff, 0xbfeaff]);
+  return K.finish(H, [.6, .2]); };
+
+// 獬豸 (goat): bronze-scaled lion body, ONE great gold horn, lion mane of gold blades, floating 法 seal
+BEAST.xiezhi = function () { const K = bstKit({ c0: 0x1e140a, c1: 0x7a5a32, acc: 0xffcf6a, accE: 0x6a3a00, eye: 0xff6a2a, glow: 0xffcf6a, fA: 'rgba(255,170,60,1)', fB: 'rgba(255,240,180,1)', spec: 0xffcc88 });
+  const { B, M } = K;
+  K.loft([[0, 1.2, -1.0, .2, .2], [0, 1.3, -.76, .42, .46], [0, 1.28, -.42, .44, .48], [0, 1.22, -.06, .38, .42], [0, 1.3, .3, .46, .56], [0, 1.26, .6, .4, .52], [0, 1.42, .8, .3, .36]], 12, { ridge: .12, flat: .2 }, B, 16);
+  K.loft([[0, 1.4, .72, .32, .4], [0, 1.66, .94, .26, .3], [0, 1.9, 1.06, .22, .25]], 9, { ridge: .2 });
+  const H = new THREE.Group(); H.position.set(0, 1.98, 1.14); H.scale.setScalar(1.4); B.add(H); bstHeadDragon(K, H, { long: .85, c0: 0x2a1c0e, c1: 0xb89060, whisker: false });
+  // the single horn: thick, curving forward and up
+  K.horn([[0, .14, .08], [0, .4, .06], [0, .66, .14], [0, .86, .3], [0, .94, .48]], .07, .01, M.gold, H, 7);
+  for (let r = 0; r < 4; r++) K.add(new THREE.TorusGeometry(.065 - r * .012, .012, 4, 10), M.goldD, H, 0, .2 + r * .16, .08 + r * .02).rotation.x = Math.PI / 2 + .2;
+  // lion mane: three rings of gold blades round the head and neck
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; K.plate([[0, 0], [-.06, .3 + r * .05], [.06, .36 + r * .06], [.08, .05]], .014, r === 1 ? M.goldD : M.gold, B, Math.cos(a) * (.22 + r * .06), 1.84 + Math.sin(a) * (.24 + r * .06), 1.02 - r * .12, 0, 0, a - Math.PI / 2); }
+  // bronze scales over the back (overlapping diamonds)
+  for (let i = 0; i < 6; i++) for (let j = -2; j <= 2; j++) K.plate([[0, .08], [.08, 0], [0, -.1], [-.08, 0]], .02, (i + j) % 2 ? M.goldD : M.gold, B, j * .14, 1.74 - Math.abs(j) * .05, .45 - i * .26, -Math.PI / 2 + .3, 0, j * .3);
+  // the 法 seal floating above, turning
+  { const sg = new THREE.Group(); sg.position.set(0, 3.25, .9); B.add(sg); const ring = K.add(new THREE.TorusGeometry(.42, .03, 4, 32), M.gold, sg); K.add(new THREE.TorusGeometry(.32, .012, 3, 32), M.gold, sg);
+    const ch = bstGlyph('法', '#ffd27a', .6); sg.add(ch); K.glowDot(sg, 0, 0, 0, 1.4, 0xffb040).material.opacity = .4; K.fx.pulse.push(T => { sg.rotation.y = T * .8; sg.position.y = 3.25 + Math.sin(T * 1.5) * .06; }); }
+  K.loft([[0, 1.26, -.98, .1, .1], [0, 1.1, -1.3, .07, .07], [0, 1.06, -1.5, .05, .05]], 6, {}, B, 8); for (let k = 0; k < 2; k++) K.flame(B, .5, .8, 0, 1.05, -1.48, k * Math.PI / 2, -.8, 1.4);
+  K.legs4({ foot: 'hoof', sc: 1.1, greave: M.gold, flame: ['rgba(255,150,40,1)', 'rgba(255,240,170,1)'] });
+  K.motes(12, () => [(Math.random() - .5) * .8, 2 + Math.random() * .6, 1 - Math.random() * .5], [0xffd27a, 0xffffff]);
+  return K.finish(H); };
+
+// 哮天犬 (dog): heavenly hound — snow-white body, silver armour collar with a sapphire, cloud steps, white-gold flame tail
+BEAST.xiaotian = function () { const K = bstKit({ c0: 0x9aa0b0, c1: 0xffffff, acc: 0x4ab8ff, accE: 0x0a4a9a, eye: 0xffc040, glow: 0xffe8a0, fA: 'rgba(255,255,255,1)', fB: 'rgba(255,230,150,1)', paw: 0xe8eaf0, spec: 0xccddff });
+  const { B, M } = K;
+  K.loft([[0, 1.18, -.95, .18, .18], [0, 1.24, -.72, .36, .4], [0, 1.22, -.4, .38, .42], [0, 1.16, -.06, .32, .36], [0, 1.24, .28, .4, .5], [0, 1.2, .56, .35, .46], [0, 1.36, .78, .26, .32]], 12, { ridge: .1, flat: .2 }, B, 16);
+  K.loft([[0, 1.36, .7, .3, .36], [0, 1.62, .94, .24, .28], [0, 1.86, 1.06, .2, .23]], 9, { ridge: .2 });
+  const H = new THREE.Group(); H.position.set(0, 1.94, 1.14); H.scale.setScalar(1.4); B.add(H); bstHeadCanine(K, H, { brow: M.gold });
+  // silver armour collar + sapphire + chest guard
+  const silver = new THREE.MeshPhongMaterial({ color: 0xc8d0e0, specular: 0xffffff, shininess: 120, flatShading: true });
+  K.add(new THREE.TorusGeometry(.34, .07, 5, 16), silver, B, 0, 1.62, .92).rotation.x = Math.PI / 2 - .7;
+  K.crystal(B, 0, 1.46, 1.16, .07, .12, .4, 0); K.plate([[-.28, .3], [.28, .3], [.34, .04], [0, -.36], [-.34, .04]], .04, silver, B, 0, 1.22, .96, -.4);
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) K.plate([[-.22, .14], [.22, .16], [.26, -.02], [.04, -.16], [-.2, -.08]], .03, k ? M.gold : silver, B, s * (.43 - k * .02), 1.46 - k * .12, .4 - k * .03, 0, s * Math.PI / 2, s * (.4 + k * .12));
+  // long fur: white plate locks along the back
+  for (let i = 0; i < 9; i++) for (const s of [-1, 1]) K.plate([[0, 0], [-.3, -.1], [-.4, -.28], [-.12, -.12]], .015, new THREE.MeshPhongMaterial({ color: 0xf6f8ff, flatShading: true }), B, s * .3, 1.56 - i * .02, .6 - i * .18, 0, Math.PI / 2 - s * .2, s * .5);
+  K.loft([[0, 1.26, -.94, .1, .1], [0, 1.5, -1.2, .1, .1], [0, 1.8, -1.3, .06, .06]], 6, {}, B, 10);
+  for (let k = 0; k < 3; k++) K.flame(B, .8, 1.4, 0, 1.6, -1.25, (k - 1) * .6, -.5, 1.3);
+  K.legs4({ foot: 'paw', flame: ['rgba(255,255,255,1)', 'rgba(220,235,255,1)'] });
+  // cloud puffs under the feet
+  for (const L of K.legs) for (let c = 0; c < 3; c++) { const cl = K.add(new THREE.IcosahedronGeometry(.12, 0), new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x404858, flatShading: true, transparent: true, opacity: .9 }), L, (c - 1) * .12, -1.12, (c % 2) * .08); cl.scale.set(1.3, .6, 1); }
+  K.motes(12, () => [(Math.random() - .5) * .8, .2 + Math.random() * .3, .6 - Math.random() * 1.6], [0xffffff, 0xffe8a0]);
+  return K.finish(H, [.6, .4]); };
+
+// 九尾灵猫 (cat): violet spirit cat, NINE long tails fanned behind with cyan foxfire at each tip, gold brow mark
+BEAST.jiuwei = function () { const K = bstKit({ c0: 0x1e0e2e, c1: 0x8a5ac8, acc: 0x7affd8, accE: 0x0a6a5a, eye: 0x7affd8, glow: 0x7affd8, fA: 'rgba(60,255,210,1)', fB: 'rgba(230,255,250,1)', paw: 0x2a1a3a, spec: 0xc8a8ff });
+  const { B, M } = K;
+  K.loft([[0, 1.0, -.9, .16, .16], [0, 1.08, -.66, .34, .36], [0, 1.06, -.36, .34, .36], [0, 1.0, -.04, .28, .3], [0, 1.06, .28, .34, .42], [0, 1.02, .54, .3, .38], [0, 1.16, .74, .22, .27]], 12, { ridge: .1, flat: .2 }, B, 16);
+  K.loft([[0, 1.16, .66, .25, .3], [0, 1.4, .88, .2, .23], [0, 1.6, .98, .17, .19]], 9, { ridge: .2 });
+  const H = new THREE.Group(); H.position.set(0, 1.68, 1.04); H.scale.setScalar(1.35); B.add(H); bstHeadCat(K, H, { brow: M.gold, ruff: new THREE.MeshPhongMaterial({ color: 0x9a6ad8, flatShading: true }) });
+  K.crystal(H, 0, .17, .12, .04, .09, -1.0, 0, M.gold);
+  // nine tails: long curved lofts fanning up and out, each ending in a foxfire flame
+  const tails = [];
+  for (let i = 0; i < 9; i++) { const a = (i / 8 - .5) * 2.4, tg = new THREE.Group(); tg.position.set(0, 1.1, -.86); B.add(tg); tails.push(tg);
+    const pts = [[0, 0, 0, .1, .1], [Math.sin(a) * .3, .35, -.4, .12, .12], [Math.sin(a) * .8, .95, -.6, .1, .1], [Math.sin(a) * 1.2, 1.5 + Math.cos(a) * .3, -.5, .06, .06]];
+    K.loft(pts, 7, { c0: 0x3a1a5a, c1: 0xb88ae8 }, tg, 12); const e = pts[3];
+    for (let k = 0; k < 2; k++) K.flame(tg, .5, .8, e[0], e[1] - .1, e[2], k * Math.PI / 2, 0, 1.6); K.glowDot(tg, e[0], e[1] + .2, e[2], .5, 0x7affd8); }
+  K.fx.pulse.push((T) => tails.forEach((t, i) => { t.rotation.z = Math.sin(T * 1.6 + i * .7) * .08; t.rotation.x = Math.sin(T * 1.2 + i) * .05; }));
+  for (const s of [-1, 1]) for (let k = 0; k < 2; k++) K.plate([[-.2, .12], [.2, .15], [.24, -.02], [.04, -.15], [-.18, -.07]], .025, k ? M.goldD : M.gold, B, s * (.36 - k * .02), 1.24 - k * .1, .34, 0, s * Math.PI / 2, s * (.4 + k * .12));
+  K.legs4({ foot: 'paw', fy: .95, hy: 1.0, fz: .48, hz: -.6, w: .18, sc: .85 });
+  K.motes(16, () => { const a = (Math.random() - .5) * 2.4; return [Math.sin(a) * 1.2, 2.5 + Math.random() * .2, -1.3]; }, [0x7affd8, 0xffffff]);
+  return K.finish(H, [.6, .1]); };
+
+// 白泽 (camel): ivory sage-beast, gold horns, a THIRD EYE, long beard, gold cloud veins, an open scroll floating over its back
+BEAST.baize = function () { const K = bstKit({ c0: 0x9a8c70, c1: 0xfff8e8, acc: 0xffd27a, accE: 0x6a4a10, eye: 0xffc040, glow: 0xffd27a, fA: 'rgba(255,200,90,1)', fB: 'rgba(255,250,220,1)', spec: 0xffeecc });
+  const { B, M } = K;
+  K.loft([[0, 1.3, -1.0, .2, .2], [0, 1.4, -.76, .44, .48], [0, 1.4, -.42, .46, .5], [0, 1.32, -.06, .4, .44], [0, 1.4, .3, .48, .58], [0, 1.34, .6, .42, .52], [0, 1.5, .82, .3, .36]], 12, { ridge: .12, flat: .2 }, B, 16);
+  K.loft([[0, 1.5, .74, .32, .38], [0, 1.82, .96, .25, .28], [0, 2.1, 1.08, .21, .24]], 9, { ridge: .2 });
+  const H = new THREE.Group(); H.position.set(0, 2.16, 1.14); H.scale.setScalar(1.4); B.add(H); bstHeadDragon(K, H, { long: .8, c0: 0x8a7c60, c1: 0xfffaf0, blade: M.gold });
+  for (const s of [-1, 1]) K.horn([[s * .08, .14, -.02], [s * .14, .4, -.14], [s * .12, .66, -.34], [s * .04, .8, -.58]], .05, .01, M.gold, H, 6);
+  { const te = K.eye(H, 1, 0, .17, .16, .05, 0, 0); te.rotation.set(-.9, 0, Math.PI / 2); }
+  for (let b = 0; b < 3; b++) K.horn([[(b - 1) * .04, -.14, .32], [(b - 1) * .06, -.34, .26], [(b - 1) * .05, -.52, .3]], .03, .006, new THREE.MeshPhongMaterial({ color: 0xf6f0e0, flatShading: true }), H, 5);
+  // gold cloud veins over the body
+  for (const s of [-1, 1]) for (let r = 0; r < 2; r++) { const pts = []; for (let i = 0; i <= 14; i++) { const t = i / 14, z = .7 - t * 1.6, a = .3 - r * .5 + Math.sin(t * 12) * .12; pts.push(new THREE.Vector3(s * Math.cos(a) * .5, 1.38 + Math.sin(a) * .54, z)); } K.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 50, .016, 4, false), M.gold); }
+  // the floating scroll
+  { const sg = new THREE.Group(); sg.position.set(0, 2.55, -.2); B.add(sg); const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96; const x = cv.getContext('2d'); x.fillStyle = '#f4e8c8'; x.fillRect(0, 0, 256, 96); x.fillStyle = '#6a4a20'; x.font = '20px serif';
+    for (let c = 0; c < 9; c++) for (let r = 0; r < 3; r++) x.fillText('万物天地神灵山海'[(c + r * 3) % 8], 14 + c * 26, 30 + r * 26);
+    const pp = K.add(new THREE.PlaneGeometry(1.2, .45, 8, 1), new THREE.MeshPhongMaterial({ map: new THREE.CanvasTexture(cv), side: THREE.DoubleSide, emissive: 0x3a2a10 }), sg); { const P = pp.geometry.attributes.position; for (let i = 0; i < P.count; i++) P.setZ(i, Math.sin(P.getX(i) * 3) * .05); pp.geometry.computeVertexNormals(); }
+    for (const s of [-1, 1]) K.add(new THREE.CylinderGeometry(.04, .04, .55, 8), M.gold, sg, s * .62, 0, 0); K.glowDot(sg, 0, 0, 0, 1.6, 0xffd27a).material.opacity = .35;
+    K.fx.pulse.push(T => { sg.position.y = 2.55 + Math.sin(T * 1.3) * .08; sg.rotation.y = Math.sin(T * .6) * .25; }); }
+  K.loft([[0, 1.34, -.98, .1, .1], [0, 1.2, -1.3, .07, .07]], 6, {}, B, 6); for (let k = 0; k < 2; k++) K.flame(B, .6, 1.0, 0, 1.18, -1.32, k * Math.PI / 2, -.9, 1.3);
+  K.legs4({ foot: 'hoof', fy: 1.25, hy: 1.3, sc: 1.1, greave: M.gold });
+  K.motes(14, () => [(Math.random() - .5) * 1, 2.4, -.2 + (Math.random() - .5) * .8], [0xffd27a, 0xffffff]);
+  return K.finish(H, [.8, .1]); };
+
+// 霜狼神 (snow wolf): ice-white wolf, a crest of big ice crystals down the spine, frost breath, snow motes
+BEAST.shuanglang = function () { const K = bstKit({ c0: 0x6a8aa8, c1: 0xf0faff, acc: 0xa8e6ff, accE: 0x2a7ac8, eye: 0x2a8aff, glow: 0xbfeaff, fA: 'rgba(160,220,255,1)', fB: 'rgba(255,255,255,1)', paw: 0xcfe0ee, spec: 0xccecff });
+  const { B, M } = K; const ice = new THREE.MeshPhongMaterial({ color: 0xbfeaff, emissive: 0x2a6aa8, specular: 0xffffff, shininess: 140, flatShading: true, transparent: true, opacity: .85 });
+  K.loft([[0, 1.25, -1.0, .2, .2], [0, 1.32, -.76, .38, .42], [0, 1.3, -.42, .4, .44], [0, 1.24, -.08, .34, .38], [0, 1.32, .28, .42, .54], [0, 1.28, .58, .36, .5], [0, 1.44, .8, .27, .35]], 12, { ridge: .15, flat: .2 }, B, 16);
+  K.loft([[0, 1.42, .72, .3, .38], [0, 1.7, .96, .25, .3], [0, 1.94, 1.1, .21, .25]], 9, { ridge: .3 });
+  const H = new THREE.Group(); H.position.set(0, 2.0, 1.18); H.scale.setScalar(1.45); B.add(H); bstHeadCanine(K, H, { brow: ice });
+  for (let i = 0; i < 10; i++) { const t = i / 9; K.crystal(B, 0, 1.7 + Math.sin(t * Math.PI) * .05, .9 - t * 1.85, .09 - t * .03, .5 - t * .25 + Math.sin(t * Math.PI) * .2, -.45, 0, ice); for (const s of [-1, 1]) if (i % 2 === 0) K.crystal(B, s * .22, 1.6, .8 - t * 1.8, .05, .3 - t * .12, -.4, s * .6, ice); }
+  for (const s of [-1, 1]) for (let k = 0; k < 2; k++) K.plate([[-.24, .14], [.22, .18], [.28, -.02], [.05, -.18], [-.22, -.09]], .03, k ? ice : M.gold, B, s * (.44 - k * .02), 1.5 - k * .13, .42, 0, s * Math.PI / 2, s * (.4 + k * .12));
+  // frost breath from the jaws
+  for (let k = 0; k < 2; k++) K.flame(H, .4, .7, 0, -.08, .55, k * Math.PI / 2, 1.35, 1.6, .7);
+  K.loft([[0, 1.3, -.98, .12, .12], [0, 1.24, -1.25, .1, .1], [0, 1.32, -1.5, .05, .05]], 6, {}, B, 8);
+  for (let k = 0; k < 3; k++) K.flame(B, .9, 1.6, 0, 1.34, -1.35, (k - 1) * .55, -1.2, 1.4, .85);
+  K.legs4({ foot: 'claw', greave: ice });
+  K.motes(20, () => [(Math.random() - .5) * 2.4, 2.6 + Math.random() * .4, (Math.random() - .5) * 2.4], [0xffffff, 0xbfeaff]);
+  return K.finish(H, [-1.8, -.2]); };
+
+// 饕餮 (mutant): bronze-masked beast with a GIANT taotie face, curled horns, a maw of purple void that drinks in light
+BEAST.taotie = function () { const K = bstKit({ c0: 0x140c08, c1: 0x5a4028, acc: 0xc46aff, accE: 0x4a0a7a, eye: 0xd88aff, glow: 0xc46aff, fA: 'rgba(170,70,255,1)', fB: 'rgba(240,200,255,1)', paw: 0x1a120c, spec: 0xffcc88 });
+  const { B, M } = K; const bronze = new THREE.MeshPhongMaterial({ color: 0x4a5a3a, emissive: 0x0a1406, specular: 0xd8c890, shininess: 70, flatShading: true });
+  K.loft([[0, 1.1, -.95, .25, .25], [0, 1.22, -.7, .52, .52], [0, 1.24, -.36, .56, .56], [0, 1.2, 0, .52, .52], [0, 1.24, .32, .58, .62], [0, 1.2, .56, .5, .56]], 12, { ridge: .2, flat: .3 }, B, 14);
+  // the head IS the front: a huge mask
+  const H = new THREE.Group(); H.position.set(0, 1.4, .78); B.add(H);
+  K.loft([[0, 0, -.2, .55, .5], [0, .05, .05, .62, .56], [0, .02, .3, .55, .5], [0, -.04, .42, .42, .38]], 10, { ridge: .2, flat: .2, c0: 0x2a2014, c1: 0x6a5a3a }, H);
+  // bronze mask plates with gold pattern lines
+  for (const s of [-1, 1]) { K.plate([[0, .3], [.4, .26], [.52, -.02], [.36, -.3], [.06, -.2]], .04, bronze, H, s * .02, .06, .46, 0, s > 0 ? 0 : Math.PI, 0).scale.z = .6;
+    const sp = []; for (let i = 0; i <= 20; i++) { const a = i / 20 * Math.PI * 3.2, r = .05 + i * .008; sp.push(new THREE.Vector3(s * (.26 + Math.cos(a) * r), .1 + Math.sin(a) * r, .5)); } K.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sp), 60, .01, 3, false), M.gold, H);
+    K.eye(H, s, .24, .16, .48, .11, .1, -.2);
+    // curled ram horns
+    K.horn([[s * .4, .3, .1], [s * .7, .55, -.05], [s * .85, .4, -.3], [s * .75, .15, -.25], [s * .65, .2, -.05]], .1, .03, M.gold, H, 7); }
+  // the maw: dark void with purple glow and teeth all round
+  { const mw = K.add(new THREE.SphereGeometry(.34, 12, 8), new THREE.MeshBasicMaterial({ color: 0x14001e }), H, 0, -.24, .38); mw.scale.set(1.2, .6, .5);
+    K.glowDot(H, 0, -.24, .5, 1.2, 0xa040ff); K.glowDot(H, 0, -.24, .55, .5, 0xffffff);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, t = K.add(new THREE.ConeGeometry(.035, .14, 4), M.fang, H, Math.cos(a) * .36, -.24 + Math.sin(a) * .18, .52); t.rotation.z = a + Math.PI / 2; } }
+  // void flames sucked toward the mouth + spine spikes
+  for (let i = 0; i < 6; i++) K.flame(H, .5, .9, Math.cos(i) * .7, -.24 + Math.sin(i) * .4, .9, i * 1.05, Math.PI / 2, -1.8, .7);
+  for (let i = 0; i < 7; i++) { const t = i / 6; K.crystal(B, 0, 1.82 - t * .15, .4 - t * 1.2, .08, .35 + Math.sin(t * 3) * .15, -.3, 0); }
+  K.legs4({ foot: 'claw', fy: 1.05, hy: 1.05, fz: .45, hz: -.6, w: .34, sc: 1.4, greave: bronze });
+  K.motes(18, () => { const a = Math.random() * 6.28; return [Math.cos(a) * 1.6, 1.2 + Math.sin(a) * 1, 2.0]; }, [0xc46aff, 0xffffff]);
+  return K.finish(H, [0, 1.4]); };
+
+// 鼍龙 (croc): long low armoured crocodile-dragon, gold horns, twin rows of back plates, a water pearl, water swirls
+BEAST.tuolong = function () { const K = bstKit({ c0: 0x0a1a10, c1: 0x3a6a46, acc: 0x6ae8ff, accE: 0x0a5a7a, eye: 0x6affd8, glow: 0x9fe8ff, fA: 'rgba(60,180,255,1)', fB: 'rgba(210,250,255,1)', paw: 0x14241a, spec: 0x88ffcc });
+  const { B, M } = K;
+  K.loft([[0, .9, -1.1, .22, .2], [0, .95, -.8, .5, .38], [0, .96, -.4, .56, .42], [0, .94, 0, .54, .4], [0, .96, .4, .52, .4], [0, .94, .72, .4, .32]], 12, { ridge: .1, flat: .5 }, B, 14);
+  K.loft([[0, .9, -1.08, .22, .2], [0, .8, -1.6, .16, .14], [0, .7, -2.2, .08, .08], [0, .66, -2.6, .02, .02]], 6, { flat: .4 }, B, 12);
+  const H = new THREE.Group(); H.position.set(0, 1.0, .86); H.scale.setScalar(1.5); B.add(H); bstHeadDragon(K, H, { long: 1.35, c0: 0x0a1a10, c1: 0x4a7a56, whisker: true, blade: M.acc });
+  for (const s of [-1, 1]) K.horn([[s * .1, .12, -.04], [s * .2, .3, -.2], [s * .24, .46, -.46]], .045, .01, M.gold, H, 6);
+  // two rows of armour plates down the back + a crest on the tail
+  for (let i = 0; i < 14; i++) { const z = .6 - i * .24, h = i < 8 ? .22 : .16 - (i - 8) * .02; for (const s of [-1, 1]) K.plate([[0, 0], [-.08, h], [.08, h * .9], [.1, 0]], .04, i % 3 ? M.goldD : M.gold, B, s * (.18 - Math.max(0, i - 8) * .02), 1.28 - Math.max(0, i - 6) * .07, z, 0, Math.PI / 2, 0); }
+  // pearl in front of the mouth
+  { const pr = K.add(new THREE.IcosahedronGeometry(.16, 1), new THREE.MeshPhongMaterial({ color: 0xcff6ff, emissive: 0x2a8ab8, specular: 0xffffff, shininess: 150, transparent: true, opacity: .9 }), B, 0, 1.6, 2.0); K.glowDot(B, 0, 1.6, 2.0, .9, 0x9fe8ff);
+    K.fx.pulse.push(T => { pr.position.y = 1.6 + Math.sin(T * 2) * .08; pr.rotation.y = T; }); }
+  // water swirling round the body
+  for (let i = 0; i < 8; i++) K.flame(B, 1.2, .7, Math.cos(i * .8) * .9, .05, .6 - i * .35, i * .8 + Math.PI / 2, -1.2, 1.2, .7);
+  K.legs4({ foot: 'claw', fy: .8, hy: .82, fz: .45, hz: -.7, w: .5, sc: 1.1, greave: M.gold });
+  for (const L of K.legs) L.rotation.z = (L.position.x > 0 ? 1 : -1) * -.35;
+  K.motes(14, () => [(Math.random() - .5) * 1.6, .2, (Math.random() - .5) * 3], [0x9fe8ff, 0xffffff]);
+  return K.finish(H, [.8, 0]); };
+
+// 烛龙 (salamander): a long crimson serpent-dragon on four short legs, molten seams, a burning candle-horn, fire breath
+BEAST.zhulong = function () { const K = bstKit({ c0: 0x2a0604, c1: 0xa82a14, acc: 0xffb43a, accE: 0x8a3a00, eye: 0xffe86a, glow: 0xff8a2a, fA: 'rgba(255,90,20,1)', fB: 'rgba(255,230,120,1)', paw: 0x2a0a06, spec: 0xffaa66 });
+  const { B, M } = K;
+  const SP = [[0, 1.2, 1.0, .38, .4], [0, 1.0, .6, .5, .48], [.14, .86, .1, .56, .5], [-.14, .8, -.4, .52, .46], [.12, .78, -.9, .42, .38], [-.12, .7, -1.4, .3, .28], [.12, .6, -1.9, .18, .17], [0, .55, -2.4, .05, .05]];
+  K.loft(SP, 10, { ridge: .2, flat: .3 }, B, 24);
+  // molten seams: glowing lines along both flanks
+  for (const s of [-1, 1]) { const pts = SP.map((p, i) => new THREE.Vector3(p[0] + s * p[3] * .95, p[1] - p[4] * .1, p[2])); K.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, .025, 4, false), M.glow); }
+  // dorsal obsidian spikes
+  const obs = new THREE.MeshPhongMaterial({ color: 0x1a0a0a, emissive: 0x2a0400, specular: 0xff8a4a, shininess: 120, flatShading: true });
+  for (let i = 0; i < 12; i++) { const t = i / 11, k = Math.min(SP.length - 1, Math.floor(t * (SP.length - 1))), p = SP[k]; K.crystal(B, p[0], p[1] + p[4] * .9, p[2] - (t * 3.4 % .4), .08 * (1 - t * .5), .3 * (1 - t * .6), -.4, 0, obs); }
+  const H = new THREE.Group(); H.position.set(0, 1.42, 1.28); H.scale.setScalar(1.6); B.add(H); bstHeadDragon(K, H, { long: 1.15, c0: 0x2a0604, c1: 0xc83a1a, brow: M.gold, blade: obs });
+  // the candle-horn: one tall gold horn with a flame on top
+  K.horn([[0, .14, .06], [0, .4, 0], [0, .64, -.08]], .05, .025, M.gold, H, 6); for (let k = 0; k < 2; k++) K.flame(H, .3, .6, 0, .64, -.08, k * Math.PI / 2, 0, 2, .95); K.glowDot(H, 0, .8, -.08, .7, 0xffb43a);
+  for (let k = 0; k < 2; k++) K.flame(H, .4, 1.0, 0, -.08, .6, k * Math.PI / 2, 1.4, 2.2, .9);
+  for (let i = 0; i < 6; i++) { const p = SP[i]; for (const s of [-1, 1]) K.flame(B, .5, .8, p[0], p[1] + p[4] * .6, p[2], s * .5, -1.1, 1.6, .8); }
+  // four short legs set along the body
+  const LD = [[.5, .85, .55], [-.5, .85, .55], [.5, .75, -.6], [-.5, .75, -.6]];
+  for (const [x, y, z] of LD) { const L = K.leg(x, y, z, [[0, 0, 0, .22, .22], [x > 0 ? .16 : -.16, -y * .45, .05, .15, .15], [x > 0 ? .1 : -.1, -y + .06, .12, .1, .1]], 'claw', { greave: M.gold }); }
+  K.motes(22, () => { const p = SP[Math.floor(Math.random() * 6)]; return [p[0] + (Math.random() - .5) * .5, p[1] + .3, p[2]]; }, [0xffb43a, 0xff5a1a, 0xffffff]);
+  return K.finish(H, [1.2, .3]); };
+
+// 镇海神蟹 (crab): wide crimson shell crowned with a ridge of ice-blue crystal spires, gold trident claws, waves at its feet
+BEAST.zhenhai = function () { const K = bstKit({ c0: 0x3a0a06, c1: 0xd8482a, acc: 0x8ae4ff, accE: 0x1a6aa8, eye: 0x111111, glow: 0x9fe8ff, fA: 'rgba(60,170,255,1)', fB: 'rgba(220,250,255,1)', spec: 0xffaa88 });
+  const { B, M } = K;
+  K.loft([[0, .9, -.8, .35, .18], [0, .98, -.55, .95, .45], [0, 1.02, 0, 1.1, .52], [0, 1.0, .48, .95, .44], [0, .94, .74, .45, .2]], 12, { ridge: .2, flat: .5 }, B, 12);
+  // crystal mountain on the shell
+  for (let i = 0; i < 11; i++) { const a = (i / 10 - .5) * 2.6, r = .2 + (i % 3) * .18; K.crystal(B, Math.sin(a) * r * 1.4, 1.46, Math.cos(a) * r * .5 - .1, .13 + (i === 5 ? .06 : 0), .6 + (i === 5 ? .5 : 0) - Math.abs(a) * .12, (Math.random() - .5) * .3, -a * .25); }
+  // eyes on stalks + gold rim along the shell edge
+  for (const s of [-1, 1]) { K.horn([[s * .2, 1.06, .55], [s * .24, 1.3, .62]], .03, .025, M.body, B, 5); const e = K.add(new THREE.SphereGeometry(.07, 8, 6), new THREE.MeshPhongMaterial({ color: 0x050505, specular: 0xffffff, shininess: 150 }), B, s * .24, 1.34, .63); K.glowDot(B, s * .24, 1.36, .66, .2, 0xffffff); }
+  { const pts = []; for (let i = 0; i <= 32; i++) { const a = i / 32 * Math.PI * 2; pts.push(new THREE.Vector3(Math.sin(a) * .9, .98, Math.cos(a) * .64)); } K.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 64, .03, 4, true), M.gold); }
+  // trident claws
+  for (const s of [-1, 1]) { const A = new THREE.Group(); A.position.set(s * .7, .95, .45); B.add(A);
+    K.loft([[0, 0, 0, .2, .2], [s * .35, .2, .3, .18, .18], [s * .5, .35, .7, .16, .16]], 7, {}, A, 8);
+    const cl = new THREE.Group(); cl.position.set(s * .5, .35, .75); A.add(cl);
+    K.loft([[0, 0, -.05, .28, .22], [0, .02, .25, .26, .2], [0, 0, .42, .12, .1]], 8, {}, cl, 6);
+    for (const [dx, dy] of [[0, .1], [s * .1, -.05], [-s * .1, -.05]]) K.horn([[dx, dy, .35], [dx * 1.4, dy * 1.2, .65], [dx * 1.6, dy * 1.4 + .04, .85]], .045, .006, M.gold, cl, 5); }
+  // walking legs (four animated + two more still)
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) { const L = new THREE.Group(); L.position.set(s * .85, .92, .25 - k * .34); B.add(L); if (k < 2) K.legs.push(L);
+    K.loft([[0, 0, 0, .12, .12], [s * .45, .32, 0, .1, .1], [s * .85, -.15, 0, .075, .075], [s * 1.02, -.92, 0, .025, .025]], 5, {}, L, 8); }
+  for (let i = 0; i < 8; i++) K.flame(B, 1.1, .6, Math.cos(i * .8) * 1.1, .02, Math.sin(i * .8) * .8, -i * .8 + Math.PI / 2, -1.3, 1.1, .7);
+  K.motes(14, () => [(Math.random() - .5) * 1.4, 1.5, (Math.random() - .5) * .6], [0x9fe8ff, 0xffffff]);
+  return K.finish(B, [.9, 0]); };
+
+// 金蝎圣君 (scorpion): segmented gold armour with violet gems, a towering tail with a glowing amethyst stinger, crowned claws
+BEAST.jinxie = function () { const K = bstKit({ c0: 0x4a2e08, c1: 0xe0b04a, acc: 0xc46aff, accE: 0x4a0a7a, eye: 0xff3a3a, glow: 0xc46aff, fA: 'rgba(190,90,255,1)', fB: 'rgba(255,230,255,1)', spec: 0xfff0b0 });
+  const { B, M } = K;
+  K.loft([[0, .82, -.95, .34, .22], [0, .9, -.5, .7, .38], [0, .94, 0, .76, .42], [0, .9, .5, .62, .36], [0, .84, .85, .34, .2]], 10, { ridge: .2, flat: .45 }, B, 12);
+  for (let i = 0; i < 6; i++) { const z = .55 - i * .26; K.add(new THREE.TorusGeometry(.6 - Math.abs(z) * .25, .03, 4, 20, Math.PI), M.goldD, B, 0, .92, z).rotation.y = 0; K.crystal(B, 0, 1.22, z, .06, .12, 0, 0); }
+  // tail: segments rising up and curling forward over the back
+  { const C = new THREE.CatmullRomCurve3([new THREE.Vector3(0, .95, -.85), new THREE.Vector3(0, 1.4, -1.35), new THREE.Vector3(0, 2.3, -1.4), new THREE.Vector3(0, 2.9, -.8), new THREE.Vector3(0, 2.8, -.2)]);
+    for (let i = 0; i < 10; i++) { const p = C.getPoint(i / 10), r = .2 - i * .011; const sg = K.add(new THREE.SphereGeometry(r, 8, 6), M.gold, B, p.x, p.y, p.z); sg.scale.set(1, 1, 1.25); K.add(new THREE.TorusGeometry(r, .02, 3, 12), M.goldD, B, p.x, p.y, p.z).lookAt(C.getPoint(Math.min(1, i / 10 + .05)).add(new THREE.Vector3(0, 0, 0))); }
+    const e = C.getPoint(1), st = K.crystal(B, e.x, e.y - .15, e.z + .15, .14, .45, 2.4, 0); K.glowDot(B, e.x, e.y - .15, e.z + .15, 1.2, 0xc46aff); }
+  // crowned pincers
+  for (const s of [-1, 1]) { K.loft([[s * .4, .9, .7, .16, .16], [s * .75, 1.0, 1.0, .15, .15], [s * .7, 1.05, 1.4, .14, .14]], 7, {}, B, 8);
+    const cl = new THREE.Group(); cl.position.set(s * .7, 1.05, 1.45); B.add(cl); K.loft([[0, 0, -.05, .28, .2], [0, 0, .3, .24, .16], [s * .08, 0, .62, .05, .04]], 8, {}, cl, 6);
+    K.loft([[-s * .12, 0, .05, .07, .05], [-s * .14, 0, .35, .05, .04], [-s * .05, 0, .55, .015, .015]], 6, {}, cl, 6);
+    for (let k = 0; k < 4; k++) K.crystal(cl, (k - 1.5) * .08, .14, .05 + k * .08, .03, .12, 0, 0, M.gold);
+    K.eye(B, s, .14, 1.06, .85, .05, .2, 0); }
+  for (const s of [-1, 1]) for (let k = 0; k < 4; k++) { const L = new THREE.Group(); L.position.set(s * .55, .9, .45 - k * .3); B.add(L); if (k < 2) K.legs.push(L);
+    K.loft([[0, 0, 0, .1, .1], [s * .42, .32, 0, .085, .085], [s * .78, -.2, 0, .065, .065], [s * .92, -.86, 0, .02, .02]], 5, {}, L, 8); }
+  for (let i = 0; i < 4; i++) K.flame(B, .5, 1.1, 0, 2.6 - i * .4, -1.2 + i * .1, i * .8, -.3, 1.6, .75);
+  K.motes(14, () => [(Math.random() - .5) * .4, 2.6, -.2], [0xc46aff, 0xffffff]);
+  return K.finish(B, [-1.4, .3]); };
+
+/* ---- fliers: body + wings that flap (g.userData.wings, each wing has userData.s = side) ---- */
+function bstWing(K, s, feathers, mat, mat2, span, edge) { const P0 = new THREE.Group(); P0.position.set(s * .28, 1.55, .1); P0.rotation.z = s * .45; K.B.add(P0); const W = new THREE.Group(); W.userData.s = s; P0.add(W); (K.G.userData.wings = K.G.userData.wings || []).push(W);
+  // arm bone + layered pointed feathers fanning out
+  K.horn([[0, 0, 0], [s * span * .35, .25, -.05], [s * span * .7, .35, -.2], [s * span, .3, -.4]], .07, .02, mat2, W, 6);
+  for (let i = 0; i < feathers; i++) { const t = i / (feathers - 1), x = s * span * (.15 + t * .85), y = .25 + Math.sin(t * Math.PI) * .12, L = 1.1 + t * .6;
+    for (let r = 0; r < 2; r++) { const f = K.edges(K.add(bstPlate([[0, 0], [-.22, -L * .3], [-.06, -L], [.2, -L * .45]], .02, .008), r ? mat2 : mat, W, x, y - r * .05, -.1 - t * .25 + r * .08));
+      f.rotation.set(-.55 - r * .1, 0, s * (-.05 - t * .55)); f.scale.setScalar(r ? .7 : 1); } }
+  return W; }
+// 金翅大鹏 (vulture): a colossal golden roc, wings spread wide, flame crest, red eyes, gold talons
+BEAST.dapeng = function () { const K = bstKit({ c0: 0x6a3a10, c1: 0xffc84a, acc: 0xffd27a, accE: 0x6a3a00, eye: 0xff3a1a, glow: 0xffb43a, fA: 'rgba(255,120,30,1)', fB: 'rgba(255,240,170,1)', spec: 0xfff0b0 });
+  const { B, M } = K;
+  K.loft([[0, 1.1, -.9, .12, .1], [0, 1.3, -.5, .4, .42], [0, 1.4, 0, .44, .5], [0, 1.6, .4, .36, .42], [0, 1.95, .6, .2, .22]], 12, { ridge: .1, flat: .1 }, B, 14);
+  const H = new THREE.Group(); H.position.set(0, 2.15, .72); H.scale.setScalar(1.3); B.add(H);
+  K.loft([[0, 0, -.14, .15, .16], [0, .04, .02, .17, .17], [0, .02, .14, .13, .12]], 8, { ridge: .2 }, H);
+  K.horn([[0, .02, .16], [0, .02, .32], [0, -.08, .44], [0, -.2, .44]], .08, .01, M.gold, H, 6);
+  for (const s of [-1, 1]) { K.eye(H, s, .12, .06, .1, .05, .5, -.3); K.brow(H, s, [.14, .1, -.04], [.1, .14, .1], [.03, .1, .18], .03); }
+  for (let k = 0; k < 3; k++) K.flame(H, .4, .9, 0, .12, -.06, (k - 1) * .5, -.4, 1.8, .95);
+  const feath = new THREE.MeshPhongMaterial({ color: 0xffc84a, emissive: 0x3a2004, specular: 0xffffff, shininess: 110, flatShading: true, side: THREE.DoubleSide });
+  for (const s of [-1, 1]) { const W = bstWing(K, s, 12, feath, M.gold, 2.3); for (let k = 0; k < 2; k++) K.flame(W, .5, .9, s * 2.3, .3, -.4, k * Math.PI / 2, -.2, 1.8, .9); }
+  for (let i = 0; i < 7; i++) K.edges(K.add(bstPlate([[0, 0], [-.08, -.5], [0, -1.2], [.08, -.5]], .02, .008), feath, B, (i - 3) * .09, 1.1, -.85)).rotation.set(-1.9, 0, (i - 3) * .2);
+  for (const s of [-1, 1]) { const L = K.leg(s * .18, 1.2, -.1, [[0, 0, 0, .12, .12], [0, -.4, .08, .07, .07], [0, -.88, .04, .05, .05]], 'claw', { greave: M.gold }); }
+  K.motes(18, () => [(Math.random() - .5) * 4, 1.8, (Math.random() - .5) * .8], [0xffd27a, 0xff8a3a]);
+  return K.finish(H, [.6, .6]); };
+
+// 三足金乌 (crow): a black-gold sun crow with THREE gold legs, a burning sun disc behind it, flame-tipped wings
+BEAST.jinwu = function () { const K = bstKit({ c0: 0x050408, c1: 0x2a2030, acc: 0xffb43a, accE: 0x8a4a00, eye: 0xffd040, glow: 0xffb43a, fA: 'rgba(255,110,20,1)', fB: 'rgba(255,240,150,1)', spec: 0xffd27a });
+  const { B, M } = K;
+  K.loft([[0, 1.1, -.85, .1, .1], [0, 1.3, -.45, .36, .4], [0, 1.4, 0, .4, .46], [0, 1.6, .38, .32, .38], [0, 1.9, .56, .2, .21]], 12, { ridge: .1, flat: .1 }, B, 14);
+  const H = new THREE.Group(); H.position.set(0, 2.08, .68); H.scale.setScalar(1.25); B.add(H);
+  K.loft([[0, 0, -.14, .15, .16], [0, .04, .02, .17, .17], [0, .02, .14, .12, .11]], 8, { ridge: .2 }, H);
+  K.horn([[0, .02, .14], [0, 0, .34], [0, -.04, .52]], .07, .006, M.gold, H, 5);
+  for (const s of [-1, 1]) { K.eye(H, s, .12, .06, .1, .05, .5, -.3); K.brow(H, s, [.14, .1, -.04], [.1, .14, .1], [.03, .1, .18], .03); }
+  const feath = new THREE.MeshPhongMaterial({ color: 0x14101c, emissive: 0x050308, specular: 0xffd27a, shininess: 120, flatShading: true, side: THREE.DoubleSide });
+  for (const s of [-1, 1]) { const W = bstWing(K, s, 11, feath, M.gold, 2.0); for (let i = 0; i < 3; i++) K.flame(W, .4, .7, s * (1.4 + i * .3), .3, -.5 - i * .1, i, -.3, 1.8, .9); }
+  // the sun disc
+  { const sg = new THREE.Group(); sg.position.set(0, 1.9, -.6); B.add(sg); K.add(new THREE.TorusGeometry(1.3, .08, 6, 48), M.gold, sg); K.add(new THREE.TorusGeometry(1.15, .02, 3, 48), M.gold, sg);
+    for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; K.flame(sg, .4, .7, Math.cos(a) * 1.3, Math.sin(a) * 1.3, 0, 0, 0, 1.6, .9).rotation.set(0, 0, a - Math.PI / 2); }
+    K.glowDot(sg, 0, 0, -.1, 3.2, 0xff8a2a).material.opacity = .35; K.fx.pulse.push(T => { sg.rotation.z = T * .3; }); }
+  for (let i = 0; i < 3; i++) { const L = K.leg((i - 1) * .16, 1.2, -.1 + (i === 1 ? .1 : 0), [[0, 0, 0, .1, .1], [0, -.4, .08, .06, .06], [0, -.88, .04, .045, .045]], 'claw', {}); L.children.forEach(c => { if (c.material === M.body) c.material = M.gold; }); }
+  K.motes(18, () => { const a = Math.random() * 6.28; return [Math.cos(a) * 1.3, 1.9 + Math.sin(a) * 1.3, -.6]; }, [0xffb43a, 0xffffff]);
+  return K.finish(H, [.5, 0]); };
+
+// 夜魔蝠王 (bat): huge jagged membrane wings with red-glowing bones, a gold crown, blood-red eyes, crimson mist
+BEAST.fuwang = function () { const K = bstKit({ c0: 0x0a0408, c1: 0x3a1a2a, acc: 0xff3a4a, accE: 0x6a0a14, eye: 0xff2a2a, glow: 0xff3a4a, fA: 'rgba(255,40,60,1)', fB: 'rgba(255,180,190,1)', spec: 0xff8a9a });
+  const { B, M } = K;
+  K.loft([[0, 1.2, -.6, .14, .14], [0, 1.35, -.3, .36, .4], [0, 1.45, .1, .38, .44], [0, 1.6, .4, .28, .3]], 10, { ridge: .1 }, B, 12);
+  const H = new THREE.Group(); H.position.set(0, 1.86, .52); H.scale.setScalar(1.35); B.add(H);
+  K.loft([[0, 0, -.12, .16, .16], [0, .02, .06, .17, .15], [0, -.02, .18, .1, .08]], 8, { ridge: .2 }, H);
+  for (const s of [-1, 1]) { const ear = K.loft([[0, 0, 0, .08, .03], [0, .24, -.04, .04, .015], [0, .42, -.1, .006, .006]], 4, {}, H); ear.position.set(s * .12, .12, -.04); ear.rotation.z = s * -.35;
+    K.eye(H, s, .1, .05, .1, .05, .4, -.4); K.fangs(H, s, .04, -.06, .18, 1, .016); }
+  { const cr = new THREE.Group(); cr.position.set(0, .17, -.02); H.add(cr); K.add(new THREE.TorusGeometry(.14, .02, 4, 16), M.gold, cr).rotation.x = Math.PI / 2;
+    for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; K.add(new THREE.ConeGeometry(.025, .12, 4), M.gold, cr, Math.cos(a) * .14, .06, Math.sin(a) * .14); } K.crystal(cr, 0, .05, .14, .03, .06, 0, 0); }
+  // membrane wings: jagged extruded sails between glowing finger bones
+  const mem = new THREE.MeshPhongMaterial({ color: 0x2a0a18, emissive: 0x1a0208, specular: 0xff6a7a, shininess: 60, flatShading: true, side: THREE.DoubleSide, transparent: true, opacity: .92 });
+  for (const s of [-1, 1]) { const W = new THREE.Group(); W.userData.s = s; W.position.set(s * .3, 1.55, 0); B.add(W); (K.G.userData.wings = K.G.userData.wings || []).push(W);
+    const tips = [[2.4, .6], [2.2, -.2], [1.7, -.8], [1.0, -1.0]], shp = [[0, .2], [s * 1.0, .6], [s * 2.4, .6]];
+    tips.slice(1).forEach(([x, y], i) => { const px = tips[i][0], py = tips[i][1]; shp.push([s * (px + x) / 2 * .85, (py + y) / 2 - .15]); shp.push([s * x, y]); }); shp.push([s * .4, -.4]);
+    const sail = K.add(bstPlate(shp, .02, .005), mem, W); sail.rotation.x = -.2;
+    for (const [x, y] of tips) K.horn([[0, .1, 0], [s * x * .5, y * .5 + .2, -.02], [s * x, y, -.04]], .035, .01, M.glow, W, 4); }
+  for (let i = 0; i < 6; i++) K.flame(B, .9, 1.0, (i - 2.5) * .4, .3, (i % 2) * .4 - .2, i, 0, .8, .55);
+  for (const s of [-1, 1]) K.leg(s * .14, 1.2, -.3, [[0, 0, 0, .08, .08], [0, -.4, .04, .05, .05], [0, -.85, .02, .035, .035]], 'claw', {});
+  K.motes(18, () => [(Math.random() - .5) * 4, 1.0, (Math.random() - .5) * 1], [0xff3a4a, 0xff8a9a]);
+  return K.finish(H, [.8, .2]); };
+
+/* which 神兽 each pet kind becomes, its name and the size it is drawn at in the game */
+const BEAST_OF = { deer: ['qilin', '麒麟'], wolf: ['tianlang', '天狼'], sleop: ['baihu', '白虎'], goat: ['xiezhi', '獬豸'], vult: ['dapeng', '金翅大鹏'], crow: ['jinwu', '三足金乌'], salam: ['zhulong', '烛龙'],
+  croc: ['tuolong', '鼍龙'], mutant: ['taotie', '饕餮'], dog: ['xiaotian', '哮天犬'], cat: ['jiuwei', '九尾灵猫'], camel: ['baize', '白泽'], crab: ['zhenhai', '镇海神蟹'], scorp: ['jinxie', '金蝎圣君'], swolf: ['shuanglang', '霜狼神'], bat: ['fuwang', '夜魔蝠王'] };
+function beastBuild(kind) { const k = (typeof BEAST_OF !== 'undefined' && BEAST_OF[kind]) ? BEAST_OF[kind][0] : kind, f = BEAST[k]; return typeof f === 'function' ? f() : null; }
 /* ============ 宠物 2.0 (owner 30 Nov: 宠物也能养成) ============
    Owner's answers: every land has 1-2 kinds you can tame; you get them as a 幼崽 / 蛋 that wild animals of that kind sometimes
    drop, hatched / raised in the island's 宠物窝; raising = level + XP, growth stages with evolution, skills, pet gear;
@@ -32314,7 +32912,10 @@ const PTK = {
   bat:    { t: 9, fly: 1, hp: .7, dm: .85, cd: .8, sk: ['吸血', '每一口给自己回 30%、给你回 5% 伤害的生命'], ps: ['regen', 2, '生命回复 +{v}/秒'] },
   mutant: { t: 10, hp: 1.5, dm: 1.3, cd: 1.05, sk: ['狂暴', '15% 机会狂暴一击：2.5 倍伤害，还砸到旁边 2 米的怪物'], ps: ['dmg', .06, '伤害 +{p}'] }
 };
-const PT_STG = ['幼年', '成年', '王者'], PT_STM = [.6, 1, 1.4], PT_PSM = [.5, 1, 1.6];
+const PT_STG = ['幼年', '成年', '王者', '神兽'], PT_STM = [.6, 1, 1.4, 1.8], PT_PSM = [.5, 1, 1.6, 2.2];
+// the 神兽 a kind becomes at stage 3 (BEAST_OF in z_beast.js: model key + name)
+const ptBeastN = k => (typeof BEAST_OF !== 'undefined' && BEAST_OF[k]) ? BEAST_OF[k][1] : '神兽';
+const ptTitle = p => ptStg(p) === 3 ? ptBeastN(ptKind(p)) : PT_STG[ptStg(p)] + ptName(ptKind(p));
 const ptKind = p => (p && PTK[p.k]) ? p.k : 'dog';
 const ptName = k => k === 'dog' ? '狗' : (SPEC[k] && SPEC[k].n) || k;
 const ptNeed = L => Math.round(20 * Math.pow(L, 1.35));
@@ -32414,13 +33015,14 @@ killZombie = (o => function (z) { const was = z && !z.dead; o.apply(this, argume
   try { if (!was || !z.dead || z.pet || z.pvp || z.mirror || (typeof ABY !== 'undefined' && ABY.on) || (typeof pvpIn === 'function' && pvpIn())) return; const P = ptFollowP(); if (!P) return;
     if (Math.hypot(P.pos.x - z.pos.x, P.pos.z - z.pos.z) > 30) return;
     ptGainXp(P.p, (6 + 2 * (z.lv || 1)) * (z.boss ? 10 : z.elite ? 3 : z.animal ? .5 : 1)); } catch (e) { } })(killZombie);
-const ptEvoLv = s => s === 0 ? 10 : 25;
-function ptEvoCost(p) { const t = PTK[ptKind(p)].t, s = ptStg(p); return s === 0 ? { ['zs' + t]: 8, coin: 400 + 100 * t } : { ['zs' + t]: 20, heart: 1, coin: 1500 + 300 * t }; }
-function ptEvoReady(p) { return ptStg(p) < 2 && ptLv(p) >= ptEvoLv(ptStg(p)); }
+const ptEvoLv = s => [10, 25, 40][s];
+function ptEvoCost(p) { const t = PTK[ptKind(p)].t, s = ptStg(p); return s === 0 ? { ['zs' + t]: 8, coin: 400 + 100 * t } : s === 1 ? { ['zs' + t]: 20, heart: 1, coin: 1500 + 300 * t } : { ['zs' + t]: 40, heart: 3, core: 1, coin: 4000 + 500 * t }; }
+function ptEvoReady(p) { return ptStg(p) < 3 && ptLv(p) >= ptEvoLv(ptStg(p)); }
 function ptEvoCan(p) { if (!ptEvoReady(p)) return false; const c = ptEvoCost(p); for (const k in c) if (k === 'coin' ? S.coin < c[k] : matHave(k) < c[k]) return false; return true; }
 function ptEvolve(p) { if (!ptEvoCan(p)) return; const c = ptEvoCost(p); for (const k in c) { if (k === 'coin') S.coin -= c[k]; else matAdd(k, -c[k]); }
   p.stg = ptStg(p) + 1; ptFix(p); p.hp = petMax(p); petDespawn(p.id); try { sfx.build(); } catch (e) { }
-  banner(p.n + ' 进化成' + PT_STG[p.stg] + '！', p.stg === 2 ? '变得又大又强，现在可以骑了' : '长大了，咬得更狠了', 3.6); refreshHud(); petHud(true); saveGame(); }
+  if (p.stg === 3) banner(p.n + ' 进化成神兽「' + ptBeastN(ptKind(p)) + '」！', '全新的神兽外形 · 属性 ×1.8 · 跟随加成 ×2.2', 4.2);
+  else banner(p.n + ' 进化成' + PT_STG[p.stg] + '！', p.stg === 2 ? '变得又大又强，现在可以骑了' : '长大了，咬得更狠了', 3.6); refreshHud(); petHud(true); saveGame(); }
 
 /* ---- each kind's own damage trick (pet bites go through hurtZombie while PT.cur is set) ---- */
 hurtZombie = (o => function (z, d, dx, dz) {
@@ -32445,13 +33047,17 @@ hurtZombie = (o => function (z, d, dx, dz) {
 
 /* ---- the pet in the world: model by kind and stage, label with the level, fliers hover, riding ---- */
 const PAW_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="15.5" rx="4.6" ry="3.8" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="6.2" cy="10" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="9.8" cy="6.6" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="14.2" cy="6.6" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="17.8" cy="10" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/></svg>';
-function ptScale(p) { const k = ptKind(p), s = ptStg(p); if (k === 'dog') return [.55, .85, 1.25][s]; const th = (SPEC[k] && SPEC[k].th) || 1.4; return [.6, 1, Math.max(1.35, 1.25 / (th * .8))][s]; }
+function ptScale(p) { const k = ptKind(p), s = ptStg(p); if (s === 3) return 1; if (k === 'dog') return [.55, .85, 1.25][s]; const th = (SPEC[k] && SPEC[k].th) || 1.4; return [.6, 1, Math.max(1.35, 1.25 / (th * .8))][s]; }
 // the height of the pet's back = top of its biggest body block (the torso), not the head / antlers / wings
-function ptBack(P) { let best = null, bv = 0; const hd = P.h.head;
+function ptBack(P) { if (P.h.seat) { P.g.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(P.h.seat); return Math.max(.3, bb.max.y - P.g.position.y); }
+  let best = null, bv = 0; const hd = P.h.head;
   (P.h.b || P.g).traverse(o => { if (!o.isMesh || !o.geometry) return; for (let q = o; q; q = q.parent) if (q === hd) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld), v = new THREE.Vector3(); b.getSize(v); const vol = v.x * v.y * v.z; if (vol > bv) { bv = vol; best = b; } });
   return Math.max(.3, best ? best.max.y - P.g.position.y : .8); }
 petSpawn = (o => function (p) { let P = PETS.get(p.id); if (P) return P; ptFix(p); const k = ptKind(p);
-  if (k === 'dog') { P = o(p); if (!P || P.fake) return P;
+  const bm = ptStg(p) === 3 && !(S.dun && typeof PVP_ID !== 'undefined' && DUN.id === PVP_ID) && typeof beastBuild === 'function' ? (() => { try { return beastBuild(k); } catch (e) { console.warn('beast', k, e); return null; } })() : null;
+  if (bm) { blob(1.1, bm.g); scene.add(bm.g); P = { p, h: bm, g: bm.g, pos: bm.g.position, face: player.face, cd: 0, hurtCd: 0, barkT: 3 };
+    const a = player.face + Math.PI + rand(-.6, .6); P.pos.set(player.pos.x + Math.sin(a) * 3.2, 0, player.pos.z + Math.cos(a) * 3.2); PETS.set(p.id, P); }
+  else if (k === 'dog') { P = o(p); if (!P || P.fake) return P;
     for (let i = P.g.children.length - 1; i >= 0; i--) { const c = P.g.children[i]; if (c.isSprite) P.g.remove(c); } }
   else { if (S.dun && typeof PVP_ID !== 'undefined' && DUN.id === PVP_ID) return o(p);
     const m = animalMesh(k, p.col || SPEC[k].col); blob(.5, m.g); scene.add(m.g);
@@ -32459,9 +33065,9 @@ petSpawn = (o => function (p) { let P = PETS.get(p.id); if (P) return P; ptFix(p
     const a = player.face + Math.PI + rand(-.6, .6); P.pos.set(player.pos.x + Math.sin(a) * 2.5, 0, player.pos.z + Math.cos(a) * 2.5); PETS.set(p.id, P); }
   try { const sc = ptScale(p); P.g.scale.setScalar(sc); P.g.updateMatrixWorld(true);
     P.top = ptBack(P);
-    if (ptStg(p) === 2 && P.top < 1.05) { const f = Math.min(2.4, 1.05 / P.top); P.g.scale.setScalar(sc * f); P.g.updateMatrixWorld(true); P.top = ptBack(P); }
-    const stg = ptStg(p), lab = labelSprite(p.n + ' Lv.' + ptLv(p), stg === 2 ? '#ffd27a' : '#9fe8ff', .8); const sc2 = P.g.scale.x; lab.position.set(0, P.top / sc2 + .7, 0); lab.scale.multiplyScalar(1 / sc2); P.g.add(lab); P.lab = lab;
-    if (stg === 2) { const r = new THREE.Mesh(new THREE.RingGeometry(.55, .8, 24), new THREE.MeshBasicMaterial({ color: 0xffc94a, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    if (ptStg(p) >= 2 && !P.h.seat && P.top < 1.05) { const f = Math.min(2.4, 1.05 / P.top); P.g.scale.setScalar(sc * f); P.g.updateMatrixWorld(true); P.top = ptBack(P); }
+    const stg = ptStg(p), lab = labelSprite(p.n + ' Lv.' + ptLv(p), stg >= 2 ? '#ffd27a' : '#9fe8ff', .8); const sc2 = P.g.scale.x; lab.position.set(0, P.top / sc2 + .7, 0); lab.scale.multiplyScalar(1 / sc2); P.g.add(lab); P.lab = lab;
+    if (stg >= 2) { const r = new THREE.Mesh(new THREE.RingGeometry(.55, .8, 24), new THREE.MeshBasicMaterial({ color: stg === 3 ? 0xff8a3a : 0xffc94a, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
       r.rotation.x = -Math.PI / 2; r.position.y = .04; r.scale.setScalar(1 / P.g.scale.x * Math.max(1, P.top)); P.g.add(r); P.aura = r; }
   } catch (e) { P.top = P.top || .8; }
   return P; })(petSpawn);
@@ -32493,7 +33099,7 @@ const ptPsTxt = (K, s) => { const v = K.ps[1] * PT_PSM[s]; return K.ps[2].replac
 const RIDE_BASE = .35, RIDE_ALT = 3.2;
 // riding a winged pet (秃鹫 乌鸦 吸血蝠): always up in the air (owner 30 Nov), over sea, rivers and lakes too (hasWings in z_fash2.js asks this)
 function ptFlyRide() { if (!PT.ride) return false; const P = PETS.get(PT.ride); return !!(P && PTK[ptKind(P.p)].fly); }
-function ptRideOk(p) { return p && ptStg(p) === 2 && p.mode === 'follow'; }
+function ptRideOk(p) { return p && ptStg(p) >= 2 && p.mode === 'follow'; }
 function ptRideWhy() { if (S.dead) return '倒下了'; if (S.dun) return '副本里不能骑'; if (S.boat) return '在船上'; if ((typeof SW !== 'undefined' && SW.b) || (typeof SWN !== 'undefined' && SWN.on)) return '在水里';
   if (S.up || S.fall || S.climbA || (S.fl | 0)) return '在楼上 / 爬梯'; if (document.body.classList.contains('bOpen') || (typeof GV !== 'undefined' && GV.on)) return '在建造';
   if ((typeof WFLY !== 'undefined' && WFLY.on && !ptFlyRide()) || (typeof JSW !== 'undefined' && JSW.on)) return '正在飞'; if (typeof pvpIn === 'function' && pvpIn()) return '竞技场里不能骑'; return ''; }
@@ -32534,6 +33140,13 @@ petHud = (o => function (force) { const b = $('bPet'); if (!b) return o.apply(th
   b.innerHTML = (f && ptKind(f) !== 'dog' ? PAW_SVG : DOG_SVG) + '<span>' + (f ? f.n + ' Lv.' + ptLv(f) : '宠物 ×' + S.pets.length) + '</span>' + (f ? '<u><i style="width:' + Math.round(f.hp / petMax(f) * 100) + '%"></i></u>' : ''); })(petHud);
 tameAct = (o => function () { const n0 = S.pets.length; o.apply(this, arguments); try { if (S.pets.length > n0) { const p = S.pets[S.pets.length - 1]; p.lv = 1; p.xp = 0; p.stg = 0; p.k = 'dog'; ptFix(p); p.hp = petMax(p); const P = PETS.get(p.id); if (P) { const x = P.pos.x, z = P.pos.z; petDespawn(p.id); petSpawn(p).pos.set(x, 0, z); } } } catch (e) { } })(tameAct);
 
+/* 神兽 card pictures: drawn on demand the first time the window needs one (these models are heavy, so not at start-up) */
+function ptBeastIcon(k) { const key = 'beast_' + k; if (ICON_URL[key]) return true; if (typeof beastBuild !== 'function') return false;
+  try { const c = document.createElement('canvas'), R = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true }); R.setPixelRatio(1); R.setSize(200, 200, false); if (R.setClearColor) R.setClearColor(0, 0);
+    const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xffe8d0, 0x3a2a48, 1)); const d = new THREE.DirectionalLight(0xffd0a0, 1); d.position.set(-2, 3, 3); sc.add(d);
+    const m = beastBuild(k); sc.add(m.g); m.g.rotation.y = -.7; m.g.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(m.g), ctr = new THREE.Vector3(), sz = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(sz);
+    const cam = new THREE.PerspectiveCamera(30, 1, .1, 100), r = Math.max(sz.x, sz.y) * .6 / Math.tan(15 * Math.PI / 180) + sz.z * .5; cam.position.set(ctr.x, ctr.y + sz.y * .1, ctr.z + r); cam.lookAt(ctr); R.render(sc, cam);
+    ICON_URL[key] = c.toDataURL('image/png'); m.g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); return true; } catch (e) { return false; } }
 /* ---- the 宠物 window ---- */
 function ptPaintHatch() { const box = $('ptHatch'); if (!box) return; box.innerHTML = '';
   for (let i = 0; i < PT_CAP_HATCH; i++) { const h = S.phatch[i], d = document.createElement('div'); d.className = 'pthslot' + (h ? '' : ' empty');
@@ -32545,7 +33158,7 @@ function ptPaintHatch() { const box = $('ptHatch'); if (!box) return; box.innerH
 function ptCost(c) { return Object.keys(c).map(k => k === 'coin' ? '<span class="' + (S.coin >= c[k] ? '' : 'no') + '">' + c[k] + ' 币</span>' : '<span class="' + (matHave(k) >= c[k] ? '' : 'no') + '">' + mkName(k) + ' ' + matHave(k) + '/' + c[k] + '</span>').join(''); }
 function renderPets() {
   const box = $('petList'); if (!box) return; box.innerHTML = ''; S.pets.forEach(ptFix);
-  const note = document.createElement('div'); note.className = 'snote'; note.textContent = '同一时间带 1 只宠物出门，它跟你一起打怪、给你加成。打怪就能升级，到 Lv.10 / Lv.25 用材料进化，王者阶段可以骑。野外的动物偶尔会掉幼崽或蛋，带回海岛放进宠物窝。'; box.appendChild(note);
+  const note = document.createElement('div'); note.className = 'snote'; note.textContent = '同一时间带 1 只宠物出门，它跟你一起打怪、给你加成。打怪就能升级，到 Lv.10 / Lv.25 / Lv.40 用材料进化（幼年 → 成年 → 王者 → 神兽），王者和神兽可以骑。野外的动物偶尔会掉幼崽或蛋，带回海岛放进宠物窝。'; box.appendChild(note);
   // kennel size
   { const r = shopRow('宠物窝 ' + S.pets.length + ' / ' + pcap(), pcap() >= 8 ? '已经扩建到最大' : '扩建 +1 个位置：' + (1500 * (pcap() - 3)) + ' 余烬币 或 120 晶石', '#ffd27a');
     if (pcap() < 8) { const b1 = document.createElement('button'); b1.className = 'sbtn'; b1.textContent = (1500 * (pcap() - 3)) + ' 币'; b1.disabled = S.coin < 1500 * (pcap() - 3); b1.addEventListener('click', () => { const c = 1500 * (pcap() - 3); if (S.coin < c) return; S.coin -= c; S.pcap = pcap() + 1; sfx.build(); renderPets(); saveGame(); refreshHud(); }); r.appendChild(b1);
@@ -32561,13 +33174,13 @@ function renderPets() {
   if (!S.pets.length) return;
   const hh = document.createElement('div'); hh.className = 'ptgh'; hh.textContent = '宠物'; box.appendChild(hh);
   S.pets.forEach(p => { const k = ptKind(p), K = PTK[k], s = ptStg(p), mx = petMax(p), L = ptLv(p);
-    const card = document.createElement('div'); card.className = 'ptcard' + (p.mode === 'follow' ? ' on' : '') + (s === 2 ? ' king' : '');
-    let ic = ''; try { ic = k === 'dog' ? icHtml((p.pup ? 'pup:' : 'adog:') + (p.col || 0x8a7a64) + '|' + (p.br || '')) : ptIc('pet_' + k); } catch (e) { }
+    const card = document.createElement('div'); card.className = 'ptcard' + (p.mode === 'follow' ? ' on' : '') + (s >= 2 ? ' king' : '') + (s === 3 ? ' god' : '');
+    let ic = ''; try { ic = s === 3 && ptBeastIcon(k) ? '<img src="' + ICON_URL['beast_' + k] + '" alt="">' : k === 'dog' ? icHtml((p.pup ? 'pup:' : 'adog:') + (p.col || 0x8a7a64) + '|' + (p.br || '')) : ptIc('pet_' + k); } catch (e) { }
     const xpw = L >= Math.min(PT_MAXLV, S.level) ? 100 : Math.min(100, p.xp / ptNeed(L) * 100);
-    card.innerHTML = '<div class="pthd"><span class="pti big">' + ic + '</span><div class="ptm"><b>' + p.n + '</b> <em class="pts s' + s + '">' + PT_STG[s] + ptName(k) + '</em> <em class="ptl">Lv.' + L + '</em>' +
+    card.innerHTML = '<div class="pthd"><span class="pti big">' + ic + '</span><div class="ptm"><b>' + p.n + '</b> <em class="pts s' + s + '">' + ptTitle(p) + '</em> <em class="ptl">Lv.' + L + '</em>' +
       '<i class="ptbar hp"><u style="width:' + Math.round(p.hp / mx * 100) + '%"></u></i><small>生命 ' + Math.ceil(p.hp) + '/' + mx + ' · 攻击 ' + Math.round(petDmg(p)) + ' · ' + (p.mode === 'follow' ? (PT.ride === p.id ? '你骑着它' : '跟着你') : p.mode === 'sit' ? '坐着等你' : '在宠物窝') + '</small>' +
       '<i class="ptbar xp"><u style="width:' + xpw.toFixed(1) + '%"></u></i><small>' + (L >= PT_MAXLV ? '满级' : L >= S.level ? '已到你的等级（' + S.level + '），你升级它才能再升' : '经验 ' + Math.floor(p.xp) + ' / ' + ptNeed(L) + ' · 跟着你打怪就涨') + '</small></div></div>' +
-      '<div class="ptsk"><b>技能 · ' + K.sk[0] + '</b>' + K.sk[1] + '</div><div class="ptsk"><b>跟随加成</b>' + ptPsTxt(K, s) + (s < 2 ? '<em>（' + PT_STG[2] + '：' + ptPsTxt(K, 2) + '）</em>' : '') + '</div>';
+      '<div class="ptsk"><b>技能 · ' + K.sk[0] + '</b>' + K.sk[1] + '</div><div class="ptsk"><b>跟随加成</b>' + ptPsTxt(K, s) + (s < 3 ? '<em>（神兽：' + ptPsTxt(K, 3) + '）</em>' : '') + '</div>';
     // gear slots
     const gr = document.createElement('div'); gr.className = 'ptgear';
     for (const sl of ['c', 'a', 's']) { const it = p.eq[sl], b = document.createElement('button'); b.className = 'ptslot' + (it ? ' has' : '') + (PT.pick && PT.pick.id === p.id && PT.pick.s === sl ? ' sel' : '');
@@ -32582,8 +33195,8 @@ function renderPets() {
       if (!own.length) { const t = document.createElement('small'); t.textContent = '背包里没有宠物' + PG_SLOT[sl] + '。在海岛工作台「合成」→ 宠物装备 里做（Lv.' + crfR('pg_' + sl + '1').lv + ' 起）。'; pl.appendChild(t); }
       card.appendChild(pl); }
     // evolution
-    if (s < 2) { const ev = document.createElement('div'); ev.className = 'ptevo'; const ready = ptEvoReady(p);
-      ev.innerHTML = '<b>进化成' + PT_STG[s + 1] + '</b><small>' + (ready ? '' : 'Lv.' + ptEvoLv(s) + ' 才能进化 · ') + (s + 1 === 2 ? '变大、发光、可以骑，属性 ×1.4' : '长大，属性 ×1') + '</small><div class="crfneed">' + ptCost(ptEvoCost(p)) + '</div>';
+    if (s < 3) { const ev = document.createElement('div'); ev.className = 'ptevo'; const ready = ptEvoReady(p);
+      ev.innerHTML = '<b>进化成' + (s + 1 === 3 ? '神兽「' + ptBeastN(k) + '」' : PT_STG[s + 1]) + '</b><small>' + (ready ? '' : 'Lv.' + ptEvoLv(s) + ' 才能进化 · ') + (s + 1 === 3 ? '全新的神兽外形，属性 ×1.8，跟随加成 ×2.2' : s + 1 === 2 ? '变大、发光、可以骑，属性 ×1.4' : '长大，属性 ×1') + '</small><div class="crfneed">' + ptCost(ptEvoCost(p)) + '</div>';
       const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '进化'; b.disabled = !ptEvoCan(p); b.addEventListener('click', () => { ptEvolve(p); renderPets(); }); ev.appendChild(b); card.appendChild(ev); }
     // commands
     const row = document.createElement('div'); row.className = 'ptcmd';
@@ -32591,7 +33204,7 @@ function renderPets() {
     cmd('跟我走', '', () => { if (PT.ride && PT.ride !== p.id) ptRideOff(false); S.pets.forEach(q => { if (q.mode === 'follow') q.mode = 'home'; }); p.mode = 'follow'; if (!S.isl) feed(p.n + ' 跑过来了', '#9fe8ff'); const P = PETS.get(p.id); animalVoice({ pos: P ? P.pos : player.pos, animal: k, pet: p.pup ? 'pup' : 'dog' }, 'idle'); }, p.mode === 'follow');
     cmd('坐下', 'ghostb', () => { if (PT.ride === p.id) ptRideOff(false); const P = PETS.get(p.id); p.mode = 'sit'; p.sl = S.isl ? 'isl' : 'gnd'; p.sx = P ? P.pos.x : player.pos.x + 1.5; p.sz = P ? P.pos.z : player.pos.z + 1.5; feed(p.n + ' 乖乖坐下了', '#9fe8ff'); }, p.mode === 'sit' || (!S.isl && p.mode !== 'follow'));
     cmd('回窝', 'ghostb', () => { if (PT.ride === p.id) ptRideOff(false); p.mode = 'home'; if (!S.isl) feed(p.n + ' 回海岛的宠物窝了', '#9fe8ff'); }, p.mode === 'home');
-    if (s === 2) cmd(PT.ride === p.id ? '下来' : '骑上去', '', () => ptRideToggle(), p.mode !== 'follow' || !PETS.has(p.id));
+    if (s >= 2) cmd(PT.ride === p.id ? '下来' : '骑上去', '', () => ptRideToggle(), p.mode !== 'follow' || !PETS.has(p.id));
     const m = anyMeat(); cmd('喂肉', 'ghostb', () => { const kk = anyMeat(); if (!kk) return; matAdd(kk, -1); p.hp = Math.min(petMax(p), p.hp + petMax(p) * .5); eatSfx(); feed(p.n + ' 吃得很开心', '#9fe8ff'); }, !m || p.hp >= mx);
     cmd('改名', 'ghostb', () => petRename(p));
     const rl = cmd(p._rel ? '确定放生？' : '放生', 'ghostb', () => { if (!p._rel) { p._rel = 1; setTimeout(() => { p._rel = 0; }, 3000); return; } if (PT.ride === p.id) ptRideOff(false);
@@ -32608,7 +33221,7 @@ try { const st = document.createElement('style'); st.textContent =
   '.ptbar{display:block;height:6px;border-radius:3px;background:rgba(0,0,0,.45);margin-top:4px;overflow:hidden}.ptbar u{display:block;height:100%;background:linear-gradient(90deg,#ffb84a,#ffe08a)}.ptbar.hp u{background:linear-gradient(90deg,#e0393e,#ff8a6a)}.ptbar.xp u{background:linear-gradient(90deg,#4ab8ff,#9fe8ff)}' +
   '.ptcubs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ptcub{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 8px;border-radius:12px;background:rgba(60,40,28,.9);border:1px solid rgba(255,210,122,.35);color:#fff;min-width:96px}.ptcub b{font-size:12px}.ptcub small{font-size:10.5px;opacity:.7}.ptcub:disabled{opacity:.45}' +
   '.ptcard{padding:10px;border-radius:14px;background:rgba(36,24,20,.9);border:1px solid rgba(255,200,120,.22);margin-bottom:8px;text-align:left}.ptcard.on{border-color:#9fe8ff;box-shadow:0 0 0 1px rgba(159,232,255,.35) inset}.ptcard.king{background:linear-gradient(160deg,rgba(70,50,18,.95),rgba(36,24,20,.92))}' +
-  '.pthd{display:flex;gap:10px;align-items:flex-start}.pts,.ptl{font-style:normal;font-size:11px;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.1);margin-left:2px}.pts.s0{color:#bfe8a0}.pts.s1{color:#9fe8ff}.pts.s2{color:#ffd27a;background:rgba(255,200,80,.18)}' +
+  '.pthd{display:flex;gap:10px;align-items:flex-start}.pts,.ptl{font-style:normal;font-size:11px;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.1);margin-left:2px}.pts.s0{color:#bfe8a0}.pts.s1{color:#9fe8ff}.pts.s2{color:#ffd27a;background:rgba(255,200,80,.18)}.pts.s3{color:#ffb070;background:rgba(255,120,40,.22);font-weight:800}.ptcard.god{background:linear-gradient(160deg,rgba(90,30,14,.95),rgba(36,20,24,.92));border-color:rgba(255,160,80,.55)}' +
   '.ptsk{font-size:12px;margin-top:6px;line-height:1.45;opacity:.92}.ptsk b{color:#ffd27a;margin-right:6px}.ptsk em{font-style:normal;opacity:.6;margin-left:4px}' +
   '.ptgear{display:flex;gap:6px;margin-top:8px}.ptslot{flex:1;display:flex;flex-direction:column;align-items:center;padding:5px 2px;border-radius:10px;background:rgba(0,0,0,.3);border:1px dashed rgba(255,210,150,.35);color:#fff;min-width:0}.ptslot.has{border-style:solid}.ptslot.sel{border-color:#9fe8ff}.ptslot small{font-size:10.5px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}' +
   '.ptpick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;padding:6px;border-radius:10px;background:rgba(0,0,0,.25)}.ptpick .sbtn{font-size:12px;line-height:1.3}.ptpick small{font-size:11px;opacity:.75}' +
@@ -32623,7 +33236,7 @@ foodSave = (o => function () { const r = o.apply(this, arguments); try { const m
 foodLoad = (o => function (d) { o.apply(this, arguments); PT.ride = null; PT.pick = null;
   try { const f = d && d.fd, m = (f && f.p2) || {};
     for (const p of S.pets) { const a = m[p.id];
-      if (Array.isArray(a)) { p.k = PTK[a[0]] ? a[0] : 'dog'; p.lv = Math.max(1, Math.min(PT_MAXLV, +a[1] || 1)); p.xp = Math.max(0, +a[2] || 0); p.stg = Math.max(0, Math.min(2, +a[3] || 0)); p.eq = {};
+      if (Array.isArray(a)) { p.k = PTK[a[0]] ? a[0] : 'dog'; p.lv = Math.max(1, Math.min(PT_MAXLV, +a[1] || 1)); p.xp = Math.max(0, +a[2] || 0); p.stg = Math.max(0, Math.min(3, +a[3] || 0)); p.eq = {};
         [['c', a[4]], ['a', a[5]], ['s', a[6]]].forEach(([s, g]) => { if (PG[g] && PG[g][0] === s) p.eq[s] = g; }); }
       /* an old pet (before 宠物 2.0): keeps its strength — your level, puppies stay 幼年, grown dogs 成年 */
       else { p.k = 'dog'; p.lv = Math.max(1, Math.min(PT_MAXLV, S.level || 1)); p.xp = 0; p.stg = p.pup ? 0 : 1; p.eq = {}; }
@@ -33708,4 +34321,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795977034').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795979032').catch(()=>{});</script></body></html>
