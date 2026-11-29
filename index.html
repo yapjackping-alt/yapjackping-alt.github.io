@@ -22721,8 +22721,11 @@ swn2Tick = (o => function (dt) { if (!hasWings()) { WFLY.on = false; return o(dt
   const ok = S.started && S.isl && !S.dun && !S.boat && !S.dead && !(S.fl | 0) && !(typeof GV !== 'undefined' && GV.on);
   const deep = ok && lvl != null && lvl - swGround(player.pos.x, player.pos.z) > .3;
   if (deep && !WFLY.on) { burst(player.pos.x, lvl + .2, player.pos.z, 0xfff4d8, 10, 3); }
-  WFLY.on = deep; if (!deep) return;
-  WFLY.y = lvl + .35 + Math.sin(S.t * 2.2) * .06;
+  WFLY.on = deep; if (!deep) { WFLY.ly = null; return; }
+  /* owner 30 Nov: wings over the island's water use the SAME pose and height as running-flight on land (z_wrun glide: 1.2 m, lean,
+     legs trailing) — the sword keeps its own low ride. WFLY.lvl = the water level (ripples / spray) */
+  WFLY.lvl = lvl; const wl = (typeof jswOn === 'function' && jswOn()) ? .35 : (typeof WRUN !== 'undefined' && WRUN.L) || 1.2;
+  WFLY.ly = WFLY.ly == null ? .35 : WFLY.ly + (wl - WFLY.ly) * Math.min(1, dt * 5); WFLY.y = lvl + WFLY.ly + Math.sin(S.t * 2.2) * .06;
   const mv = Math.hypot(input.mx || 0, input.mz || 0) > .1; WFLY.bt -= dt;
   if (WFLY.bt <= 0) { WFLY.bt = mv ? .08 : .5; burst(player.pos.x + rand(-.25, .25), lvl + .04, player.pos.z + rand(-.25, .25), mv ? 0xdff6ff : 0xfff0c8, mv ? 3 : 2, mv ? 2 : 1); } })(swn2Tick);
 terOff = (o => function () { return WFLY.on ? WFLY.y : o(); })(terOff);
@@ -22733,7 +22736,7 @@ const WFL2 = { k: -1 };
 function wflapTick() { if (!WFLY.on) { WFL2.k = -1; return; }
   const T = performance.now() / 1000, ph = T * WFLAP_SP / (Math.PI * 2) + .25, k = Math.floor(ph);   // +.25: the beat lands as the wing sweeps down
   if (k === WFL2.k) return; const first = WFL2.k < 0; WFL2.k = k; if (first) return;
-  const px = player.pos.x, pz = player.pos.z, lvl = WFLY.y - .35, mv = Math.hypot(input.mx || 0, input.mz || 0) > .1;
+  const px = player.pos.x, pz = player.pos.z, lvl = WFLY.lvl != null ? WFLY.lvl : WFLY.y - .35, mv = Math.hypot(input.mx || 0, input.mz || 0) > .1;
   try { if (AC) {   // whoosh of air + a soft low thump
     sfxNoise(.26, .1, 1300, { type: 'bandpass', q: .8, f1: 380 }); sfxNoise(.18, .05, 2400, { type: 'bandpass', q: 1.2, delay: .04 }); sfxTone(95, 55, .16, .07, 'sine'); } } catch (e) { }
   try { fxRing(px, pz, .4, mv ? 2.2 : 3, .9, 0xe8f8ff, .7, lvl - .06);                      // the down-draught pushes a ring out over the water
@@ -24137,18 +24140,33 @@ SKIN_BUILD.jxian = function (k) {
 SKIN_P.jxian = [{ pts: 'body', rate: 8, life: 1.4, v: [0, .55, 0], sp: .3, col: [0x7affd8, 0xe8fff8, 0xe8c060], sz: .045 },
   { pts: [[-.25, .2, -.3], [.25, .2, -.3], [0, .3, -.32]], rate: 18, life: .6, v: [0, .3, -.6], sp: .25, col: [0x7affd8, 0xffffff], sz: .05, moving: 1 }];
 SKIN_DIRECT.push('jxian');
+/* ---- the robe hugs the legs (owner 30 Nov: 走路时前后片分开像帐篷 → 贴着脚) ----
+   The front and back halves no longer swing as stiff plates. Every vertex of the robe is turned about the hip by its OWN angle:
+   the angle of the leg on its side (left side follows the left leg, right side the right leg, the middle the average), so the cloth
+   wraps each leg as it steps and the front / back never open into a tent. Running or riding the sword: the wind lays the cloth back
+   (back side streams out, front side pressed to the legs). Positions are recomputed from the build-time shape each frame. */
+function jxSkirtPrep(g) { const L = []; g.updateMatrix(); for (const m of g.children) { if (!m.isMesh || !m.geometry || !m.geometry.attributes || !m.geometry.attributes.position) continue;
+    m.updateMatrix(); const pa = m.geometry.attributes.position, n = pa.count, gp = new Float32Array(n * 3), M = m.matrix.elements;
+    for (let i = 0; i < n; i++) { const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i); gp[i * 3] = M[0] * x + M[4] * y + M[8] * z + M[12]; gp[i * 3 + 1] = M[1] * x + M[5] * y + M[9] * z + M[13]; gp[i * 3 + 2] = M[2] * x + M[6] * y + M[10] * z + M[14]; }
+    let Mi = null; try { Mi = m.matrix.clone().invert().elements; } catch (e) { try { Mi = new THREE.Matrix4().getInverse(m.matrix).elements; } catch (e2) { } }
+    if (Mi) L.push({ pa, gp, Mi }); } return L; }
+function jxSkirt(g, u, T) { g.rotation.x = 0; if (!u.dm) { try { u.dm = jxSkirtPrep(g); } catch (e) { u.dm = []; } }
+  const l = u.lp[0].parent, r = u.lp[1].parent, aL = l ? l.rotation.x : 0, aR = r ? r.rotation.x : 0, sR = r && r.position.x < 0 ? -1 : 1;
+  let fly = 0; try { fly = (typeof JSW !== 'undefined' && JSW.on) ? 1 : (S.sprint && typeof jswMv === 'function' && jswMv()) ? .8 : 0; } catch (e) { }
+  u.fl = (u.fl || 0) + (fly - (u.fl || 0)) * .12; const fl = u.fl, wob = Math.sin(T * 9) * .04 * fl + Math.sin(T * 1.4) * .012;
+  for (const D of u.dm) { const gp = D.gp, M = D.Mi, a = D.pa.array, n = gp.length / 3;
+    for (let i = 0; i < n; i++) { const x = gp[i * 3], y = gp[i * 3 + 1], z = gp[i * 3 + 2];
+      const w = Math.max(0, Math.min(1, .5 + x * sR / .62)), leg = (aL * (1 - w) + aR * w) * .9;
+      const bk = Math.max(0, Math.min(1, -z / .42)), fr = Math.max(0, Math.min(1, z / .42));
+      const th = leg * (1 - fl * (.5 * fr + bk)) + fl * bk * (.55 + wob) + wob * (1 - fl) * .5;
+      const c = Math.cos(th), s = Math.sin(th), Y = y * c - z * s, Z = y * s + z * c;
+      a[i * 3] = M[0] * x + M[4] * Y + M[8] * Z + M[12]; a[i * 3 + 1] = M[1] * x + M[5] * Y + M[9] * Z + M[13]; a[i * 3 + 2] = M[2] * x + M[6] * Y + M[10] * Z + M[14]; }
+    D.pa.needsUpdate = true; } }
 /* ---- the moving parts: waist swords orbit tip-first; the nine lights shine in turn when a linked weapon is in hand ---- */
 const jxLinked = () => { try { return jxOn() && ((S.wp === 'rifle' && S.wsk && S.wsk.rifle === 'jian9') || (S.wp === 'blade' && S.wsk && S.wsk.blade === 'jian9b')); } catch (e) { return false; } };
 skinAnimate = (o => function (out, T) { o(out, T); for (const m of out || []) { const u = m.userData; if (!u) continue;
     if (u.fx === 'jxslv') jxHang(m, T);
-    if ((u.fx === 'jxskf' || u.fx === 'jxskb') && u.lp) { const l = u.lp[0].parent, r = u.lp[1].parent, a = l ? l.rotation.x : 0, b = r ? r.rotation.x : 0;
-      /* owner 29 Nov: running / riding the sword the robe must NOT open and close — the wind blows it BACK: the front panel is pressed
-         against the legs (only the leg reaching forward pushes it out a little), the back panel streams back */
-      let fly = 0; try { fly = (typeof JSW !== 'undefined' && JSW.on) ? 1 : (S.sprint && typeof jswMv === 'function' && jswMv()) ? .8 : 0; } catch (e) { }
-      u.fl = (u.fl || 0) + (fly - (u.fl || 0)) * .12;
-      const fwd = Math.min(a, b, 0), bk = Math.max(a, b, 0);
-      if (u.fx === 'jxskf') m.rotation.x = fwd * .8 + Math.sin(T * 1.4) * .015 * (1 - u.fl) + Math.sin(T * 9) * .015 * u.fl;   /* the wind presses it back onto the legs: it only goes as far forward as the leading leg pushes it */
-      else m.rotation.x = bk * .78 * (1 - u.fl) + u.fl * (.55 + Math.sin(T * 8) * .06) + Math.sin(T * 1.4) * .015; }
+    if ((u.fx === 'jxskf' || u.fx === 'jxskb') && u.lp) jxSkirt(m, u, T); 
     if (u.fx === 'jxsw') { const a = T * 1.1 + u.ph, r = .78; m.position.set(Math.cos(a) * r, 1.05 + Math.sin(T * 1.6 + u.ph) * .12, Math.sin(a) * r); m.rotation.set(0, -a, 0); }
     if (u.fx === 'aura') for (const d of m.children) if (d.userData.fx === 'jxel') { const lk = jxLinked(), on = lk ? (Math.floor(T * 6) % 9 === d.userData.ph ? 1 : .45) : .8; d.material.opacity = on; d.scale.setScalar(lk && on === 1 ? 1.7 : 1); } } })(skinAnimate);
 /* ---------- 联动 1: 九霄剑阵 (rifle) ---------- */
@@ -24604,7 +24622,7 @@ function jswLand() { try { const x = player.pos.x, z = player.pos.z; burst(x, .4
 // no wing beats on the sword: a steady wind, a soft sword hum, and a wake cut into the water under you
 wflapTick = (o => function () { if (!jswOn()) return o(); })(wflapTick);
 petsTick = (o => function (dt) { const r = o(dt); try { if (JSW.on) jswTick(dt); } catch (e) { } return r; })(petsTick);
-function jswTick(dt) { if (JSW.mode === 'land') return jswLandTick(dt); const px = player.pos.x, pz = player.pos.z, mv = Math.min(1, jswMv()), wy = S.isl ? WFLY.y - .35 : 0, f = player.face || 0;
+function jswTick(dt) { if (JSW.mode === 'land') return jswLandTick(dt); const px = player.pos.x, pz = player.pos.z, mv = Math.min(1, jswMv()), wy = S.isl ? (WFLY.lvl != null ? WFLY.lvl : WFLY.y - .35) : 0, f = player.face || 0;
   JSW.snd -= dt; if (JSW.snd <= 0 && AC) { JSW.snd = mv > .1 ? .55 : 1.4;
     try { sfxNoise(.6, .03 + mv * .04, 700 + mv * 500, { type: 'bandpass', q: .6 }); if (mv < .1) sfxTone(1760, 1750, .9, .012, 'sine'); } catch (e) { } }
   JSW.rip -= dt; if (JSW.rip > 0) return; JSW.rip = mv > .1 ? .09 : .7;
@@ -25276,7 +25294,7 @@ function wFlap() { return wFlying(); }
 skSt = (o => function (k) { const v = o(k); if (k !== 'spd') return v; return wFlying() ? v : v - wrunWingSpd(); })(skSt);
 function wrunCan() { if (!(typeof hasWings === 'function' && hasWings())) return false; if (typeof jswOn === 'function' && jswOn()) return false;   /* the sword has its own ride */
   if (S.dead || S.boat || S.up || S.fall || S.climbA || (S.fl | 0) || (typeof GV !== 'undefined' && GV.on) || (typeof SW !== 'undefined' && SW.b)) return false;
-  if (typeof WFLY !== 'undefined' && WFLY.on) return false;
+  if (typeof WFLY !== 'undefined' && WFLY.on) return true;   /* owner 30 Nov: over island water the same glide as running on land (WFLY sets the height) */
   /* owner 29 Nov: over ANY water (sea, river, lake on the mainland) a winged look flies by itself, walking too — feet never touch the water */
   if (!S.isl && wrunOverWater()) return true;
   return !!S.sprint && (typeof jswMv === 'function' ? jswMv() : Math.hypot(input.mx || 0, input.mz || 0)) > .2; }
@@ -32052,6 +32070,54 @@ spawnZombie = (o => function (type, x, z) { try { if (!S.isl && !S.dun && typeof
       for (let i = 0; i < 120 && waterAt(nx, nz) > .3; i++) { nx += ux * 8; nz += uz * 8; }
       if (waterAt(nx, nz) <= .3) { arguments[1] = nx; arguments[2] = nz; } } } catch (e) { }
   return o.apply(this, arguments); })(spawnZombie);
+/* ============ 御剑翻滚 (owner 30 Nov: 飞剑的时候翻滚很丑 — 人物在空中向前空翻一圈，飞剑绕一个弧线快速飞到人物落地的地方) ============
+   Rolling while riding 青冥飞剑: the old roll somersaulted the whole figure WITH the sword under its feet, and the sword ride
+   pose (skinFxTick, which runs after the roll pose) overwrote the flip's height / pitch, so it looked broken.
+   Now: the rider jumps off the blade and does one forward flip in the air (longer roll .6 s, 6 m, tucked legs, high arc);
+   the sword leaves the feet (taken off the body into the world), sweeps round on a side arc and waits flat at the landing
+   spot, and the rider lands back on it. Invulnerable for the whole flip like a normal roll. Visual + timing only.
+   Runs last of the skinFxTick wrappers (file is near the end of build.sh). */
+const JSWR = { on: false, sw: null, dur0: .32, dist0: 5.2, side: 1, sx: 0, sy: 0, sz: 0, y0: 0, arr: false, f: 0 };
+const JSWR_DUR = .6, JSWR_DIST = 6;
+rollGo = (o => function () { const riding = typeof JSW !== 'undefined' && JSW.on && JSW.k > .2 && !JSWR.on, t0 = ROLL.t;
+  const r = o.apply(this, arguments);
+  try { if (!riding || !(ROLL.t > 0) || t0 > 0) return r; const sw = pm && pm._wing && pm._wing.find(m => m.userData.jsw); if (!sw || !sw.parent) return r;
+    JSWR.dur0 = ROLL.dur; JSWR.dist0 = ROLL.dist; ROLL.dur = JSWR_DUR; ROLL.dist = JSWR_DIST; ROLL.t = JSWR_DUR; S.invT = Math.max(S.invT || 0, JSWR_DUR + .08);
+    pm.g.updateMatrixWorld(true); const w = new THREE.Vector3(); sw.getWorldPosition(w); JSWR.sx = w.x; JSWR.sy = w.y; JSWR.sz = w.z; JSWR.y0 = w.y;
+    JSWR.side = Math.random() < .5 ? -1 : 1; JSWR.arr = false; JSWR.sw = sw; JSWR.f = player.face; scene.attach(sw); JSWR.on = true;
+    if (AC) { sfxNoise(.32, .1, 1400, { type: 'bandpass', q: .8, f1: 500 }); sfxTone(1500, 2300, .35, .03, 'sine', { delay: .05 }); }
+  } catch (e) { JSWR.on = false; } return r; })(rollGo);
+// while the flip runs the sword is ours: the ride pose must not move it, and the ride must not end under you
+jswPose = (o => function (sw) { if (JSWR.on && sw === JSWR.sw) return; return o.apply(this, arguments); })(jswPose);
+jswMode = (o => function () { if (JSWR.on) return JSW.mode || 'land'; return o.apply(this, arguments); })(jswMode);
+function jswrEnd() { const sw = JSWR.sw; JSWR.on = false; JSWR.sw = null; ROLL.dur = JSWR.dur0; ROLL.dist = JSWR.dist0;
+  try { pm.g.rotation.x = 0; pm.g.rotation.z = 0; pm.legL.rotation.x = 0; pm.legR.rotation.x = 0; pm.g.updateMatrixWorld(true);
+    if (sw) { if (pm._wing && pm._wing.includes(sw)) { pm.g.attach(sw); jswPose(sw, JSW.k, S.t || 0); } else if (sw.parent) sw.parent.remove(sw); } } catch (e) { } }
+const _jwq = new THREE.Quaternion(), _jwe = new THREE.Euler();
+skinFxTick = (o => function (dt) { o(dt); if (!JSWR.on) return;
+  try { const sw = JSWR.sw;
+    if (!(ROLL.t > 0) || S.dead || !sw || !pm._wing || !pm._wing.includes(sw)) { jswrEnd(); return; }
+    const k = Math.min(1, Math.max(0, 1 - ROLL.t / ROLL.dur)), a = k * Math.PI * 2, c = 1.0, f = player.face, sn = Math.sin(k * Math.PI);
+    // the rider: one forward flip round the body's middle, high in the air, knees tucked
+    const lift = JSW.mode === 'water' ? .78 : JSW_LIFT;
+    const ground = S.isl ? ((typeof playerY === 'function' && playerY()) || 0) : ((typeof playerY === 'function' && playerY()) || (typeof hillGy === 'function' ? hillGy() : 0)) + lift;
+    const g = pm.g; g.rotation.order = 'YXZ'; g.rotation.y = f; g.rotation.x = a; g.rotation.z = 0;
+    g.position.y = ground + c - c * Math.cos(a) + sn * 1.35; g.position.x = player.pos.x - Math.sin(f) * c * Math.sin(a); g.position.z = player.pos.z - Math.cos(f) * c * Math.sin(a);
+    pm.legL.position.z = 0; pm.legR.position.z = 0; pm.legL.rotation.set(-1.35 * sn, 0, 0); pm.legR.rotation.set(-1.25 * sn, 0, 0);
+    // the sword: a side arc from under your old feet to under your landing spot (live: collisions may shorten the roll)
+    const left = ROLL.t * ROLL.dist / ROLL.dur, ex = player.pos.x + ROLL.dx * left, ez = player.pos.z + ROLL.dz * left;
+    const s = Math.min(1, k / .72), e = 1 - Math.pow(1 - s, 2.2), mx = (JSWR.sx + ex) / 2, mz = (JSWR.sz + ez) / 2;
+    const px = -ROLL.dz * JSWR.side, pz = ROLL.dx * JSWR.side, cx = mx + px * 2.6, cz = mz + pz * 2.6, cy = JSWR.y0 + .9;
+    const bz = (p0, p1, p2) => (1 - e) * (1 - e) * p0 + 2 * (1 - e) * e * p1 + e * e * p2;
+    const nx = bz(JSWR.sx, cx, ex), nz = bz(JSWR.sz, cz, ez), ny = bz(JSWR.sy, cy, JSWR.y0 + (S.isl ? 0 : 0));
+    const tx = 2 * (1 - e) * (cx - JSWR.sx) + 2 * e * (ex - cx), tz = 2 * (1 - e) * (cz - JSWR.sz) + 2 * e * (ez - cz);
+    sw.position.set(nx, ny, nz);
+    const yaw = s < 1 ? Math.atan2(tx, tz) : f; JSWR.f += Math.atan2(Math.sin(yaw - JSWR.f), Math.cos(yaw - JSWR.f)) * Math.min(1, dt * 18);
+    _jwe.set(0, JSWR.f, -JSWR.side * .55 * Math.sin(s * Math.PI), 'YXZ'); _jwq.setFromEuler(_jwe); sw.quaternion.copy(_jwq);
+    if (s >= 1 && !JSWR.arr) { JSWR.arr = true; try { fxRing(ex, ez, .3, 2.2, .45, 0x7affd8, .7, JSWR.y0 - .05); burst(ex, JSWR.y0, ez, 0x9affe8, 8, 2); if (AC) { sfxTone(2200, 2150, .45, .035, 'sine'); sfxNoise(.12, .05, 3000, { type: 'highpass' }); } } catch (er) { } }
+  } catch (er) { jswrEnd(); } })(skinFxTick);
+// a sword-ride roll landing: a soft chime instead of the dust thud
+rollTick = (o => function (dt) { const was = ROLL.t > 0; o(dt); try { if (was && !(ROLL.t > 0) && JSWR.on) { jswrEnd(); if (AC) sfxTone(1320, 1100, .25, .03, 'sine'); } } catch (e) { } })(rollTick);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -33130,4 +33196,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795967129').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795973685').catch(()=>{});</script></body></html>
