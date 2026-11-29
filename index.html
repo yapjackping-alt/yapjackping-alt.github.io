@@ -7299,7 +7299,7 @@ function renderCook() {
   if (H && H.appendChild) {
     const b = document.createElement('button'); b.className = 'btn2'; b.id = 'bCook'; b.textContent = '烹饪'; H.appendChild(b);
     b.addEventListener('click', () => { if (!cookNear()) return; audioInit(); openPanel('cook', renderCook); });
-    const cb = document.createElement('button'); cb.className = 'btn2'; cb.id = 'bClimb'; H.appendChild(cb); cb.addEventListener('click', climbAct);
+    const cb = document.createElement('button'); cb.className = 'btn2'; cb.id = 'bClimb'; H.appendChild(cb); cb.addEventListener('click', () => climbAct());
     const t = document.createElement('button'); t.className = 'btn2'; t.id = 'bTame'; H.appendChild(t); t.addEventListener('click', tameAct);
     const pb = document.createElement('button'); pb.id = 'bPet'; pb.setAttribute('aria-label', '狗狗'); const fr = $('foodRow'); if (fr && fr.parentNode && fr.parentNode.insertBefore) fr.parentNode.insertBefore(pb, fr.nextSibling); else H.appendChild(pb);
     pb.addEventListener('click', () => { if (!S.started || S.dead || S.paused) return; audioInit(); openPanel('pets', renderPets); });
@@ -8247,10 +8247,11 @@ function drawOne(minR, ten) {
   if (typeof it[0] === 'function') { const r = it[0](); try { r.f(); } catch (e) { console.warn(e); } return { G, n: r.n }; }
   try { it[1](); } catch (e) { console.warn(e); } return { G, n: it[0] };
 }
+let _lastDraw = [];   /* the last draw's results (read by the smoke test) */
 function gacha(n) {
   const cost = GCOST[n] || 40 * n; if (FREE_TEST && S.gem < cost) addGem(100000 - S.gem, '测试版补满'); if (!payGem(cost)) return;
   const out = []; for (let i = 0; i < n; i++) out.push(drawOne(n === 10 && i === 9 && !out.some(o => o.G.r >= 3) ? 3 : 0, n === 10));
-  const best = Math.max(...out.map(o => o.G.r));
+  _lastDraw = out; const best = Math.max(...out.map(o => o.G.r));
   if (AC) { sfxTone(500, 900, .15, .15, 'sine'); if (best >= 3) sfxTone(700, 1400, .4, .16, 'triangle', { delay: .2 }); }
   if (best >= 5) { banner('神话！！', out.filter(o => o.G.r >= 5).map(o => o.n).join('、'), 4.5); S.shake = .35; if (AC) sfxTone(900, 1800, .7, .18, 'triangle', { delay: .45 }); }
   else if (best === 4) { banner('传说！', out.filter(o => o.G.r === 4).map(o => o.n).join('、'), 3.5); S.shake = .2; }
@@ -24133,10 +24134,11 @@ SKIN_BUILD.jxian = function (k) {
   // the walk (fx 'jxskf' / 'jxskb'), jade inner robe in the front opening, a jade hem band with gold clouds and a gold line
   const SK = [[.37, .06], [.4, -.1], [.45, -.4], [.52, -.7], [.58, -.9]];
   const legP = ['L', 'R'].map(p => { const o = new THREE.Object3D(); put(o, p); return o; });   /* markers: their parents are the legs */
-  for (const back of [0, 1]) { const g = grp('b', 0, 1.0, 0); g.scale.z = .74; g.userData.fx = back ? 'jxskb' : 'jxskf'; g.userData.lp = legP; const p0 = back ? Math.PI / 2 : -Math.PI / 2;
-    mesh(lathe(SK, 12, p0, Math.PI), WD, g);
-    mesh(lathe([[.555, -.76], [.582, -.9]], 12, p0, Math.PI), BAND, g, 0, 0, 0).scale.set(1.012, 1, 1.012);
-    mesh(lathe([[.583, -.9], [.586, -.94]], 12, p0, Math.PI), mat(GO), g);
+  for (const back of [0, 1]) { const g = grp('b', 0, 1.0, 0); g.scale.z = .74; g.userData.fx = back ? 'jxskb' : 'jxskf'; g.userData.lp = legP; const p0 = (back ? Math.PI / 2 : -Math.PI / 2) - .2, PL = Math.PI + .4;   /* each half wraps a little past the side (back one slightly inside) so no gap opens when the back streams out */
+    if (back) { g.scale.x = .985; g.scale.z = .74 * .985; }
+    mesh(lathe(SK, 14, p0, PL), WD, g);
+    mesh(lathe([[.555, -.76], [.582, -.9]], 14, p0, PL), BAND, g, 0, 0, 0).scale.set(1.012, 1, 1.012);
+    mesh(lathe([[.583, -.9], [.586, -.94]], 14, p0, PL), mat(GO), g);
     if (!back) { const f = mesh(new THREE.BoxGeometry(.13, .9, .02), mat(J), g, 0, -.47, .5); f.rotation.x = -.2;
       for (const sx of [-1, 1]) { const e = mesh(new THREE.BoxGeometry(.022, .92, .025), mat(GO), g, sx * .072, -.47, .505); e.rotation.x = -.2; } } }
   // head: long black hair down the back, side locks, a high bun with a gold-and-jade crown and a hairpin, two jade ribbons
@@ -24174,7 +24176,13 @@ const jxLinked = () => { try { return jxOn() && ((S.wp === 'rifle' && S.wsk && S
 skinAnimate = (o => function (out, T) { o(out, T); for (const m of out || []) { const u = m.userData; if (!u) continue;
     if (u.fx === 'jxslv') jxHang(m, T);
     if ((u.fx === 'jxskf' || u.fx === 'jxskb') && u.lp) { const l = u.lp[0].parent, r = u.lp[1].parent, a = l ? l.rotation.x : 0, b = r ? r.rotation.x : 0;
-      m.rotation.x = (u.fx === 'jxskf' ? Math.min(a, b, 0) : Math.max(a, b, 0)) * .78 + Math.sin(T * 1.4) * .015; }
+      /* owner 29 Nov: running / riding the sword the robe must NOT open and close — the wind blows it BACK: the front panel is pressed
+         against the legs (only the leg reaching forward pushes it out a little), the back panel streams back */
+      let fly = 0; try { fly = (typeof JSW !== 'undefined' && JSW.on) ? 1 : (S.sprint && typeof jswMv === 'function' && jswMv()) ? .8 : 0; } catch (e) { }
+      u.fl = (u.fl || 0) + (fly - (u.fl || 0)) * .12;
+      const fwd = Math.min(a, b, 0), bk = Math.max(a, b, 0);
+      if (u.fx === 'jxskf') m.rotation.x = fwd * .8 + Math.sin(T * 1.4) * .015 * (1 - u.fl) + Math.sin(T * 9) * .015 * u.fl;   /* the wind presses it back onto the legs: it only goes as far forward as the leading leg pushes it */
+      else m.rotation.x = bk * .78 * (1 - u.fl) + u.fl * (.55 + Math.sin(T * 8) * .06) + Math.sin(T * 1.4) * .015; }
     if (u.fx === 'jxsw') { const a = T * 1.1 + u.ph, r = .78; m.position.set(Math.cos(a) * r, 1.05 + Math.sin(T * 1.6 + u.ph) * .12, Math.sin(a) * r); m.rotation.set(0, -a, 0); }
     if (u.fx === 'aura') for (const d of m.children) if (d.userData.fx === 'jxel') { const lk = jxLinked(), on = lk ? (Math.floor(T * 6) % 9 === d.userData.ph ? 1 : .45) : .8; d.material.opacity = on; d.scale.setScalar(lk && on === 1 ? 1.7 : 1); } } })(skinAnimate);
 /* ---------- 联动 1: 九霄剑阵 (rifle) ---------- */
@@ -25167,6 +25175,117 @@ x9Desc('jian9s', 'sniper', '星图上的每颗星变成一柄小剑；天罡一�
 x9Desc('jian9g', 'shotgun', '飞剑打中时绽开一朵剑气莲花，剑归手时在身边开一朵大剑莲；技能落剑处也开剑莲', n => '【玩法 · 飞剑】每一枪的弹丸里有一柄飞剑，属性随机（水 火 雷 毒 冰 木 土 金 合）：打中就是一次这种属性的伤害，100%' + n(1) + '（一颗弹丸的伤害为 100%，金 / 合 160%），带上它的效果；打空就插在地上（最多 9 柄，15 秒后消失），换弹时飞回你手里，沿路每碰到一只怪造成 100%' + n(1) + '。其余弹丸是普通弹丸。\n【技能 · 剑雨】十八柄剑从天而降（只是特效，技能本身不变）。');
 x9Desc('jian9a', 'axe', '雷桩、雷网和天雷全部变成金雷，雷网成形时落下金色「雷」字印，技能也是', n => '【玩法 · 雷桩】平时就是普通劈砍。每砍一下在落点立一根雷桩（20 秒后消失），不用攒能量；九根立满连成雷网 6 秒，网里的怪每 0.5 秒受 20%' + n(.2) + ' 并减速，结束时每根雷桩炸开 30%' + n(.3) + '。雷网存在的期间砍下去不会立雷桩，等雷网消失才能再立。\n【技能 · 九天雷降】三圈旋斩各引三道天雷（只是特效，技能本身不变）。');
 x9Desc('jian9k', 'pick', '剑山变成一柄柄巨大的石剑从地下破土刺出，技能也是', n => '【玩法 · 地脉】打中怪物、或敲到能采的岩石 / 废铁，积一点地脉；攒满九点，下一镐冲出一排七座剑山，每座 220%' + n(2.2) + '，并把怪掀开，然后从 0 重新积。没攒满时是普通挥镐。\n【技能 · 地脉翻涌】身边冲出一圈九座剑峰（只是特效，技能本身不变）。');
+/* ============ 九霄剑仙 × 五把九霄武器 · 联动技能 2.0 (owner 29 Nov: the linked skills of 狙击 / 散弹 / 镐 looked the same as without
+   the outfit — only tiny swaps; redo them big, and pistol + axe too). Effects only, damage unchanged (the skills are effects only).
+   With the 九霄剑仙 outfit on (x9J()), SKT.<skin>.full is replaced:
+   - 狙击 九霄星宿 → 星河归剑 `jxlRiver`: a river of stars opens behind you, ~40 small swords stream along it over your head and gather
+     ahead into one giant sword that thrusts forward along the aim.
+   - 散弹 九霄剑雨 → 剑潮 `jxlTide`: four waves of nine swords surge from behind you across the cone like a tide, rising and falling,
+     each wave with a white crest.
+   - 镐 九霄地脉 → 剑冢出世 `jxlTomb`: the ground cracks open, thirty old swords burst out slanting all round you, a giant mountain sword
+     rises ahead, hangs and slams down point-first.
+   - 手枪 九霄符箓 → 符阵万剑 `jxlTalis`: a huge talisman array turns in the air ahead, its nine talismans turn into swords that dive one by
+     one into the centre, then a sword pillar and the 敕 seal.
+   - 斧 九霄雷钺 → 九霄神雷 `jxlThunder`: a gold thunder cloud ring above you, a giant gold thunder sword drops in front of you wrapped in
+     bolts, nine gold bolts strike in a ring, gold 雷 seal.
+   Also: the shared sword / talisman materials are marked keep (x9Free used to dispose them after every effect = shader rebuilds). */
+try { j9Mats = (o => function () { const M = o.apply(this, arguments); for (const k in M) if (M[k] && M[k].userData) M[k].userData.keep = 1; return M; })(j9Mats); } catch (e) { }
+try { x9TalMat = (o => function () { const m = o.apply(this, arguments); if (m && m.userData) m.userData.keep = 1; return m; })(x9TalMat); } catch (e) { }
+const JXL = { tmp: new THREE.Vector3() };
+const jxlEase = k => 1 - (1 - k) * (1 - k);
+const jxlFade = (g, f) => g.traverse(o => { if (o.material) { if (!o.userData.own) { o.material = o.material.clone(); o.material.userData = {}; o.userData.own = 1; } o.material.transparent = true; o.material.opacity = f * (o.userData.o0 || (o.userData.o0 = 1)); } });
+function jxlBez(a, b, c, t) { const u = 1 - t; return [u * u * a[0] + 2 * u * t * b[0] + t * t * c[0], u * u * a[1] + 2 * u * t * b[1] + t * t * c[1], u * u * a[2] + 2 * u * t * b[2] + t * t * c[2]]; }
+
+/* ---- 狙击 · 星河归剑 ---- */
+function jxlRiver(C) { const gy = C.gy, dx = C.dx, dz = C.dz, rx = dz, rz = -dx, px = C.px, pz = C.pz;
+  const A = [px - dx * 5, gy + 1.2, pz - dz * 5], B = [px + dx * 1, gy + 7.5, pz + dz * 1], E = [px + dx * 7, gy + 2.4, pz + dz * 7];
+  // the star river: glowing points along the curve, spread across, twinkling
+  const riv = new THREE.Group(), pts = [];
+  for (let i = 0; i < 70; i++) { const t = Math.random(), s = (Math.random() - .5) * 2.6 * (1 - t * .7), m = new THREE.Mesh(skGeo().oct, x9Glow([0xffffff, 0xbfe8ff, 0xffe8a8, 0x9ab8ff][i % 4], .9)); m.scale.setScalar(.6 + Math.random() * 1.4); riv.add(m); pts.push({ m, t, s, ph: Math.random() * 6 }); }
+  for (let i = 0; i < 24; i++) { const t0 = i / 24, t1 = (i + 1) / 24, p0 = jxlBez(A, B, E, t0), p1 = jxlBez(A, B, E, t1), L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(2.4 * (1 - t0 * .6), L * 1.05), x9Glow(0x6a8aff, .18)); band.position.set((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2);
+    band.lookAt(p1[0], p1[1], p1[2]); band.rotateX(Math.PI / 2); riv.add(band); }
+  x9Run(riv, 2.3, k => { const op = k < .15 ? k / .15 : k > .7 ? (1 - k) / .3 : 1; for (const p of pts) { const q = jxlBez(A, B, E, p.t); p.m.position.set(q[0] + rx * p.s, q[1] + Math.sin(k * 9 + p.ph) * .12, q[2] + rz * p.s); p.m.material.opacity = op * (.5 + .5 * Math.sin(k * 20 + p.ph)); }
+    riv.children.forEach(m => { if (!pts.some(p => p.m === m)) m.material.opacity = .18 * op; }); });
+  // the swords flowing along it
+  for (let i = 0; i < 40; i++) { const el = i % 9, s0 = (Math.random() - .5) * 2.2, sw = j9Sword(el, .9), dl = i * 22;
+    skL(dl, () => x9Run(sw, .95, k => { const t = jxlEase(k), q = jxlBez(A, B, E, t), q2 = jxlBez(A, B, E, Math.min(1, t + .02)), sp = s0 * (1 - t);
+      sw.position.set(q[0] + rx * sp, q[1], q[2] + rz * sp); j9Orient(sw, q2[0] - q[0] || dx * .01, q2[1] - q[1], q2[2] - q[2] || dz * .01, 0, 1, 0); sw.scale.setScalar(.9 * (k > .85 ? (1 - k) / .15 : 1)); })); }
+  // the giant sword gathers at the end and thrusts
+  skL(700, () => { const big = j9Sword(8, 5.5); const glow = new THREE.Mesh(skGeo().ico, x9Glow(0xfff2c8, .8)); big.add(glow); glow.scale.setScalar(.22);
+    x9Run(big, 1.5, k => { let p = 0; if (k > .55) p = Math.min(1, (k - .55) / .14); const d = jxlEase(p) * 20;
+      big.position.set(E[0] + dx * d, E[1], E[2] + dz * d); j9Orient(big, dx, 0, dz, 0, 1, 0); big.scale.setScalar(5.5 * Math.max(.01, Math.min(1, k / .3) * (k > .9 ? (1 - k) / .1 : 1)));
+      glow.material.opacity = .55 * (1 - p); });
+    x9Snd(523, 1046, .6, .05, 'sine'); x9Snd(784, 1568, .6, .04, 'sine', { delay: .1 }); });
+  skL(700 + 1500 * .55 * SKX.ts, () => { x9Noise(.35, .14, 3500, { type: 'bandpass', q: .7 }); skP(skGeo().box, 0xfff2c8, E[0] + dx * 10, E[1], E[2] + dz * 10, .35, (k, m) => { m.lookAt(E[0] + dx * 30, E[1], E[2] + dz * 30); m.scale.set(.3 * (1 - k), .3 * (1 - k), 20); m.material.opacity = 1 - k; });
+    try { fxFlash(0xdfe8ff, .2, .25); } catch (e) { } });
+  skL(700 + 1500 * .69 * SKX.ts, () => { const x = E[0] + dx * 20, z = E[2] + dz * 20; skStar(x, E[1], z, 0xffffff, 4, .6); skRing(x, gy + .06, z, .5, 5, .6, 0xbfe8ff, .9); skRing(x, gy + .07, z, .3, 3, .5, 0xffe8a8, .9); skPillar(x, gy, z, .8, 9, .6, 0xdfe8ff, .7);
+    try { burst(x, E[1], z, 0xffffff, 18, 6); S.shake = Math.max(S.shake || 0, .35); } catch (e) { } x9Snd(1568, 392, .5, .06, 'sine'); }); }
+
+/* ---- 散弹 · 剑潮 ---- */
+function jxlTide(C) { const gy = C.gy, dx = C.dx, dz = C.dz, rx = dz, rz = -dx, px = C.px, pz = C.pz;
+  for (let w = 0; w < 4; w++) skL(w * 170, () => {
+    const g = new THREE.Group(), sws = [];
+    for (let j = 0; j < 9; j++) { const sw = j9Sword((j + w * 2) % 9, 2.3); g.add(sw); sws.push({ sw, s: (j - 4) / 4, ph: j * .7 + w }); }
+    const crest = new THREE.Mesh(skGeo().cres, x9Glow(0xdff8ff, .45)); g.add(crest);
+    x9Run(g, .75, k => { const d = -3 + jxlEase(k) * 17, half = 1 + d * .42, op = k > .75 ? (1 - k) / .25 : 1;
+      for (const o of sws) { const x = px + dx * d + rx * o.s * half, z = pz + dz * d + rz * o.s * half, h = gy + 1.1 + Math.sin(k * 7 + o.ph) * .45 + (1 - Math.abs(o.s)) * .3;
+        o.sw.position.set(x, h, z); j9Orient(o.sw, dx, Math.cos(k * 7 + o.ph) * .25, dz, 0, 1, 0); o.sw.scale.setScalar(2.3 * Math.min(1, k * 5) * op); }
+      crest.position.set(px + dx * (d + .9), gy + 1.4, pz + dz * (d + .9)); crest.lookAt(px + dx * (d + 5), gy + 1.4, pz + dz * (d + 5)); crest.rotateX(-Math.PI / 2); crest.scale.set(half * .55, half * .55, 1); crest.material.opacity = .45 * op; });
+    x9Noise(.5, .07, 2400, { type: 'bandpass', q: .6 }); x9Snd(1760 + w * 220, 1500, .2, .02, 'sine'); });
+  skL(800, () => { const x = px + dx * 13, z = pz + dz * 13; skRing(x, gy + .06, z, .5, 5.5, .6, 0x9ae8ff, .8); try { burst(x, gy + .8, z, 0xffffff, 16, 6); S.shake = Math.max(S.shake || 0, .25); } catch (e) { } }); }
+
+/* ---- 镐 · 剑冢出世 ---- */
+function jxlTomb(C) { const gy = C.gy, dx = C.dx, dz = C.dz, px = C.px, pz = C.pz;
+  // cracks
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283 + Math.random() * .3, L = 4 + Math.random() * 3; skP(skGeo().box, i % 2 ? 0xc89a4a : 0x4ab88a, px + Math.cos(a) * L / 2, gy + .04, pz + Math.sin(a) * L / 2, 1.9, (k, m) => { m.rotation.set(0, -a, 0); m.scale.set(L * Math.min(1, k * 4), .03, .07); m.material.opacity = .6 * (k > .7 ? (1 - k) / .3 : 1); }); }
+  skRing(px, gy + .06, pz, .5, 6.5, .5, 0x8a6a3a, .7); try { S.shake = Math.max(S.shake || 0, .35); burst(px, gy + .3, pz, 0x8a6a3a, 20, 5); } catch (e) { }
+  // the old swords: rise out of the ground slanting, stay, then sink
+  for (let i = 0; i < 30; i++) { const a = Math.random() * 6.283, r = 2 + Math.random() * 4.5, x = px + Math.cos(a) * r, z = pz + Math.sin(a) * r, tx = Math.sin(a) * .5 + (Math.random() - .5) * .5, tz = Math.cos(a) * .5 + (Math.random() - .5) * .5, el = i % 9, sw = j9Sword(el, 1.3 + Math.random() * .7), dl = 80 + i * 25;
+    skL(dl, () => { x9Run(sw, 2.2, k => { const up = k < .12 ? jxlEase(k / .12) : k > .82 ? 1 - (k - .82) / .18 : 1; sw.position.set(x, gy - 1.6 + up * 1.9, z); j9Orient(sw, tx, 1, tz, 1, 0, 0); });
+      if (i % 4 === 0) { try { burst(x, gy + .2, z, 0x8a7a5a, 4, 2.5); } catch (e) { } x9Snd(900 + i * 20, 700, .12, .02, 'triangle'); } }); }
+  // the giant sword ahead: rises point-up, turns, slams down point-first
+  const cx = px + dx * 3.2, cz = pz + dz * 3.2;
+  skL(450, () => { const big = j9Sword(6, 6); x9Run(big, 1.7, k => { let y, th;
+      if (k < .4) { const e = jxlEase(k / .4); y = gy - 6 + e * 13; th = 0; } else if (k < .62) { y = gy + 7 + Math.sin((k - .4) * 30) * .1; th = (k - .4) / .22 * Math.PI; } else { const e = Math.min(1, (k - .62) / .1); y = gy + 7 - e * 4.8; th = Math.PI; }
+      big.position.set(cx, y, cz); j9Orient(big, dx * Math.sin(th) + .0001, Math.cos(th), dz * Math.sin(th), -dz, 0, dx); big.scale.setScalar(6 * Math.max(.01, k > .9 ? (1 - k) / .1 : 1)); });
+    x9Snd(70, 45, 1.2, .2, 'sine'); x9Noise(.9, .1, 500, { f1: 90 }); });
+  skL(450 + 1700 * .72 * SKX.ts, () => { skRing(cx, gy + .06, cz, .6, 7, .7, 0xffd27a, .9); skRing(cx, gy + .07, cz, .3, 4.5, .5, 0x7affd8, .9); skPillar(cx, gy, cz, 1.1, 8, .6, 0xffe8a8, .7);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; skBolt(cx, gy + .2, cz, cx + Math.cos(a) * 5, gy + .1, cz + Math.sin(a) * 5, 0xffd27a, .4); }
+    try { fxFlash(0xffe8a8, .25, .3); S.shake = Math.max(S.shake || 0, .7); burst(cx, gy + .5, cz, 0xd8c8a0, 26, 7); } catch (e) { } x9Noise(.6, .2, 900, { f1: 120 }); x9Snd(110, 40, .8, .22, 'sine'); }); }
+
+/* ---- 手枪 · 符阵万剑 ---- */
+function jxlTalis(C) { const gy = C.gy, cx = C.px + C.dx * 6, cz = C.pz + C.dz * 6, H = gy + 6;
+  const arr = new THREE.Group(); arr.position.set(cx, H, cz);
+  const r1 = new THREE.Mesh(new THREE.RingGeometry(3.2, 3.4, 64), x9Glow(0xffd27a, .8)), r2 = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.3, 6), x9Glow(0xff8a5a, .8)), r3 = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.28, 48), x9Glow(0xffe8a8, .9));
+  [r1, r2, r3].forEach(m => { m.rotation.x = -Math.PI / 2; arr.add(m); });
+  const tals = []; for (let i = 0; i < 9; i++) { const t = x9Tal(i, 3.2); arr.add(t); tals.push(t); }
+  x9Run(arr, 2.4, k => { const op = k < .1 ? k / .1 : k > .8 ? (1 - k) / .2 : 1; r1.rotation.z = k * 3; r2.rotation.z = -k * 5; r3.rotation.z = k * 8; [r1, r2, r3].forEach(m => { m.material.opacity = .85 * op; });
+    tals.forEach((t, i) => { const a = i / 9 * 6.283 + k * 2, shown = k < .25 + i * .045; t.visible = shown; t.position.set(Math.cos(a) * 2.8, Math.sin(k * 12 + i) * .15, Math.sin(a) * 2.8); t.lookAt(cx, H + 5, cz); }); });
+  for (let i = 0; i < 9; i++) skL(600 + i * 110, () => { const a = i / 9 * 6.283 + (.25 + i * .045) * 2 * 2.4 / 2.4, sx = cx + Math.cos(a) * 2.8, sz = cz + Math.sin(a) * 2.8, sw = j9Sword(i, 1.8);
+    x9Run(sw, .38, k => { const e = k * k; sw.position.set(sx + (cx - sx) * e, H - (H - gy - .3) * e, sz + (cz - sz) * e); j9Orient(sw, cx - sx, -(H - gy), cz - sz, 0, 1, 0); });
+    skL(380, () => { skRing(cx, gy + .06, cz, .2, 1.6 + i * .2, .4, J9_EL[i].c, .9); try { burst(cx, gy + .4, cz, J9_EL[i].c, 5, 3); } catch (e) { } x9Snd(1046 + i * 60, 900, .12, .03, 'triangle'); }); });
+  skL(600 + 9 * 110 + 420, () => { skPillar(cx, gy, cz, 1.4, 12, .7, 0xffe8a8, .8); skRing(cx, gy + .07, cz, .5, 5.5, .7, 0xffd27a, .9); try { fxFlash(0xfff2c8, .2, .3); S.shake = Math.max(S.shake || 0, .4); } catch (e) { } x9Stamp('敕', cx, gy, cz, 4);
+    x9Snd(523, 261, .9, .1, 'sine'); x9Noise(.5, .12, 2000, { type: 'bandpass', q: .8 }); }); }
+
+/* ---- 斧 · 九霄神雷 ---- */
+function jxlThunder(C) { const gy = C.gy, px = C.px, pz = C.pz, cx = px + C.dx * 3, cz = pz + C.dz * 3, G = [0xffd860, 0xffe9a8, 0xffc84a, 0xfff2c8];
+  // the gold cloud ring above
+  const cl = new THREE.Group(); cl.position.set(px, gy + 13, pz); const puffs = [];
+  for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283, m = new THREE.Mesh(skGeo().ico, x9Glow(i % 3 ? 0x6a5a3a : 0xffd27a, .5)); m.position.set(Math.cos(a) * 6, (Math.random() - .5) * .8, Math.sin(a) * 6); m.scale.setScalar(6 + Math.random() * 5); cl.add(m); puffs.push(m); }
+  x9Run(cl, 2.3, k => { const op = k < .15 ? k / .15 : k > .75 ? (1 - k) / .25 : 1; cl.rotation.y = k * 1.5; cl.scale.setScalar(.5 + .5 * Math.min(1, k * 3)); puffs.forEach((m, i) => { m.material.opacity = (i % 3 ? .35 : .55) * op * (.7 + .3 * Math.sin(k * 30 + i)); }); });
+  for (let i = 0; i < 6; i++) skL(150 + i * 120, () => { const a = Math.random() * 6.283; skBolt(px + Math.cos(a) * 6, gy + 13, pz + Math.sin(a) * 6, px + Math.cos(a + 1) * 6, gy + 13, pz + Math.sin(a + 1) * 6, 0xfff2c8, .25); });
+  // the giant gold thunder sword
+  skL(500, () => { const big = x9BigSword(9, 0xffd860, 0xffe9a8); x9Run(big, 1.0, k => { const e = Math.min(1, k / .3); big.position.set(cx, gy + 16 - e * 8.5, cz); j9Orient(big, 0, -1, 0.0001, C.dx, 0, C.dz); big.scale.setScalar(k > .75 ? (1 - k) / .25 : 1); });
+    for (let j = 0; j < 4; j++) skL(j * 60, () => skBolt(cx + (Math.random() - .5) * 1.5, gy + 13, cz + (Math.random() - .5) * 1.5, cx, gy + .3, cz, G[j % 4], .3)); x9Noise(.4, .1, 4000, { type: 'highpass' }); });
+  skL(500 + 300 * SKX.ts, () => { skRing(cx, gy + .06, cz, .5, 6.5, .6, 0xffd860, .95); skPillar(cx, gy, cz, 1.3, 14, .6, 0xfff2c8, .85); try { fxFlash(0xfff0b0, .3, .3); S.shake = Math.max(S.shake || 0, .8); burst(cx, gy + .5, cz, 0xffd860, 24, 7); } catch (e) { }
+    x9Noise(.9, .22, 3000, { type: 'bandpass', q: .5 }); x9Snd(55, 28, .9, .25, 'sine'); x9Stamp('雷', cx, gy, cz, 4.5);
+    for (let i = 0; i < 9; i++) skL(120 + i * 70, () => { const a = i / 9 * 6.283, x = cx + Math.cos(a) * 4.5, z = cz + Math.sin(a) * 4.5; skBolt(x + (Math.random() - .5), gy + 12, z + (Math.random() - .5), x, gy + .1, z, G[i % 4], .35); skBolt(x, gy + 12, z, x, gy + .1, z, 0xffffff, .22);
+      skRing(x, gy + .06, z, .2, 1.8, .4, G[i % 4], .9); if (i % 3 === 0) x9Noise(.25, .08, 3500, { type: 'bandpass', q: .6 }); }); }); }
+
+/* ---- hook them in: outfit on → the linked version, otherwise the plain one ---- */
+[['jian9s', jxlRiver], ['jian9g', jxlTide], ['jian9k', jxlTomb], ['jian9p', jxlTalis], ['jian9a', jxlThunder]].forEach(([id, f]) => { const T = SKT[id]; if (!T || !T.full) return; const o = T.full;
+  T.full = function (C) { try { if (x9J()) return f(C); } catch (e) { console.warn('jx link', id, e); } return o.apply(this, arguments); }; });
 /* ============ 奔跑起飞 (owner 23 Nov: 「所有能飞的皮肤：走路时脚在地上，只要跑就用翅膀，脚离开地面；走路不享受 20% 速度加成」) ============
    Every winged look — the winged outfits (炽天之翼 / 天穹神裔 / 天穹机神 and any outfit wingBlockName names) and the accessory wings
    (粉蝶幻翼 …; 青冥飞剑 already rides its sword when you run, z_jsword.js) — now:
@@ -30950,7 +31069,7 @@ function s5ClueTick() { const want = new Set();
     for (let i = 0; i < n; i++) { if (mask & (1 << i)) continue; const id = A.key + ':' + i; want.add(id); if (S5.clue.has(id)) continue;
       const s0 = sp[(i * 3 + 1) % sp.length], [x, z] = lmWorld(L, s0[0] + (i % 2 ? .9 : -.9), s0[1] + .7); s5ClueMake(id, x, z, A, i); } }
   for (const id of [...S5.clue.keys()]) if (!want.has(id)) s5ClueDrop(id); }
-function s5CluePick() { if (S.dead || S.isl || S.dun) return; const t = performance.now() / 1000;
+function s5CluePick() { if (S.dead || S.isl || S.dun) return; const t = (typeof mtNow === 'function' ? mtNow() : Date.now()) / 1000;
   for (const [id, c] of S5.clue) { c.paper.rotation.y = t * 1.6; c.g.position.y = c.y + Math.sin(t * 2.2 + c.i) * .12;
     if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > 1.8) continue;
     S.s5c = S.s5c || {}; S.s5c[c.key] = (S.s5c[c.key] || 0) | (1 << c.i); s5ClueDrop(id);
@@ -32793,4 +32912,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795913794').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795915260').catch(()=>{});</script></body></html>
