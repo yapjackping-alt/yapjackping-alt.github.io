@@ -6987,13 +6987,13 @@ function adultDog(col, br) {
 const PET_NAMES = ['旺财', '阿黄', '小黑', '豆豆', '球球', '来福', '大白', '花花', '虎子', '毛毛'];
 function spawnAnimal(kind, x, z, o) {
   const T = SPEC[kind], t = tierAt(x, z), lv = t === 1 ? Math.max(1, Math.min(S.level + 1, 1 + Math.floor(Math.random() * 6))) : 10 * t - 9 + Math.floor(Math.random() * 7);
-  const sc = kind === 'mom' ? 1.3 : kind === 'pup' ? .55 : 1, col = kind === 'dog' ? pick([0x6a5a4a, 0x4a4038, 0x8a7a64, 0x3a3434]) : T.col, m = animalMesh(kind === 'rabbit' || kind === 'boar' ? kind : 'dog', col);
+  const sc = kind === 'mom' ? 1.3 : kind === 'pup' ? .55 : 1, col = kind === 'dog' ? pick([0x6a5a4a, 0x4a4038, 0x8a7a64, 0x3a3434]) : T.col, m = animalMesh(T.model ? kind : kind === 'rabbit' || kind === 'boar' ? kind : 'dog', col);
   m.g.scale.setScalar(sc); m.g.position.set(x, 0, z); blob(.6 * sc, m.g); scene.add(m.g);
   const hp = T.hp * (1 + .35 * (lv - 1)) * (kind === 'pup' ? .5 : 1);
   const a = { g: m.g, h: m, animal: kind, type: kind, lv, hp, max: hp, spd: T.spd, dmg: T.dmg * (1 + .12 * (lv - 1)) * 1.3, r: T.r * (kind === 'mom' ? 1.1 : 1), sc: kind === 'mom' ? 1.2 : 1, pos: m.g.position, face: rand(0, 6.28),
     cd: 0, dead: false, deadT: 0, wt: 0, wx: 0, wz: 0, anim: rand(0, 6), boss: false, horde: false, stagger: 0, knx: 0, knz: 0, hostile: T.hostile, mom: o && o.mom || null, angry: 0, scared: 0 };
-  const tag = lvTag(lv); tag.scale.set(1.2, .6, 1); tag.position.set(0, (kind === 'boar' ? 1.9 : kind === 'rabbit' ? 1.3 : 1.8) + .1, 0); a.g.add(tag); a.tag = tag;
-  addHpBar(a, (kind === 'boar' ? 1.65 : kind === 'rabbit' ? 1.05 : 1.55));
+  const tag = lvTag(lv); tag.scale.set(1.2, .6, 1); tag.position.set(0, (T.th || (kind === 'boar' ? 1.9 : kind === 'rabbit' ? 1.3 : 1.8)) + .1, 0); a.g.add(tag); a.tag = tag;
+  addHpBar(a, (T.th ? T.th - .25 : kind === 'boar' ? 1.65 : kind === 'rabbit' ? 1.05 : 1.55));
   zombies.push(a); return a;
 }
 function spawnMomPack(x, z) {
@@ -7009,7 +7009,7 @@ function animalTick(dt) {
   const p = farSpawn(30); if (!p) return; const w = FAUNA[Math.max(1, Math.min(10, tierAt(p.x, p.z))) - 1]; let sum = 0; for (const k in w) sum += w[k]; if (!sum) return;
   let r = Math.random() * sum, kind = 'rabbit'; for (const k in w) { r -= w[k]; if (r <= 0) { kind = k; break; } }
   if (kind === 'dog') { if (Math.random() < .01) { spawnMomPack(p.x, p.z); return; } for (let i = 0, n = Math.random() < .55 ? 2 : 1; i < n; i++) spawnAnimal('dog', p.x + rand(-2, 2), p.z + rand(-2, 2)); }
-  else spawnAnimal(kind, p.x, p.z);
+  else { const P = SPEC[kind].pack, n = P ? rint(P[0], P[1]) : 1; for (let i = 0; i < n; i++) spawnAnimal(kind, p.x + (i ? rand(-2.5, 2.5) : 0), p.z + (i ? rand(-2.5, 2.5) : 0)); }
 }
 function animalVoice(a, kind) {
   if (!AC) return; const [v, pan] = earOf(a.pos.x, a.pos.z, 30); if (v < .05) return;
@@ -7022,8 +7022,9 @@ function animalVoice(a, kind) {
 }
 // hit by you (or your dog, or a turret)
 function animalHurt(a) {
-  if (a.animal === 'rabbit') a.scared = 5;
-  else if (a.animal === 'boar') { a.angry = 12; if (Math.random() < .5) animalVoice(a); }
+  const T0 = SPEC[a.animal] || {};
+  if (a.animal === 'rabbit' || T0.flee) a.scared = 5;
+  else if (a.animal === 'boar' || T0.terr) { a.angry = 12; if (Math.random() < .5) animalVoice(a); }
   else if (a.animal === 'pup') { for (const m of zombies) if (m === a.mom && !m.dead) { m.angry = 15; } a.scared = 3; }
   else { a.angry = 15; }
   a.pHitT = S.t + 6;
@@ -7048,7 +7049,7 @@ function animalUpdate(a, dt) {
   const px = player.pos.x - a.pos.x, pz = player.pos.z - a.pos.z, d = Math.hypot(px, pz) || .01, alive = !S.dead && !S.isl;
   let mx = 0, mz = 0, speed = a.spd, chase = false;
   a.angry = Math.max(0, a.angry - dt); a.scared = Math.max(0, a.scared - dt);
-  if (a.animal === 'rabbit' || (a.animal === 'pup' && a.scared > 0)) {
+  if (a.animal === 'rabbit' || SPEC[a.animal].flee || (a.animal === 'pup' && a.scared > 0)) {
     const fz = a.fleeFrom && !a.fleeFrom.dead && a.scared > 0 ? a.fleeFrom : null;
     if (fz) { const ex = a.pos.x - fz.pos.x, ez = a.pos.z - fz.pos.z, e = Math.hypot(ex, ez) || 1; mx = ex / e; mz = ez / e; speed = SPEC[a.animal].run; a.wt = 0; }
     else if (alive && (d < 7 || a.scared > 0)) { mx = -px / d; mz = -pz / d; speed = SPEC[a.animal].run; a.wt = 0; }
@@ -7061,15 +7062,15 @@ function animalUpdate(a, dt) {
     // busy fighting a zombie: it ignores you unless you hit it
     const busy = a.foe && !a.foe.dead && !a.foe.removed && !((a.pHitT || 0) > S.t) && Math.hypot(a.foe.pos.x - a.pos.x, a.foe.pos.z - a.pos.z) < 14;
     if (a.hostile && d < sight && !busy) a.angry = Math.max(a.angry, 4);
-    if (a.animal === 'boar' && d < sight && !busy) a.angry = Math.max(a.angry, 6);
+    if ((a.animal === 'boar' || T.terr) && d < sight && !busy) a.angry = Math.max(a.angry, 6);
     if (a.angry > 0 && d < 40 && !busy) { chase = true; mx = px / d; mz = pz / d; speed = T.run; }
     if (chase) { a.barkT = (a.barkT || rand(.5, 2)) - dt; if (a.barkT <= 0) { a.barkT = rand(2, 4.5); animalVoice(a); } }
-    if (chase && d < a.r + player.r + .55 && !S.up && !S.climbA) { a.cd -= dt; if (a.cd <= 0) { a.cd = a.animal === 'boar' ? 1.5 : 1.1; takeDamage(a.dmg, a); animalLunge(a.h); animalVoice(a, 'attack'); if (a.animal === 'boar') { a.knx = -px / d * 6; a.knz = -pz / d * 6; } } }
+    if (chase && d < a.r + player.r + .55 && !S.up && !S.climbA) { a.cd -= dt; if (a.cd <= 0) { a.cd = T.cd || (a.animal === 'boar' ? 1.5 : 1.1); takeDamage(a.dmg, a); animalLunge(a.h); animalVoice(a, 'attack'); if (a.animal === 'boar' || T.kb) { const kb = T.kb || 6; a.knx = -px / d * kb; a.knz = -pz / d * kb; } if (T.onHit) try { T.onHit(a); } catch (e) { } } }
     // dogs go for zombies they see; boars only fight back. Zombies don't share the player's rewards
     if (!chase && SPEC[a.animal].fights) {
       a.foeT = (a.foeT || 0) - dt;
       if (a.foeT <= 0) { a.foeT = .6; if (!a.foe || a.foe.dead || a.foe.removed || Math.hypot(a.foe.pos.x - a.pos.x, a.foe.pos.z - a.pos.z) > 22) a.foe = null;
-        if (!a.foe && a.animal !== 'boar') { let bd = 9; for (const z of zombies) { if (z.dead || z.animal || z.boss || z.elite || z.mirror) continue; const e = Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z); if (e < bd) { bd = e; a.foe = z; } } } }
+        if (!a.foe && a.animal !== 'boar' && !SPEC[a.animal].terr) { let bd = 9; for (const z of zombies) { if (z.dead || z.animal || z.boss || z.elite || z.mirror) continue; const e = Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z); if (e < bd) { bd = e; a.foe = z; } } } }
       const f = a.foe;
       if (f && !f.dead) { const ex = f.pos.x - a.pos.x, ez = f.pos.z - a.pos.z, e = Math.hypot(ex, ez) || 1; mx = ex / e; mz = ez / e; speed = SPEC[a.animal].run * .9; a.wt = 1;
         if (e < a.r + f.r + .55) { mx = mz = 0; a.cd -= dt; if (a.cd <= 0) { a.cd = a.animal === 'boar' ? 1.5 : 1.1; animalBiteZombie(a, f); } } }
@@ -7078,14 +7079,15 @@ function animalUpdate(a, dt) {
   if (!mx && !mz && a.wt !== 1) { a.wt -= dt; if (a.wt <= 0) { a.wt = rand(2, 6); const ang = rand(0, 6.28); a.wx = Math.cos(ang); a.wz = Math.sin(ang); if (Math.random() < .4) a.wx = a.wz = 0; } mx = a.wx; mz = a.wz; }
   if (a.wt === 1) a.wt = 0;
   if (a.stagger > 0) { a.stagger -= dt; speed *= .3; }
-  const ox = a.pos.x, oz = a.pos.z, wk = waterAt(ox, oz) > .2 ? .55 : 1;
+  const ox = a.pos.x, oz = a.pos.z, wk = waterAt(ox, oz) > .2 && !SPEC[a.animal].water && !SPEC[a.animal].fly ? .55 : 1;
   a.pos.x += (mx * speed * wk + a.knx) * dt; a.pos.z += (mz * speed * wk + a.knz) * dt; a.knx *= Math.pow(.02, dt); a.knz *= Math.pow(.02, dt);
   if ((deepAt(a.pos.x, a.pos.z) && !deepAt(ox, oz)) || (villageNear(a.pos.x, a.pos.z, 0) && !villageNear(ox, oz, 0)) || Math.hypot(a.pos.x - HOME.x, a.pos.z - HOME.z) < 90) { a.pos.x = ox; a.pos.z = oz; a.wt = 0; a.wx = -a.wx; a.wz = -a.wz; }
   collide(a.pos, a.r);
-  { const wd = waterAt(a.pos.x, a.pos.z); a.pos.y = wd > 0 ? -Math.min(wd, 1) * .45 : 0; }
+  { const wd = waterAt(a.pos.x, a.pos.z), TF = SPEC[a.animal]; a.pos.y = wd > 0 && !TF.fly ? -Math.min(wd, 1) * (TF.water ? .7 : .45) : 0;
+    if (TF.fly) { const lo = chase && d < 4.5; a.fy = (a.fy == null ? TF.fly : a.fy) + ((lo ? .85 : TF.fly + Math.sin(a.anim + S.t * .9) * .5) - (a.fy == null ? TF.fly : a.fy)) * Math.min(1, dt * 2.5); a.pos.y = a.fy; } }
   const mv = Math.hypot(a.pos.x - ox, a.pos.z - oz) / Math.max(dt, 1e-4);
   if (mx || mz) { const want = Math.atan2(mx, mz); let df = want - a.face; df = Math.atan2(Math.sin(df), Math.cos(df)); a.face += df * Math.min(1, dt * 9); }
-  a.g.rotation.y = a.face; animalAnim(a.h, mv, dt, a.animal === 'rabbit');
+  a.g.rotation.y = a.face; animalAnim(a.h, mv, dt, a.animal === 'rabbit' || !!SPEC[a.animal].hop);
 }
 function animalAnim(h, mv, dt, hop) {
   h.t = (h.t || 0) + dt * Math.min(14, mv * 2.2); const s = Math.sin(h.t) * Math.min(.8, mv * .15);
@@ -32118,6 +32120,192 @@ skinFxTick = (o => function (dt) { o(dt); if (!JSWR.on) return;
   } catch (er) { jswrEnd(); } })(skinFxTick);
 // a sword-ride roll landing: a soft chime instead of the dust thud
 rollTick = (o => function (dt) { const was = ROLL.t > 0; o(dt); try { if (was && !(ROLL.t > 0) && JSWR.on) { jswrEnd(); if (AC) sfxTone(1320, 1100, .25, .03, 'sine'); } } catch (e) { } })(rollTick);
+/* ============ 野生动物 2 (owner 30 Nov: 加入更多的动物，对应每个地区，比如鹿、蛇等等) ============
+   Owner OK'd the list: 灰港 海鸥·沙蟹 / 枯木林 鹿·灰狼·棕熊 / 流沙原 沙蛇·巨蝎·骆驼 / 腐沼 鳄鱼·毒蛙 / 寒霜岭 雪狼·驯鹿·雪豹 /
+   铁锈城 野猫·巨鼠 / 赤岩谷 岩羊·秃鹫 / 熔火原 火蜥蜴 / 暗影原 乌鸦·吸血蝠 / 余烬之心 变异兽 (the old 野兔 / 野猪 / 野狗 stay).
+   They are ordinary animals (n_food.js spawnAnimal / animalUpdate, which now read these SPEC fields):
+     flee = runs from you (deer, gull…)   terr = leaves you alone until you come close / hit it, then fights (bear, camel, goat, crab)
+     hostile + sight = hunts you on sight (wolf, snake, croc…)   pack [min,max] = spawns in a group   fly = flies at that height
+     (swoops down to bite)   hop = hops (frog)   water = no slowing in water   cd / kb = bite gap / knock-back   th = name-tag height
+     model = own body built here (AM2).  Drops: meat for all, bigger ones more meat + coins, the hunters sometimes the land's material.
+   Pets (taming, levels, evolution, skills, gear, riding) come in the next step — see the reply to the owner. */
+const FA2 = {
+  gull:   { n: '海鸥', hp: 18, spd: 2.2, run: 9, dmg: 0, r: .3, xp: 5, flee: 1, fly: 3.2, col: 0xf2f2ee, th: 1.2, model: 1, d: '在海边盘旋的海鸥，一靠近就飞走。', drop: [['rbm', 1]] },
+  crab:   { n: '沙蟹', hp: 40, spd: 1.4, run: 4, dmg: 5, r: .38, xp: 8, terr: 1, fights: 1, sight: 2.5, col: 0xc8402a, th: .9, model: 1, water: 1, d: '横着走的大沙蟹，不惹它就不咬人，夹子很痛。', drop: [['rmeat', 1]] },
+  deer:   { n: '鹿', hp: 70, spd: 2.4, run: 11, dmg: 0, r: .45, xp: 14, flee: 1, col: 0xa8743e, th: 2.3, model: 1, d: '林子里的鹿，跑得飞快，很难追上。', drop: [['rmeat', 2]] },
+  wolf:   { n: '灰狼', hp: 110, spd: 3, run: 9.5, dmg: 9, r: .45, xp: 20, hostile: true, fights: 1, sight: 16, pack: [2, 3], col: 0x77736c, th: 1.75, model: 1, d: '成群出没，看到你就会围上来。', drop: [['rmeat', 1]], zs: .12 },
+  bear:   { n: '棕熊', hp: 420, spd: 2.2, run: 8.2, dmg: 22, r: .85, xp: 60, terr: 1, fights: 1, sight: 7, cd: 1.8, kb: 7, col: 0x5a3a24, th: 2.4, model: 1, d: '离它远一点就没事，走近了会冲过来拍人，一掌能把人拍飞。', drop: [['rmeat', 4], ['coin', 4]], zs: .3 },
+  snake:  { n: '沙蛇', hp: 60, spd: 1.8, run: 6.5, dmg: 10, r: .3, xp: 14, hostile: true, sight: 7, col: 0xc8a060, th: .8, model: 1, d: '藏在沙里，贴近了才突然咬人。', drop: [['rmeat', 1]], zs: .1 },
+  scorp:  { n: '巨蝎', hp: 140, spd: 2, run: 6.5, dmg: 12, r: .55, xp: 24, hostile: true, sight: 9, col: 0x3a2a20, th: 1.3, model: 1, d: '沙漠里的大蝎子，尾巴的毒针扎人很疼。', drop: [['rmeat', 1]], zs: .2 },
+  camel:  { n: '骆驼', hp: 260, spd: 2, run: 7.5, dmg: 14, r: .7, xp: 30, terr: 1, fights: 1, sight: 2.5, kb: 5, col: 0xc8a070, th: 2.9, model: 1, d: '脾气不好的骆驼，惹它会被踢。', drop: [['rmeat', 3]] },
+  croc:   { n: '鳄鱼', hp: 300, spd: 1.6, run: 7.5, dmg: 20, r: .75, xp: 45, hostile: true, sight: 6, cd: 1.6, col: 0x3e5a2e, th: 1.2, model: 1, water: 1, d: '在沼泽水里一动不动，靠近了就猛扑过来。', drop: [['rmeat', 3], ['coin', 3]], zs: .3 },
+  frog:   { n: '毒蛙', hp: 24, spd: 2, run: 7, dmg: 0, r: .28, xp: 6, flee: 1, hop: 1, col: 0x4ea83a, th: .9, model: 1, water: 1, d: '颜色鲜艳的毒蛙，碰一下就跳走。', drop: [['rbm', 1]] },
+  swolf:  { n: '雪狼', hp: 140, spd: 3, run: 10, dmg: 11, r: .48, xp: 26, hostile: true, fights: 1, sight: 17, pack: [2, 3], col: 0xe4eaee, th: 1.8, model: 1, d: '寒霜岭的白狼，比灰狼更凶。', drop: [['rmeat', 1]], zs: .15 },
+  rdeer:  { n: '驯鹿', hp: 120, spd: 2.2, run: 10, dmg: 0, r: .5, xp: 18, flee: 1, col: 0x8a7660, th: 2.6, model: 1, d: '长着大角的驯鹿，成群在雪地里走。', drop: [['rmeat', 2]] },
+  sleop:  { n: '雪豹', hp: 180, spd: 3, run: 11, dmg: 16, r: .5, xp: 34, hostile: true, sight: 12, col: 0xe2ddd2, th: 1.6, model: 1, d: '雪地里最快的猎手，独来独往。', drop: [['rmeat', 2], ['coin', 3]], zs: .25 },
+  cat:    { n: '野猫', hp: 30, spd: 2.4, run: 10, dmg: 0, r: .3, xp: 6, flee: 1, col: 0x8a6a4a, th: 1, model: 1, d: '城里的流浪猫，胆子很小。', drop: [['rbm', 1]] },
+  rat:    { n: '巨鼠', hp: 26, spd: 2.6, run: 8, dmg: 4, r: .3, xp: 6, hostile: true, sight: 8, pack: [2, 4], col: 0x6a6460, th: .8, model: 1, d: '废城里变大的老鼠，成群冲过来啃人。', drop: [['rbm', 1]] },
+  goat:   { n: '岩羊', hp: 90, spd: 2.4, run: 10, dmg: 10, r: .45, xp: 16, terr: 1, fights: 1, sight: 2.5, kb: 5, col: 0xd8d0c0, th: 1.8, model: 1, d: '峡谷里的岩羊，惹急了会用角顶人。', drop: [['rmeat', 2]] },
+  vult:   { n: '秃鹫', hp: 80, spd: 2.6, run: 9, dmg: 9, r: .45, xp: 18, hostile: true, sight: 14, fly: 4.4, col: 0x3a2e28, th: 1.3, model: 1, d: '在天上盘旋，看到有人就俯冲下来啄。', drop: [['rbm', 1]], zs: .1 },
+  salam:  { n: '火蜥蜴', hp: 200, spd: 2.2, run: 8, dmg: 16, r: .55, xp: 36, hostile: true, sight: 9, col: 0x2a1a14, th: 1.1, model: 1, d: '背上流着岩浆光的大蜥蜴，咬人带火。', drop: [['rmeat', 2], ['coin', 3]], zs: .3, onHit: (a) => { for (const t of [700, 1400]) setTimeout(() => { try { if (!S.dead && !a.dead) { takeDamage(a.dmg * .15, a); burst(player.pos.x, 1, player.pos.z, 0xff7a1a, 4, 2); } } catch (e) { } }, t); } },
+  crow:   { n: '乌鸦', hp: 30, spd: 2.6, run: 9, dmg: 5, r: .3, xp: 8, hostile: true, sight: 12, fly: 3.4, pack: [2, 3], col: 0x1a1a22, th: 1, model: 1, d: '成群的乌鸦，会扑下来啄你的头。', drop: [['rbm', 1]] },
+  bat:    { n: '吸血蝠', hp: 45, spd: 2.8, run: 9.5, dmg: 7, r: .35, xp: 10, hostile: true, sight: 14, fly: 2.6, pack: [2, 3], col: 0x2a2030, th: 1, model: 1, d: '暗影原的大蝙蝠，晚上更多。', drop: [['rbm', 1]] },
+  mutant: { n: '变异兽', hp: 520, spd: 2.6, run: 9, dmg: 26, r: .85, xp: 80, hostile: true, fights: 1, sight: 16, cd: 1.4, kb: 6, col: 0x5a2a2a, th: 2.4, model: 1, d: '被余烬感染的野兽，全身长满骨刺，见人就冲。', drop: [['rmeat', 3], ['coin', 6]], zs: .45 }
+};
+Object.assign(SPEC, FA2);
+// who lives where (land 1..10); the old three stay where they fit
+const FAUNA2 = [{ rabbit: 3, dog: 3, boar: 1, gull: 3, crab: 2 }, { rabbit: 2, boar: 2, deer: 3, wolf: 3, bear: 1 }, { snake: 3, scorp: 3, camel: 2, dog: 1 },
+  { boar: 2, croc: 2, frog: 3, snake: 1 }, { swolf: 3, rdeer: 3, sleop: 1, rabbit: 1 }, { dog: 3, cat: 3, rat: 3 }, { goat: 3, vult: 2, boar: 1, snake: 1 },
+  { salam: 3, vult: 1, dog: 1 }, { crow: 3, bat: 3, dog: 1 }, { mutant: 2, bat: 1, dog: 1 }];
+FAUNA2.forEach((w, i) => { FAUNA[i] = w; });
+
+/* ---- bodies: low-poly like the old three (boxes / cones / spheres), legs on pivots so they walk ---- */
+const AM2 = (() => { const M = c => mat(c), D = c => mat(lerpHex(c, 0, .35)), Lt = c => mat(lerpHex(c, 0xffffff, .3)), K = mat(0x111111);
+  const mk = (geo, m, x, y, z, p, rx, ry, rz) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); if (rx || ry || rz) o.rotation.set(rx || 0, ry || 0, rz || 0); p.add(o); return o; };
+  const cone = (r, h, n, m, x, y, z, p, rx, ry, rz) => mk(new THREE.ConeGeometry(r, h, n || 6), m, x, y, z, p, rx, ry, rz);
+  const ball = (r, m, x, y, z, p, sx, sy, sz) => { const o = mk(new THREE.SphereGeometry(r, 8, 6), m, x, y, z, p); o.scale.set(sx || 1, sy || 1, sz || 1); return o; };
+  const legP = (b, legs, x, z, h, w, m, top) => { const p = new THREE.Group(); p.position.set(x, top == null ? h : top, z); b.add(p); box(w, h, w, m, 0, -h / 2, 0, p); legs.push(p); return p; };
+  const eyes = (b, x, y, z, s, m) => { for (const k of [-1, 1]) box(s, s, .03, m || K, k * x, y, z, b); };
+  const quad = (o) => { /* generic four-legged body: o = {c, bw, bh, bl, by, hl, hy, hz, hs, lh, lw, lx, lz} */
+    const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const legs = [], C = M(o.c), Dk = D(o.c), L = Lt(o.c);
+    box(o.bw, o.bh, o.bl, C, 0, o.by, 0, b); box(o.bw * .8, o.bh * .3, o.bl * .8, L, 0, o.by - o.bh * .42, 0, b);
+    const hd = new THREE.Group(); hd.position.set(0, o.hy, o.hz); b.add(hd); box(o.hs, o.hs * .9, o.hs * 1.1, C, 0, 0, 0, hd);
+    for (const [x, z] of [[-o.lx, o.lz], [o.lx, o.lz], [-o.lx, -o.lz], [o.lx, -o.lz]]) legP(b, legs, x, z, o.lh, o.lw, Dk, o.by - o.bh * .35);
+    return { g, b, legs, hd, C, Dk, L }; };
+  const tailG = (b, y, z, rx) => { const t = new THREE.Group(); t.position.set(0, y, z); t.rotation.x = rx || 0; b.add(t); return t; };
+  const wingsOn = (g, b, span, col, y, z, memb) => { const W = []; for (const s of [-1, 1]) { const w = new THREE.Group(); w.position.set(s * .14, y, z); b.add(w);
+      if (memb) { const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(s * span, .12); sh.lineTo(s * span * .82, -.2); sh.lineTo(s * span * .5, -.08); sh.lineTo(s * span * .28, -.22); sh.lineTo(0, -.12);
+        const ge = new THREE.ShapeGeometry(sh); ge.rotateX(-Math.PI / 2); mk(ge, new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide }), 0, 0, 0, w); }
+      else { box(span, .04, .34, M(col), s * span / 2, 0, 0, w); box(span * .45, .03, .2, D(col), s * span * .9, 0, -.12, w); }
+      w.userData.s = s; W.push(w); } g.userData.wings = W; };
+  const A = {
+    gull: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c);
+      ball(.2, C, 0, .3, 0, b, 1, .9, 1.7); ball(.13, C, 0, .44, .28, b); cone(.05, .16, 4, mat(0xf2b62a), 0, .42, .44, b, Math.PI / 2); eyes(b, .08, .48, .36, .04);
+      box(.18, .03, .24, mat(0x9aa4ac), 0, .32, -.38, b); wingsOn(g, b, .62, 0xb8c0c6, .36, 0); return { g, b, legs: [] }; },
+    crab: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Dk = D(c), legs = [];
+      ball(.32, C, 0, .28, 0, b, 1.3, .45, 1); for (const s of [-1, 1]) { box(.03, .16, .03, Dk, s * .12, .44, .22, b); ball(.04, K, s * .12, .53, .22, b);
+        const cl = new THREE.Group(); cl.position.set(s * .38, .3, .26); b.add(cl); box(.22, .12, .14, C, s * .08, 0, .06, cl); box(.12, .06, .14, Dk, s * .16, .07, .14, cl); legs.push(cl);
+        for (let i = 0; i < 3; i++) { const l = new THREE.Group(); l.position.set(s * .36, .26, -.1 + i * -.12); l.rotation.z = s * .8; b.add(l); box(.04, .34, .04, Dk, 0, -.17, 0, l); legs.push(l); } }
+      return { g, b, legs }; },
+    deer: (c, big) => { const q = quad({ c, bw: .5, bh: .5, bl: 1.15, by: 1.25, hy: 1.95, hz: .72, hs: .3, lh: 1.05, lw: .12, lx: .17, lz: .42 });
+      box(.18, .55, .2, q.C, 0, 1.62, .5, q.b).rotation.x = -.45; box(.16, .16, .22, q.L, 0, -.06, .22, q.hd); eyes(q.hd, .12, .06, .16, .05);
+      for (const s of [-1, 1]) { box(.06, .16, .1, q.Dk, s * .16, .14, -.02, q.hd).rotation.z = s * .5;
+        const an = new THREE.Group(); an.position.set(s * .08, .2, -.05); q.hd.add(an); const ac = mat(0xd8c8a8), k = big ? 1.5 : 1;
+        box(.04, .42 * k, .04, ac, 0, .21 * k, 0, an).rotation.z = s * .3; box(.04, .22 * k, .04, ac, s * .12 * k, .34 * k, .06, an).rotation.z = s * 1.1; box(.04, .2 * k, .04, ac, s * .06 * k, .42 * k, -.06, an).rotation.x = -.6;
+        if (big) { box(.04, .2, .04, ac, s * .2, .5, .1, an).rotation.z = s * .7; box(.12, .03, .14, ac, s * .05, .12, .14, an); } }
+      box(.12, .12, .12, mat(0xf4f0e8), 0, 1.38, -.6, q.b); if (big) box(.4, .3, .2, mat(0xe8e2d4), 0, 1.45, .46, q.b); return q; },
+    wolf: (c) => { const q = quad({ c, bw: .5, bh: .48, bl: 1.15, by: .88, hy: 1.2, hz: .68, hs: .38, lh: .62, lw: .13, lx: .16, lz: .4 });
+      box(.2, .18, .3, q.L, 0, -.08, .28, q.hd); box(.08, .07, .06, K, 0, -.02, .44, q.hd); eyes(q.hd, .1, .06, .21, .05, gm(0xffcf3a));
+      for (const s of [-1, 1]) cone(.07, .2, 4, q.Dk, s * .12, .26, -.04, q.hd); box(.5, .5, .32, q.C, 0, .95, .42, q.b);
+      const t = tailG(q.b, 1.0, -.56, .7); ball(.11, q.C, 0, -.02, -.26, t, 1, 1, 3); q.g.userData.tail = t; return q; },
+    bear: (c) => { const q = quad({ c, bw: 1.05, bh: .95, bl: 1.7, by: 1.15, hy: 1.4, hz: 1.0, hs: .6, lh: .75, lw: .3, lx: .34, lz: .6 });
+      box(.9, .4, .6, q.C, 0, 1.7, .5, q.b); box(.3, .24, .26, q.L, 0, -.12, .38, q.hd); box(.12, .08, .06, K, 0, -.06, .52, q.hd); eyes(q.hd, .16, .08, .33, .06);
+      for (const s of [-1, 1]) ball(.09, q.Dk, s * .24, .3, -.05, q.hd); for (const l of q.legs) box(.34, .08, .36, q.Dk, 0, -.76, .04, l); return q; },
+    snake: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Dk = D(c), seg = [];
+      for (let i = 0; i < 10; i++) { const sg = new THREE.Group(); sg.position.set(0, .18, -i * .3); b.add(sg); ball(.2 - i * .013, i % 2 ? Dk : C, 0, 0, 0, sg, 1, .7, 1.4); if (i % 2 === 0) box(.12, .02, .1, Dk, 0, .13, 0, sg); seg.push(sg); }
+      const hd = new THREE.Group(); hd.position.set(0, .26, .34); b.add(hd); box(.34, .18, .42, C, 0, 0, 0, hd); eyes(hd, .09, .05, .1, .05, gm(0xffd23a)); box(.03, .02, .12, mat(0xd8283a), 0, -.04, .22, hd);
+      g.userData.seg = seg; return { g, b, legs: [], head: hd }; },
+    scorp: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Dk = D(c), legs = [];
+      ball(.4, C, 0, .4, 0, b, 1, .45, 1.4); ball(.22, C, 0, .42, .5, b, 1, .5, 1); eyes(b, .08, .5, .7, .05, gm(0xff3a2a));
+      for (const s of [-1, 1]) { const cl = new THREE.Group(); cl.position.set(s * .28, .42, .62); b.add(cl); box(.1, .1, .4, Dk, 0, 0, .2, cl); box(.2, .12, .22, C, 0, 0, .46, cl); box(.07, .07, .2, Dk, s * .07, 0, .62, cl); legs.push(cl);
+        for (let i = 0; i < 3; i++) { const l = new THREE.Group(); l.position.set(s * .36, .38, .16 - i * .2); l.rotation.z = s * .9; b.add(l); box(.05, .44, .05, Dk, 0, -.22, 0, l); legs.push(l); } }
+      const t = tailG(b, .45, -.5, 0); let prev = t; for (let i = 0; i < 5; i++) { const s = new THREE.Group(); s.position.set(0, i ? .18 : 0, i ? -.08 : 0); s.rotation.x = -.55; prev.add(s); ball(.1 - i * .008, C, 0, .09, 0, s, 1, 1.3, 1); prev = s; }
+      cone(.06, .22, 5, mat(0xd8a020), 0, .2, .06, prev, .9); g.userData.tail = t; return { g, b, legs }; },
+    camel: (c) => { const q = quad({ c, bw: .62, bh: .62, bl: 1.4, by: 1.75, hy: 2.45, hz: 1.1, hs: .32, lh: 1.45, lw: .14, lx: .2, lz: .5 });
+      ball(.32, q.C, 0, 2.18, .05, q.b, 1, .9, 1.1); box(.2, .2, .75, q.C, 0, 2.0, .8, q.b).rotation.x = -.9; box(.2, .2, .34, q.L, 0, -.08, .26, q.hd); eyes(q.hd, .12, .06, .16, .05);
+      for (const s of [-1, 1]) box(.06, .1, .06, q.Dk, s * .12, .2, -.05, q.hd); box(.06, .06, .3, q.Dk, 0, 1.75, -.82, q.b).rotation.x = .6; return q; },
+    croc: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Dk = D(c), legs = [], seg = [];
+      box(.7, .34, 1.4, C, 0, .32, 0, b); for (let i = 0; i < 6; i++) box(.06, .08, .12, Dk, (i % 2 ? .12 : -.12), .52, .5 - i * .22, b);
+      const hd = new THREE.Group(); hd.position.set(0, .32, .8); b.add(hd); box(.5, .26, .4, C, 0, 0, 0, hd); box(.36, .14, .66, C, 0, -.04, .5, hd); box(.34, .06, .6, mat(0xe8e0c8), 0, -.1, .5, hd); eyes(hd, .16, .16, .05, .07, gm(0xe8c02a));
+      let prev = b; for (let i = 0; i < 5; i++) { const s = new THREE.Group(); s.position.set(0, i ? 0 : .3, i ? -.3 : -.7); prev.add(s); box(.5 - i * .09, .26 - i * .03, .34, i % 2 ? Dk : C, 0, 0, -.15, s); seg.push(s); prev = s; }
+      for (const [x, z] of [[-.4, .45], [.4, .45], [-.4, -.4], [.4, -.4]]) { const l = new THREE.Group(); l.position.set(x, .26, z); l.rotation.z = Math.sign(x) * 1.1; b.add(l); box(.12, .34, .14, Dk, 0, -.17, 0, l); legs.push(l); }
+      g.userData.seg = seg; g.userData.segSide = 1; return { g, b, legs, head: hd }; },
+    frog: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Y = mat(0xf2d23a), legs = [];
+      ball(.28, C, 0, .3, 0, b, 1.1, .7, 1.15); for (let i = 0; i < 5; i++) ball(.05, Y, (i % 3 - 1) * .12, .46, -.12 + (i / 3 | 0) * .14, b, 1, .3, 1); for (const s of [-1, 1]) { ball(.07, C, s * .13, .46, .2, b); ball(.045, K, s * .14, .5, .24, b); }
+      for (const [x, z, h] of [[-.16, .16, .2], [.16, .16, .2], [-.24, -.14, .26], [.24, -.14, .26]]) { const l = new THREE.Group(); l.position.set(x, .22, z); b.add(l); box(.1, h, .18, D(c), 0, -h / 2, .04, l); legs.push(l); }
+      return { g, b, legs }; },
+    rdeer: (c) => A.deer(c, 1),
+    swolf: (c) => A.wolf(c),
+    sleop: (c) => { const q = quad({ c, bw: .44, bh: .42, bl: 1.2, by: .82, hy: 1.04, hz: .7, hs: .34, lh: .58, lw: .13, lx: .15, lz: .42 });
+      const sp = mat(0x4a4a50); for (let i = 0; i < 9; i++) box(.08, .02, .08, sp, (i % 3 - 1) * .14, 1.04, .4 - (i / 3 | 0) * .4 + (i % 2) * .1, q.b);
+      box(.22, .14, .18, q.L, 0, -.08, .2, q.hd); eyes(q.hd, .1, .05, .18, .05, gm(0x8ad8ff)); for (const s of [-1, 1]) cone(.06, .12, 4, q.C, s * .12, .22, -.04, q.hd);
+      const t = tailG(q.b, .86, -.6, .3); ball(.1, q.C, 0, -.05, -.55, t, 1, 1, 6); q.g.userData.tail = t; return q; },
+    cat: (c) => { const q = quad({ c, bw: .26, bh: .26, bl: .62, by: .46, hy: .62, hz: .36, hs: .2, lh: .34, lw: .08, lx: .09, lz: .22 });
+      eyes(q.hd, .07, .03, .145, .045, gm(0x9aff6a)); for (const s of [-1, 1]) cone(.06, .12, 4, q.C, s * .08, .18, -.02, q.hd);
+      const t = tailG(q.b, .55, -.3, -.6); box(.06, .06, .45, q.C, 0, 0, -.22, t); q.g.userData.tail = t; return q; },
+    rat: (c) => { const q = quad({ c, bw: .3, bh: .26, bl: .6, by: .3, hy: .36, hz: .38, hs: .22, lh: .18, lw: .08, lx: .1, lz: .2 });
+      cone(.1, .2, 6, q.C, 0, -.02, .18, q.hd, Math.PI / 2); eyes(q.hd, .07, .04, .1, .04, gm(0xff3a3a)); for (const s of [-1, 1]) ball(.06, mat(0xe8a0a8), s * .09, .12, -.04, q.hd, 1, 1, .3);
+      const t = tailG(q.b, .28, -.3, .2); box(.03, .03, .6, mat(0xd89aa0), 0, 0, -.3, t); q.g.userData.tail = t; return q; },
+    goat: (c) => { const q = quad({ c, bw: .46, bh: .46, bl: .9, by: .95, hy: 1.4, hz: .55, hs: .28, lh: .74, lw: .11, lx: .15, lz: .32 });
+      box(.16, .4, .18, q.C, 0, 1.2, .42, q.b).rotation.x = -.4; box(.06, .16, .06, mat(0xb8b0a0), 0, -.22, .16, q.hd); eyes(q.hd, .1, .05, .15, .045, gm(0xe8b82a));
+      for (const s of [-1, 1]) { const h = new THREE.Group(); h.position.set(s * .1, .14, -.06); q.hd.add(h); const hm = mat(0x6a5a48); box(.07, .24, .07, hm, s * .03, .1, -.04, h).rotation.x = -.9; box(.07, .2, .07, hm, s * .06, .12, -.24, h).rotation.x = -2.0; box(.06, .14, .06, hm, s * .08, -.02, -.3, h).rotation.x = -3.0; } return q; },
+    vult: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c);
+      ball(.24, C, 0, .3, 0, b, 1, .9, 1.6); box(.3, .1, .14, mat(0xe8e0d4), 0, .42, .3, b); ball(.11, mat(0xd88a8a), 0, .52, .42, b); cone(.04, .14, 4, mat(0xe8c84a), 0, .48, .56, b, 2.2);
+      eyes(b, .06, .56, .5, .035); box(.24, .04, .3, D(c), 0, .3, -.46, b); wingsOn(g, b, 1.05, c, .38, 0); return { g, b, legs: [] }; },
+    salam: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Dk = D(c), G = gm(0xff7a1a), legs = [], seg = [];
+      box(.5, .28, 1.0, C, 0, .3, 0, b); for (let i = 0; i < 5; i++) box(.1, .03, .14, G, (i % 2 ? .1 : -.1), .45, .4 - i * .2, b);
+      const hd = new THREE.Group(); hd.position.set(0, .34, .6); b.add(hd); box(.36, .2, .42, C, 0, 0, .1, hd); eyes(hd, .12, .08, .22, .05, G);
+      let prev = b; for (let i = 0; i < 4; i++) { const s = new THREE.Group(); s.position.set(0, i ? 0 : .28, i ? -.26 : -.5); prev.add(s); box(.3 - i * .06, .16 - i * .02, .3, i % 2 ? Dk : C, 0, 0, -.13, s); box(.06, .02, .1, G, 0, .09 - i * .01, -.13, s); seg.push(s); prev = s; }
+      for (const [x, z] of [[-.3, .3], [.3, .3], [-.3, -.3], [.3, -.3]]) { const l = new THREE.Group(); l.position.set(x, .24, z); l.rotation.z = Math.sign(x) * 1.0; b.add(l); box(.1, .3, .12, Dk, 0, -.15, 0, l); legs.push(l); }
+      g.userData.seg = seg; g.userData.segSide = 1; g.userData.glow = G; return { g, b, legs, head: hd }; },
+    crow: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c);
+      ball(.15, C, 0, .3, 0, b, 1, .9, 1.6); ball(.1, C, 0, .4, .2, b); cone(.04, .14, 4, mat(0x2a2a2a), 0, .38, .34, b, Math.PI / 2); eyes(b, .06, .43, .26, .03, gm(0xd8283a));
+      box(.14, .03, .2, C, 0, .3, -.3, b); wingsOn(g, b, .46, c, .34, 0); return { g, b, legs: [] }; },
+    bat: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c);
+      ball(.16, C, 0, .3, 0, b, 1, 1.1, 1.2); ball(.12, C, 0, .44, .1, b); for (const s of [-1, 1]) cone(.05, .14, 4, C, s * .07, .58, .08, b); eyes(b, .05, .46, .2, .035, gm(0xff2a3a));
+      wingsOn(g, b, .7, 0x3a2a3e, .32, 0, 1); return { g, b, legs: [] }; },
+    mutant: (c) => { const q = quad({ c, bw: .9, bh: .8, bl: 1.6, by: 1.15, hy: 1.35, hz: .98, hs: .56, lh: .78, lw: .24, lx: .3, lz: .55 });
+      const bone = mat(0xd8ccb4), G = gm(0xff3a1a); box(.5, .3, .34, q.L, 0, -.16, .32, q.hd); eyes(q.hd, .14, .08, .3, .07, G); for (const s of [-1, 1]) cone(.05, .14, 4, bone, s * .1, -.3, .48, q.hd, Math.PI);
+      for (let i = 0; i < 7; i++) cone(.08, .4 + (i % 3) * .12, 4, bone, (i % 2 ? .18 : -.18), 1.62 + (i % 3) * .05, .6 - i * .2, q.b, -.4, 0, (i % 2 ? -.3 : .3));
+      for (let i = 0; i < 4; i++) ball(.12, G, (i % 2 ? .46 : -.46), 1.1, .4 - i * .3, q.b, .3, .6, .6); box(.95, .5, .5, q.C, 0, 1.3, .55, q.b);
+      const t = tailG(q.b, 1.2, -.8, .5); box(.16, .16, .7, q.Dk, 0, 0, -.35, t); cone(.06, .3, 4, bone, 0, 0, -.8, t, -Math.PI / 2); q.g.userData.tail = t; return q; }
+  };
+  return A; })();
+animalMesh = (o => function (kind, col, tame) { const f = AM2[kind]; if (!f) return o.apply(this, arguments);
+  try { const r = f(col); return { g: r.g, b: r.b, legs: r.legs || [], head: r.head || r.hd }; } catch (e) { console.warn('fauna', kind, e); return o('dog', col, tame); } })(animalMesh);
+// wings flap, snakes / tails slither, flying bodies tilt
+animalAnim = (o => function (h, mv, dt, hop) { o(h, mv, dt, hop); try { const U = h.g.userData;
+    if (U.wings) { h.wf = (h.wf || 0) + dt * (mv > .5 ? 11 : 7); const a = Math.sin(h.wf) * (mv > .5 ? .7 : .45); for (const w of U.wings) w.rotation.z = w.userData.s * a; h.b.position.y = Math.sin(h.wf) * .05; }
+    if (U.seg) { h.st = (h.st || 0) + dt * (2 + Math.min(10, mv * 1.6)); U.seg.forEach((s, i) => { s.rotation.y = Math.sin(h.st - i * .8) * (U.segSide ? .22 : .35); if (!U.segSide) s.position.x = Math.sin(h.st - i * .8) * .12 * Math.min(1, mv * .4 + .3); }); }
+    if (U.glow) U.glow.color.setHSL(.07, 1, .5 + Math.sin((h.gt = (h.gt || 0) + dt * 3)) * .12);
+  } catch (e) { } })(animalAnim);
+// drops: meat (and coins / the land's material) from the table
+animalDie = (o => function (a) { o(a); try { const T = FA2[a.animal]; if (!T) return; const x = a.pos.x, z = a.pos.z;
+    for (const [k, n] of T.drop || []) spawnLoot(k, x, z, k === 'coin' ? rint(Math.max(1, n - 1), n + 2) : n);
+    if (T.zs && Math.random() < T.zs) { const t = Math.max(1, Math.min(10, tierAt(x, z))); if (ITEMS['zs' + t]) spawnLoot('zs' + t, x, z, 1); }
+  } catch (e) { } })(animalDie);
+// voices: birds caw, wolves howl/snarl, big ones growl, small ones squeak (the old dog / boar / rabbit sounds stay)
+const FA2_V = { gull: 'caw', vult: 'caw', crow: 'caw', bat: 'squeak', rat: 'squeak', cat: 'mew', frog: 'croak', crab: 'click', scorp: 'click', snake: 'hiss', croc: 'hiss', salam: 'hiss',
+  wolf: 'howl', swolf: 'howl', sleop: 'growl', bear: 'growl', mutant: 'growl', camel: 'bleat', goat: 'bleat', deer: 'bleat', rdeer: 'bleat' };
+animalVoice = (o => function (a, kind) { const v0 = FA2_V[a && a.animal]; if (!v0) return o.apply(this, arguments);
+  try { if (!AC) return; const [v, pan] = earOf(a.pos.x, a.pos.z, 34); if (v < .05) return; const V = v * v;
+    if (v0 === 'caw') { sfxNoise(.16, .18 * V, a.animal === 'gull' ? 2400 : 1200, { type: 'bandpass', q: 3, pan }); sfxTone(a.animal === 'gull' ? 1400 : 700, a.animal === 'gull' ? 900 : 500, .18, .05 * V, 'sawtooth', { pan, lp: 2400 }); }
+    else if (v0 === 'squeak') sfxTone(2600, 3400, .07, .05 * V, 'square', { pan, lp: 4000 });
+    else if (v0 === 'mew') sfxTone(700, 1100, .3, .05 * V, 'triangle', { pan, vib: 6 });
+    else if (v0 === 'croak') { sfxTone(180, 140, .12, .1 * V, 'square', { pan, lp: 700 }); sfxTone(180, 140, .1, .08 * V, 'square', { pan, lp: 700, delay: .15 }); }
+    else if (v0 === 'click') for (let i = 0; i < 3; i++) sfxNoise(.03, .1 * V, 3200, { type: 'bandpass', q: 6, pan, delay: i * .06 });
+    else if (v0 === 'hiss') sfxNoise(.5, .12 * V, 5200, { type: 'highpass', pan });
+    else if (v0 === 'howl') { if (kind === 'attack' || Math.random() < .5) playV('snarl', .3 * V, { pan, rate: .9 }) || sfxNoise(.25, .15 * V, 500, { pan }); else sfxTone(380, 620, 1.2, .07 * V, 'sine', { pan, vib: 5, vibD: 12 }); }
+    else if (v0 === 'growl') playV('snarl', .45 * V, { pan, rate: a.animal === 'bear' || a.animal === 'mutant' ? .45 : .7, lp: 1200 }) || sfxNoise(.4, .2 * V, 200, { pan });
+    else if (v0 === 'bleat') sfxTone(a.animal === 'camel' ? 260 : 520, a.animal === 'camel' ? 200 : 440, .4, .05 * V, 'sawtooth', { pan, vib: 9, vibD: 20, lp: 1600 });
+  } catch (e) { } })(animalVoice);
+
+/* ---- bestiary: a sixth tab 动物 (every kind of wild animal, the old three included) ---- */
+try {
+  BST_CAT.push(['n', '动物']);
+  BST_MSRW.n = [{ coin: 300, estone: 1 }, { coin: 600, estone: 2 }, { coin: 1000, heart: 1 }, { gem: 40, heart: 1, crystal: 1 }];
+  const FA_ORDER = ['rabbit', 'boar', 'dog', 'gull', 'crab', 'deer', 'wolf', 'bear', 'snake', 'scorp', 'camel', 'croc', 'frog', 'swolf', 'rdeer', 'sleop', 'cat', 'rat', 'goat', 'vult', 'salam', 'crow', 'bat', 'mutant'];
+  const FA_OLD_D = { rabbit: '到处都有的野兔，胆小，一靠近就跑。', boar: '不惹它就不打人，被打了会冲过来顶人。', dog: '成群的野狗，看到人就扑。偶尔有带着小狗的狗妈妈，打倒它就能把小狗带回家。' };
+  const faLand = k => { const L = []; FAUNA.forEach((w, i) => { if (w[k]) L.push(i + 1); }); return L; };
+  bstEntries = (o => function () { const had = BST_E; const E = o(); if (had) return E;
+    for (const k of FA_ORDER) { const T = SPEC[k]; if (!T) continue; const L = faLand(k);
+      E.push({ key: 'N:' + k, c: 'n', n: T.n, d: T.d || FA_OLD_D[k] || '', tip: [T.hostile ? '看到人就会攻击' + (T.pack ? '，成群出没' : '') : T.terr || T.fights ? '平时不惹人，被打或靠太近会反击' : '不会攻击人，一靠近就逃'], where: L.length ? L.map(t => bstLand(t)).join('、') : '各地', t: L[0] || 1 }); }
+    return E; })(bstEntries);
+  bstKey = (o => function (z) { if (z && z.animal && !z.pet) { const k = z.animal === 'mom' || z.animal === 'pup' ? 'dog' : z.animal; return SPEC[k] ? 'N:' + k : null; } return o.apply(this, arguments); })(bstKey);
+  bstFirstRw = (o => function (E) { if (E && E.c === 'n') { const t = Math.max(1, E.t || 1); return { coin: 15 + 8 * t, xp: .015 }; } return o.apply(this, arguments); })(bstFirstRw);
+} catch (e) { console.warn('fauna bestiary', e); }
+// a flying animal that dies falls to the ground instead of hanging in the air
+animalUpdate = (o => function (a, dt) { if (a && a.dead && SPEC[a.animal] && SPEC[a.animal].fly && a.pos.y > 0) { a.pos.y = Math.max(0, a.pos.y - dt * 7); } return o.apply(this, arguments); })(animalUpdate);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -33196,4 +33384,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795973685').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795974759').catch(()=>{});</script></body></html>
