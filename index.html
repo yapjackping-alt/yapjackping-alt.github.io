@@ -7112,7 +7112,7 @@ function tameNear() {
 }
 function tameAct() {
   const a = TAME.a; if (!a || a.dead || S.dead || S.paused) return;
-  if (S.pets.length >= pcap()) { feed('狗窝满了（' + pcap() + ' 只），在「狗狗」里可以扩建或放生', '#ff9b8a'); return; }
+  if (S.pets.length >= pcap()) { feed('宠物窝满了（' + pcap() + ' 只），在「宠物」里可以扩建或放生', '#ff9b8a'); return; }
   const name = PET_NAMES.filter(n => !S.pets.some(p => p.n === n))[0] || '狗狗' + (S.pets.length + 1);
   const p = { id: 'p' + Date.now().toString(36), n: name, pup: a.animal === 'pup' ? 1 : 0, age: 0, hp: 1, mode: S.pets.some(q => q.mode === 'follow') ? 'home' : 'follow', col: a.animal === 'pup' ? SPEC.pup.col : 0x8a7a64 };
   p.hp = petMax(p); S.pets.push(p);
@@ -7132,8 +7132,8 @@ function tameTick(dt) {
 /* ---- pet dogs ---- */
 S.pcap = 4;
 const pcap = () => clamp(S.pcap || 4, 4, 8);
-const petMax = p => Math.round((90 + 9 * S.level) * (p.pup ? .6 : 1));
-const petDmg = p => (9 + 2.3 * S.level) * (p.pup ? .5 : 1);
+const petMax = p => typeof pet2Max === 'function' ? pet2Max(p) : Math.round((90 + 9 * S.level) * (p.pup ? .6 : 1));
+const petDmg = p => typeof pet2Dmg === 'function' ? pet2Dmg(p) : (9 + 2.3 * S.level) * (p.pup ? .5 : 1);
 const PETS = new Map();          // id -> live dog in the world {p, h, g, pos, face, cd, hurtCd}
 function petSpawn(p) {
   let P = PETS.get(p.id); if (P) return P;
@@ -7149,7 +7149,7 @@ function petsTick(dt) {
   if (!S.started) return;
   // who should be in the world right now
   for (const p of S.pets) {
-    if (p.mode === 'sit' && (p.sl === 'gnd') === !!S.isl) { p.mode = 'home'; feed(p.n + ' 自己回狗窝了', '#9fe8ff'); petHud(true); }        // you left the place where it was sitting
+    if (p.mode === 'sit' && (p.sl === 'gnd') === !!S.isl) { p.mode = 'home'; feed(p.n + ' 自己回宠物窝了', '#9fe8ff'); petHud(true); }        // you left the place where it was sitting
     if (p.mode === 'sit' && p.sl === 'gnd' && Math.hypot(player.pos.x - p.sx, player.pos.z - p.sz) > 150) { p.mode = 'home'; feed(p.n + ' 等不到你，回海岛了', '#9fe8ff'); petHud(true); }
     const want = S.isl || ((p.mode === 'follow' || p.mode === 'sit') && !S.dead); if (want && !PETS.has(p.id)) { const P = petSpawn(p); if (p.mode === 'sit') P.pos.set(p.sx, 0, p.sz); else if (S.isl && p.mode === 'home') P.pos.set(KENNEL.x + rand(-3, 3), 0, KENNEL.z + rand(2, 4)); } else if (!want && PETS.has(p.id)) petDespawn(p.id); }
   for (const [id, P] of PETS) { if (!S.pets.includes(P.p)) { petDespawn(id); continue; } petUpdate(P, dt); }
@@ -7209,40 +7209,14 @@ const DOG_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l1-5 3
 function petRename(p) {
   const old = $('prn'); if (old && old.parentNode) old.parentNode.removeChild(old);
   const m = document.createElement('div'); m.id = 'prn'; m.className = 'skpv';
-  m.innerHTML = '<div class="skpvbox prnbox"><b>给狗狗改名</b><input id="prnIn" maxlength="8" autocomplete="off" placeholder="新名字（最多 8 个字）"><div class="btnrow"><button class="sbtn ghostb" id="prnNo">取消</button><button class="sbtn" id="prnOk">确定</button></div></div>';
+  m.innerHTML = '<div class="skpvbox prnbox"><b>给宠物改名</b><input id="prnIn" maxlength="8" autocomplete="off" placeholder="新名字（最多 8 个字）"><div class="btnrow"><button class="sbtn ghostb" id="prnNo">取消</button><button class="sbtn" id="prnOk">确定</button></div></div>';
   document.body.appendChild(m); const inp = $('prnIn'); inp.value = p.n; setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) { } }, 50);
   const close = () => { if (m.parentNode) m.parentNode.removeChild(m); };
   const ok = () => { const v = cleanName(inp.value).slice(0, 8); if (!v) { feed('名字不能是空的', '#ff9b8a'); return; }
-    p.n = v; petDespawn(p.id); close(); feed('狗狗改名叫「' + v + '」了', '#9fe8ff'); petHud(true); renderPets(); saveGame(); };
+    p.n = v; petDespawn(p.id); close(); feed('宠物改名叫「' + v + '」了', '#9fe8ff'); petHud(true); renderPets(); saveGame(); };
   $('prnOk').addEventListener('click', ok); $('prnNo').addEventListener('click', close); inp.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); }); m.addEventListener('click', e => { if (e.target === m) close(); });
 }
-function renderPets() {
-  const box = $('petList'); if (!box) return; box.innerHTML = '';
-  if (!S.pets.length) { box.innerHTML = '<div class="snote">还没有狗狗。在野外遇到狗妈妈带着的小狗，走过去点「带小狗回家」就行（狗妈妈和野狗不能驯服，狗妈妈会护崽）。</div>'; return; }
-  const t = document.createElement('div'); t.className = 'snote'; t.textContent = '同一时间只能带 1 只狗狗出门，其他的留在海岛的狗窝旁。受重伤的狗狗会自己跑回海岛养伤。'; box.appendChild(t);
-  { const r = shopRow('狗窝 ' + S.pets.length + ' / ' + pcap(), pcap() >= 8 ? '已经扩建到最大' : '扩建 +1 个位置：' + (1500 * (pcap() - 3)) + ' 余烬币 或 120 晶石', '#ffd27a');
-    if (pcap() < 8) { const b1 = document.createElement('button'); b1.className = 'sbtn'; b1.textContent = (1500 * (pcap() - 3)) + ' 币'; b1.disabled = S.coin < 1500 * (pcap() - 3); b1.addEventListener('click', () => { const c = 1500 * (pcap() - 3); if (S.coin < c) return; S.coin -= c; S.pcap = pcap() + 1; sfx.build(); renderPets(); saveGame(); refreshHud(); }); r.appendChild(b1);
-      const b2 = document.createElement('button'); b2.className = 'sbtn ghostb'; b2.textContent = '120 晶石'; b2.disabled = (S.gem || 0) < 120; b2.addEventListener('click', () => { if ((S.gem || 0) < 120) return; S.gem -= 120; S.pcap = pcap() + 1; sfx.build(); renderPets(); saveGame(); }); r.appendChild(b2); }
-    r.classList.add('petcap'); box.appendChild(r); }
-  S.pets.forEach(p => {
-    const mx = petMax(p), row = shopRow(p.n + (p.pup ? ' · 小狗' : ' · 成年'), '生命 ' + Math.ceil(p.hp) + '/' + mx + ' · 咬一口 ' + Math.round(petDmg(p)) + (p.pup ? (p.stay ? ' · 不再长大' : ' · 再过 ' + Math.max(1, Math.ceil((900 - p.age) / 60)) + ' 分钟长大') : '') + ' · ' + (p.mode === 'follow' ? '跟着你' : p.mode === 'sit' ? '坐着等你' : '在狗窝'), '#9fe8ff');
-    const cmd = (t, cls, fn, dis) => { const b = document.createElement('button'); b.className = 'sbtn' + (cls ? ' ' + cls : ''); b.textContent = t; b.disabled = !!dis; b.addEventListener('click', () => { fn(); sfx.pick(); petHud(true); renderPets(); saveGame(); }); row.appendChild(b); };
-    cmd('跟我走', '', () => { S.pets.forEach(q => { if (q.mode === 'follow') q.mode = 'home'; }); p.mode = 'follow'; if (!S.isl) feed(p.n + ' 跑过来了', '#9fe8ff'); const P = PETS.get(p.id); animalVoice({ pos: P ? P.pos : player.pos, animal: 'dog', pet: p.pup ? 'pup' : 'dog' }, 'idle'); }, p.mode === 'follow');
-    cmd('坐下', 'ghostb', () => { const P = PETS.get(p.id); p.mode = 'sit'; p.sl = S.isl ? 'isl' : 'gnd'; p.sx = P ? P.pos.x : player.pos.x + 1.5; p.sz = P ? P.pos.z : player.pos.z + 1.5; feed(p.n + ' 乖乖坐下了', '#9fe8ff'); }, p.mode === 'sit' || (!S.isl && p.mode !== 'follow'));
-    cmd('回狗窝', 'ghostb', () => { p.mode = 'home'; if (!S.isl) feed(p.n + ' 回海岛的狗窝了', '#9fe8ff'); }, p.mode === 'home');
-    const m = anyMeat(), f = document.createElement('button'); f.className = 'sbtn ghostb'; f.textContent = '喂肉'; f.disabled = !m || p.hp >= mx;
-    f.addEventListener('click', () => { const k = anyMeat(); if (!k) return; matAdd(k, -1); p.hp = Math.min(mx, p.hp + mx * .5); eatSfx(); feed(p.n + ' 吃得很开心', '#9fe8ff'); petHud(true); renderPets(); saveGame(); });
-    row.appendChild(f);
-    const rl = document.createElement('button'); rl.className = 'sbtn ghostb'; rl.textContent = p._rel ? '确定放生？' : '放生'; rl.style.color = '#ff9b8a';
-    rl.addEventListener('click', () => { if (!p._rel) { p._rel = 1; renderPets(); setTimeout(() => { p._rel = 0; }, 3000); return; } const i = S.pets.indexOf(p); if (i >= 0) S.pets.splice(i, 1); petDespawn(p.id); feed(p.n + ' 回到了野外', '#c1a597'); petHud(true); renderPets(); saveGame(); });
-    if (p.pup) cmd(p.stay ? '继续长大' : '停止长大', 'ghostb', () => { p.stay = p.stay ? 0 : 1; feed(p.stay ? p.n + ' 会一直是小狗' : p.n + ' 又开始长大了', '#9fe8ff'); });
-    { const rn = document.createElement('button'); rn.className = 'sbtn ghostb'; rn.textContent = '改名'; rn.addEventListener('click', () => petRename(p)); row.appendChild(rn); }
-    row.appendChild(rl); row.classList.add('petrow'); if (p.mode === 'follow') row.classList.add('on');
-    try { const ic = document.createElement('div'); ic.className = 'peti'; ic.innerHTML = icHtml((p.pup ? 'pup:' : 'adog:') + (p.col || 0x8a7a64) + '|' + (p.br || '')); row.insertBefore(ic, row.firstChild); } catch (e) { }
-    const bar = document.createElement('u'); bar.className = 'pethp'; bar.innerHTML = '<i style="width:' + Math.round(p.hp / mx * 100) + '%"></i>'; row.children[1] && row.children[1].appendChild(bar);
-    box.appendChild(row);
-  });
-}
+/* renderPets (the 宠物 window) lives in z_pets2.js */
 
 /* ---- cooking pots: one beside the island workbench, and any you build ---- */
 const ISL_POT = { x: HOME.x - 3, z: HOME.z - 13 };
@@ -7263,7 +7237,7 @@ function potMesh() {
   const k = new THREE.Group(); k.position.set(KENNEL.x, 0, KENNEL.z); scene.add(k); KENNEL.g = k;
   box(1.8, 1.2, 1.6, mat(0x9a6a42), 0, .6, 0, k); box(1.1, .08, 1.9, mat(0x7a3a2a), -.5, 1.48, 0, k).rotation.z = .55; box(1.1, .08, 1.9, mat(0x7a3a2a), .5, 1.48, 0, k).rotation.z = -.55;
   box(.7, .8, .05, mat(0x2a1a14), 0, .45, .81, k); box(.6, .12, .5, mat(0xd8d0c0), .9, .06, 1.3, k); KENNEL.o = addBox(KENNEL.x, KENNEL.z, .9, .8, {});
-  const kl = labelSprite('狗窝', '#9fe8ff', .8); kl.position.set(0, 2.4, 0); k.add(kl); }
+  const kl = labelSprite('宠物窝', '#9fe8ff', .8); kl.position.set(0, 2.4, 0); k.add(kl); }
 BT.pot = { name: '锅炉', cat: 'fu', k: 'free', cost: { wood: 6, metal: 4 }, hp: 140, hw: .7, hd: .7, ob: [[0, 0, .7, .7]], desc: '在旁边烹饪食物' };
 function cookNear() {
   if (S.dead) return false;
@@ -7292,10 +7266,10 @@ function renderCook() {
     b.addEventListener('click', () => { if (!cookNear()) return; audioInit(); openPanel('cook', renderCook); });
     const cb = document.createElement('button'); cb.className = 'btn2'; cb.id = 'bClimb'; H.appendChild(cb); cb.addEventListener('click', () => climbAct());
     const t = document.createElement('button'); t.className = 'btn2'; t.id = 'bTame'; H.appendChild(t); t.addEventListener('click', tameAct);
-    const pb = document.createElement('button'); pb.id = 'bPet'; pb.setAttribute('aria-label', '狗狗'); const fr = $('foodRow'); if (fr && fr.parentNode && fr.parentNode.insertBefore) fr.parentNode.insertBefore(pb, fr.nextSibling); else H.appendChild(pb);
+    const pb = document.createElement('button'); pb.id = 'bPet'; pb.setAttribute('aria-label', '宠物'); const fr = $('foodRow'); if (fr && fr.parentNode && fr.parentNode.insertBefore) fr.parentNode.insertBefore(pb, fr.nextSibling); else H.appendChild(pb);
     pb.addEventListener('click', () => { if (!S.started || S.dead || S.paused) return; audioInit(); openPanel('pets', renderPets); });
   }
-  for (const [id, title, list] of [['cook', '锅炉 · 烹饪', 'cookList'], ['pets', '我的狗狗', 'petList']]) {
+  for (const [id, title, list] of [['cook', '锅炉 · 烹饪', 'cookList'], ['pets', '我的宠物', 'petList']]) {
     const o = document.createElement('div'); o.className = 'overlay scroll'; o.id = id; o.innerHTML = '<h2>' + title + '</h2><div id="' + list + '" class="slist"></div>';
     const x = document.createElement('button'); x.className = 'ovx'; x.setAttribute('aria-label', '关闭'); x.textContent = '✕'; x.addEventListener('click', () => closePanel(id)); o.appendChild(x);
     if (document.body && document.body.appendChild) document.body.appendChild(o);
@@ -7494,9 +7468,9 @@ function calReward(i) {     // i = date of the month
 function giveGear(q) { pickGear(makeGear(lvTier(), S.level, q, 0)); }
 function givePup(name, col, br) {
   if (br && S.pets.some(q => q.br === br)) { gain('estone', 5); feed('已经有这个品种的狗狗了，换成 强化石 ×5', '#9fe8ff'); return; }
-  if (S.pets.length >= pcap()) { gain('estone', 3); feed('狗窝满了，换成强化石 ×3（在「狗狗」里可以扩建狗窝或放生）', '#9fe8ff'); return; }
+  if (S.pets.length >= pcap()) { gain('estone', 3); feed('宠物窝满了，换成强化石 ×3（在「宠物」里可以扩建宠物窝或放生）', '#9fe8ff'); return; }
   S.pets.push({ id: 'p' + Date.now().toString(36), n: name, pup: 1, age: 0, hp: 60, mode: 'home', col, br: br || '' }); S.pets[S.pets.length - 1].hp = petMax(S.pets[S.pets.length - 1]);
-  banner('新伙伴：' + name, '在海岛的狗窝旁等你（「狗狗」里可以带它出门）', 3.2); colAdd('t:pup'); petHud(true);
+  banner('新伙伴：' + name, '在海岛的宠物窝旁等你（「宠物」里可以带它出门）', 3.2); colAdd('t:pup'); petHud(true);
 }
 S.cal = { m: '', ds: [] };
 const calToday = () => new Date().getDate();
@@ -8424,7 +8398,7 @@ function fixAdd(o) { o.fix = true; FIX.push(o); return o; }
 FARM_ISL.forEach((P, i) => fixAdd({ id: 'farm' + i, n: '农田', rem: true, r: 1.15, get x() { return P.x; }, get z() { return P.z; }, get g() { return P.g; }, gone: false,
   set(x, z) { const old = P.id; P.x = x; P.z = z; P.g.position.set(x, 0, z); },
   remove() { const f = S.farm[P.id]; if (f && CROPS[f[0]]) { gain(CROPS[f[0]].seed, 1); delete S.farm[P.id]; } scene.remove(P.g); const k = FARM_ISL.indexOf(P); if (k >= 0) FARM_ISL.splice(k, 1); } }));
-fixAdd({ id: 'kennel', n: '狗窝', rem: true, r: 1, get x() { return KENNEL.x; }, get z() { return KENNEL.z; }, get g() { return KENNEL.g; },
+fixAdd({ id: 'kennel', n: '宠物窝', rem: true, r: 1, get x() { return KENNEL.x; }, get z() { return KENNEL.z; }, get g() { return KENNEL.g; },
   set(x, z) { KENNEL.x = x; KENNEL.z = z; KENNEL.g.position.set(x, 0, z); if (KENNEL.o) removeObstacle(KENNEL.o); KENNEL.o = addBox(x, z, .9, .8, {}); },
   remove() { scene.remove(KENNEL.g); if (KENNEL.o) { removeObstacle(KENNEL.o); KENNEL.o = null; } KENNEL.x = HOME.x + 3; KENNEL.z = HOME.z + 5; } });
 fixAdd({ id: 'pot', n: '锅炉', rem: false, r: 1, get x() { return ISL_POT.x; }, get z() { return ISL_POT.z; }, get g() { return ISL_POT.g; },
@@ -8513,6 +8487,8 @@ const GUIDE = [
     ['tdTrk', '今日目标', '点任务栏打开任务书 → 今日目标：每天三个小目标，做完就领奖，三个都领了开每日宝箱；任务栏亮红点 = 有东西可以领'],
     ['bQuest', '任务', '每日、每周任务和成就，连续登录奖励也在这里'],
     ['bInspect', '检视', '站着不动点一下，把手里的武器拿出来展示一圈（电脑：Y）'],
+    ['bPet', '宠物', '血条旁边的狗头 / 爪子：带宠物出门、孵幼崽和蛋、升级进化、给它装备（电脑：O）'],
+    ['bRide', '骑乘', '王者阶段的宠物跟着你时出现：点一下骑上去，再点下来（电脑：9）'],
     ['bHub', '活动', '签到、周王、赛季、无尽尸潮'],
     ['bMall', '商城', '补给抽奖、赛季手册、晶石']]]
 ];
@@ -21649,7 +21625,7 @@ const KEYB = [   // [key code, cap shown, button id (or a list: the first one sh
   ['KeyN', 'N', 'bHub', T2('活动', 'Events')],
   ['KeyP', 'P', 'bMall', T2('商城', 'Shop')],
   ['KeyL', 'L', 'storyTrk', T2('任务书（主线 / 委托 / 区域挑战）', 'Task book')],
-  ['KeyO', 'O', 'bPet', T2('狗狗', 'Dogs')],
+  ['KeyO', 'O', 'bPet', T2('宠物', 'Pets')],
   ['KeyT', 'T', 'bComp', T2('同伴', 'Companions')],
   ['KeyE', 'E', KE_LIST, T2('互动：走到东西旁边才有（码头、储物柜、工作台、锅炉、商人、副本机关……），屏幕下方会提示 E 现在做什么', 'Interact: only next to something (pier, storage, workbench, stove, trader, dungeon switch …); the hint at the bottom says what E does now')]
 ];
@@ -32306,6 +32282,351 @@ try {
 } catch (e) { console.warn('fauna bestiary', e); }
 // a flying animal that dies falls to the ground instead of hanging in the air
 animalUpdate = (o => function (a, dt) { if (a && a.dead && SPEC[a.animal] && SPEC[a.animal].fly && a.pos.y > 0) { a.pos.y = Math.max(0, a.pos.y - dt * 7); } return o.apply(this, arguments); })(animalUpdate);
+/* ============ 宠物 2.0 (owner 30 Nov: 宠物也能养成) ============
+   Owner's answers: every land has 1-2 kinds you can tame; you get them as a 幼崽 / 蛋 that wild animals of that kind sometimes
+   drop, hatched / raised in the island's 宠物窝; raising = level + XP, growth stages with evolution, skills, pet gear;
+   uses = fights with you, passive bonus, each kind has its own damage trick; at the last stage EVERY pet can be ridden.
+     tameable  灰港 沙蟹 · 枯木林 鹿 灰狼 · 流沙原 骆驼 巨蝎 · 腐沼 鳄鱼 · 寒霜岭 雪狼 雪豹 · 铁锈城 野猫 · 赤岩谷 岩羊 秃鹫 ·
+               熔火原 火蜥蜴 · 暗影原 乌鸦 吸血蝠 · 余烬之心 变异兽 (+ the old dogs: still tamed from a puppy, same growth now)
+     stages    幼年 (small, ×.6) → Lv.10 + materials → 成年 (×1) → Lv.25 + materials → 王者 (big, ×1.4, gold aura, rideable)
+     level     XP from every kill near it while it follows you (6 + 2×monster level, elite ×3, boss ×10; need 20×L^1.35) (not in the abyss / PvP), level never above yours (max 60)
+     gear      项圈 (damage) / 护甲 (life, less damage taken) / 鞍 (riding speed, more XP) — three grades each, workbench 合成
+   Old pets keep their strength: on load a pet without a level gets your level (puppies stay 幼年, grown dogs 成年).
+   petMax / petDmg in n_food.js are consts: they call pet2Max / pet2Dmg below (function declarations, so they exist early). */
+const PT = { cur: null, pick: null, hatchPick: false, ride: null, seat: 1, rideK: 0 };
+const PT_MAXLV = 60, PT_CAP_HATCH = 2;
+// kind: land, hp / dmg mults, bite gap, egg?, skill [name, text], passive [stat key, value at 成年, text]
+const PTK = {
+  dog:    { t: 1, hp: 1, dm: 1, cd: .95, sk: ['忠犬扑咬', '10% 机会暴击，咬一口两倍伤害'], ps: ['regen', 1.5, '生命回复 +{v}/秒'] },
+  crab:   { t: 1, egg: 1, hp: 1.25, dm: .8, cd: 1, sk: ['铁钳', '25% 机会夹住怪物，让它 2 秒走不快'], ps: ['def', .03, '受到伤害 −{p}'] },
+  deer:   { t: 2, hp: .9, dm: .6, cd: .9, sk: ['鹿鸣疗愈', '战斗中每 15 秒给你回 5% 生命'], ps: ['spd', .04, '移动速度 +{p}'] },
+  wolf:   { t: 2, hp: .9, dm: 1.15, cd: .85, sk: ['狼性', '咬生命低于一半的怪物伤害 +40%'], ps: ['crit', .03, '暴击率 +{p}'] },
+  camel:  { t: 3, hp: 1.45, dm: .85, cd: 1.1, sk: ['后踢', '25% 机会把怪物踢飞，这一下伤害 +30%'], ps: ['sta', 20, '体力上限 +{v}'] },
+  scorp:  { t: 3, egg: 1, hp: 1, dm: 1, cd: 1, sk: ['毒刺', '每一下都让怪物中毒，3 秒里再掉 45% 的伤害'], ps: ['dmg', .03, '伤害 +{p}'] },
+  croc:   { t: 4, egg: 1, hp: 1.45, dm: 1.1, cd: 1.15, sk: ['死亡翻滚', '每第 4 口是翻滚撕咬，三倍伤害'], ps: ['hpPct', .05, '生命上限 +{p}'] },
+  swolf:  { t: 5, hp: 1, dm: 1.1, cd: .85, sk: ['冰牙', '每一口都冻住怪物 1.5 秒（走不快）'], ps: ['def', .04, '受到伤害 −{p}'] },
+  sleop:  { t: 5, hp: .9, dm: 1.25, cd: .9, sk: ['扑杀', '扑向新的目标时第一口 2.5 倍伤害'], ps: ['crit', .04, '暴击率 +{p}'] },
+  cat:    { t: 6, hp: .75, dm: .9, cd: .7, sk: ['连爪', '30% 机会多抓一下（60% 伤害）'], ps: ['critDmg', .08, '暴击伤害 +{p}'] },
+  goat:   { t: 7, hp: 1.15, dm: .9, cd: 1, sk: ['冲撞', '用角把怪物远远顶开'], ps: ['hp', 40, '生命上限 +{v}'] },
+  vult:   { t: 7, egg: 1, fly: 1, hp: .8, dm: 1, cd: .95, sk: ['猎首', '啄精英和首领伤害 +35%'], ps: ['coin', .05, '余烬币 +{p}'] },
+  salam:  { t: 8, egg: 1, hp: 1.2, dm: 1, cd: 1, sk: ['烈焰', '咬到的怪物烧 3 秒，再掉 60% 的伤害'], ps: ['dmg', .04, '伤害 +{p}'] },
+  crow:   { t: 9, egg: 1, fly: 1, hp: .65, dm: .8, cd: .75, sk: ['标记', '被它啄过的怪物 4 秒里受到你的伤害 +15%'], ps: ['xp', .06, '经验 +{p}'] },
+  bat:    { t: 9, fly: 1, hp: .7, dm: .85, cd: .8, sk: ['吸血', '每一口给自己回 30%、给你回 5% 伤害的生命'], ps: ['regen', 2, '生命回复 +{v}/秒'] },
+  mutant: { t: 10, hp: 1.5, dm: 1.3, cd: 1.05, sk: ['狂暴', '15% 机会狂暴一击：2.5 倍伤害，还砸到旁边 2 米的怪物'], ps: ['dmg', .06, '伤害 +{p}'] }
+};
+const PT_STG = ['幼年', '成年', '王者'], PT_STM = [.6, 1, 1.4], PT_PSM = [.5, 1, 1.6];
+const ptKind = p => (p && PTK[p.k]) ? p.k : 'dog';
+const ptName = k => k === 'dog' ? '狗' : (SPEC[k] && SPEC[k].n) || k;
+const ptNeed = L => Math.round(20 * Math.pow(L, 1.35));
+// pet gear: [slot, grade, name, value]
+const PG = {
+  pg_c1: ['c', 1, '皮项圈', .12], pg_c2: ['c', 2, '钢钉项圈', .25], pg_c3: ['c', 3, '晶能项圈', .4],
+  pg_a1: ['a', 1, '皮护甲', .15], pg_a2: ['a', 2, '钢片护甲', .3], pg_a3: ['a', 3, '首领战甲', .5],
+  pg_s1: ['s', 1, '皮鞍', .06], pg_s2: ['s', 2, '钢架鞍', .12], pg_s3: ['s', 3, '王者鞍', .2]
+};
+const PG_SLOT = { c: '项圈', a: '护甲', s: '鞍' };
+const pgOf = (p, s) => { const k = p && p.eq && p.eq[s]; return k && PG[k] ? PG[k] : null; };
+const pgV = (p, s) => { const g = pgOf(p, s); return g ? g[3] : 0; };
+function pgTxt(k) { const g = PG[k]; if (!g) return ''; const v = Math.round(g[3] * 100);
+  return g[0] === 'c' ? '宠物伤害 +' + v + '%' : g[0] === 'a' ? '宠物生命 +' + v + '%，受到伤害 −' + Math.round(g[3] * 60) + '%' : '骑乘速度 +' + v + '%，宠物经验 +' + Math.round(g[3] * 150) + '%'; }
+// stats (petMax / petDmg in n_food.js call these)
+function ptLv(p) { return Math.max(1, Math.min(PT_MAXLV, p && p.lv != null ? p.lv : S.level || 1)); }
+function ptStg(p) { return p && p.stg != null ? p.stg : (p && p.pup ? 0 : 1); }
+function pet2Max(p) { const K = PTK[ptKind(p)], L = ptLv(p); return Math.round((90 + 9 * L) * K.hp * PT_STM[ptStg(p)] * (1 + pgV(p, 'a'))); }
+function pet2Dmg(p) { const K = PTK[ptKind(p)], L = ptLv(p); return (9 + 2.3 * L) * K.dm * PT_STM[ptStg(p)] * (1 + pgV(p, 'c')); }
+// a new pet (from a hatch, or a puppy you tamed) starts at Lv.1; old saves are moved over in foodLoad below
+function ptFix(p) { if (!p) return; if (p.lv == null) p.lv = 1; if (p.xp == null) p.xp = 0; if (p.stg == null) p.stg = p.pup ? 0 : 1; if (!p.k) p.k = 'dog'; if (!p.eq) p.eq = {};
+  if (p.k === 'dog') p.pup = p.stg === 0 ? 1 : 0; else p.pup = 0; p.stay = 1; }
+
+/* ---- items: 幼崽 / 蛋 and pet gear ---- */
+for (const k in PTK) { if (k === 'dog') continue; const K = PTK[k], n = ptName(k) + (K.egg ? '蛋' : '幼崽');
+  ITEMS['cub_' + k] = { n, r: 2 + (K.t >= 6 ? 1 : 0) + (K.t >= 9 ? 1 : 0), cat: 'mat', d: (K.egg ? '一枚还温热的' + ptName(k) + '蛋。' : '一只受了惊的' + ptName(k) + '幼崽。') + '带回海岛，在「宠物」里放进宠物窝孵化 / 养大，就有了自己的' + ptName(k) + '。',
+    use: '宠物窝孵化（海岛）', src: '在' + (typeof regionLabel === 'function' ? regionLabel(K.t) : '') + '打野生的' + ptName(k) + '偶尔会掉。' };
+  MAT['cub_' + k] = { n, c: '#ffd27a', r: ITEMS['cub_' + k].r }; }
+for (const k in PG) { const [s, gr, n] = PG[k];
+  ITEMS[k] = { n, r: gr + 1, cat: 'mat', d: '宠物' + PG_SLOT[s] + '：' + pgTxt(k) + '。', use: '在「宠物」里给宠物装上（每只宠物一个' + PG_SLOT[s] + '）', src: '只能在海岛工作台合成（不会掉落）。' };
+  MAT[k] = { n, c: ['#c9955c', '#7fe06a', '#5aa9ff', '#c28bff', '#ffc94a'][gr + 1], r: gr + 1 }; }
+// workbench recipes (a 5th group in 合成)
+try { CRF_G.push('宠物装备');
+  [['pg_c1', { cf_hide: 2, metal: 4 }, 6, 60], ['pg_a1', { cf_hide: 3, cf_rivet: 2 }, 8, 90], ['pg_s1', { cf_hide: 3, cf_beam: 2 }, 10, 90],
+   ['pg_c2', { steel: 1, cf_rivet: 3, cf_hide: 1 }, 18, 180], ['pg_a2', { cf_alloy: 1, cf_hide: 2 }, 20, 200], ['pg_s2', { cf_alloy: 1, cf_beam: 2, cf_hide: 2 }, 22, 200],
+   ['pg_c3', { cf_pcore: 1, cf_hide: 2 }, 32, 300], ['pg_a3', { cf_armor: 2, cf_alloy: 1 }, 34, 300], ['pg_s3', { cf_gear: 1, cf_alloy: 1, cf_hide: 3 }, 36, 300]]
+    .forEach(([o, i, lv, s]) => CRF.push({ id: o, o, on: 1, i, lv, s, g: CRF_G.length - 1, c: 0 }));
+  for (const k in PG) ITEMS[k].src += ' · 海岛工作台合成（Lv.' + crfR(k).lv + '）'; } catch (e) { console.warn('pet gear recipes', e); }
+// models + icons (renderIcons already ran)
+(() => { try {
+  const L = (c, e) => _L(c, e), B = (g, w, h, d, m, x, y, z) => box(w, h, d, m, x, y, z, g);
+  const ring = (g, r, t, m, y, rx) => { const o = new THREE.Mesh(new THREE.TorusGeometry(r, t, 6, 16), m); o.position.y = y || 0; o.rotation.x = rx == null ? Math.PI / 2 : rx; g.add(o); return o; };
+  const GC = ['#a07048', '#9aa6b4', '#c28bff'], GM = [0xa07048, 0x9aa6b4, 0xb88cff];
+  const M = {};
+  for (const k in PG) { const [s, gr] = PG[k], c = GM[gr - 1], gl = gr === 3 ? L(0xd8b0ff, 0x8a3aff) : L(0xd0d8e0);
+    M[k] = s === 'c' ? g => { ring(g, .42, .09, L(c), 0); for (let i = 0; i < 6; i++) { const a = i / 6 * 6.28; B(g, .09, .09, .09, gl, Math.cos(a) * .42, .08, Math.sin(a) * .42); } B(g, .14, .18, .05, L(0xffd27a, 0x664400), 0, -.12, .48); }
+      : s === 'a' ? g => { B(g, .9, .5, .12, L(c), 0, 0, 0); B(g, .7, .08, .14, gl, 0, .12, .02); B(g, .7, .08, .14, gl, 0, -.08, .02); for (const x of [-.5, .5]) { const w = B(g, .3, .4, .1, L(c), x, -.05, -.08); w.rotation.y = x * 1.2; } }
+      : g => { B(g, .8, .14, .6, L(c), 0, 0, 0); B(g, .2, .22, .3, L(c), -.32, .12, 0); B(g, .14, .3, .3, L(c), .34, .14, 0); B(g, .05, .5, .05, gl, -.1, -.3, .32); B(g, .05, .5, .05, gl, -.1, -.3, -.32); B(g, .12, .05, .14, gl, -.1, -.55, .32); B(g, .12, .05, .14, gl, -.1, -.55, -.32); };
+  }
+  for (const k in PTK) { if (k === 'dog') continue;
+    M['cub_' + k] = PTK[k].egg ? g => { const col = SPEC[k].col, e = new THREE.Mesh(new THREE.SphereGeometry(.4, 12, 10), L(lerpHex(col, 0xfff4e0, .55))); e.scale.set(1, 1.3, 1); g.add(e);
+        for (let i = 0; i < 7; i++) { const a = i * 2.4, s = new THREE.Mesh(new THREE.SphereGeometry(.07 + (i % 3) * .02, 6, 5), L(col)); s.position.set(Math.cos(a) * .36, (i / 7 - .5) * .8, Math.sin(a) * .36); g.add(s); }
+        const n = new THREE.Mesh(new THREE.TorusGeometry(.5, .07, 5, 14), L(0xc8a060)); n.rotation.x = Math.PI / 2; n.position.y = -.42; g.add(n); }
+      : g => { const m = animalMesh(k, SPEC[k].col); m.g.scale.setScalar(.6); g.add(m.g); };
+    M['pet_' + k] = g => { const m = animalMesh(k, SPEC[k].col); g.add(m.g); }; }
+  Object.assign(IMODEL, M); if (typeof IMODEL2 !== 'undefined') Object.assign(IMODEL2, M);
+  const c = document.createElement('canvas'); const R = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  R.setPixelRatio(1); if (R.setClearColor) R.setClearColor(0x000000, 0);
+  const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xffd8c0, 0x3a2a48, 1.0));
+  const key = new THREE.DirectionalLight(0xffb888, 1.05); key.position.set(-2, 3, 3); sc.add(key); const fill = new THREE.DirectionalLight(0x9aa0e0, .45); fill.position.set(3, 1, -1); sc.add(fill);
+  const cam = new THREE.PerspectiveCamera(28, 1, .1, 100); R.setSize(160, 160, false);
+  for (const k in M) { const obj = buildItem(k), holder = new THREE.Group(); holder.add(obj); sc.add(holder); holder.rotation.set(.3, k.startsWith('pet_') || k.startsWith('cub_') ? -.9 : -.55, 0); holder.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(holder), ctr = new THREE.Vector3(), size = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(size); holder.position.sub(ctr);
+    const tf = Math.tan(cam.fov * Math.PI / 360), rad = Math.max(size.x, size.y) * .5 * 1.12, dist = rad / tf + size.z * .5;
+    cam.position.set(0, 0, dist); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix(); R.render(sc, cam); ICON_URL[k] = R.domElement.toDataURL('image/png'); sc.remove(holder); }
+  try { R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); } catch (e) { }
+} catch (e) { } })();
+lootMesh = (o => function (type) { if (typeof type === 'string' && (type.startsWith('cub_') || PG[type])) { const g = new THREE.Group(); try { const m = buildItem(type); m.scale.setScalar(.55); g.add(m); } catch (e) { } return g; } return o.apply(this, arguments); })(lootMesh);
+const ptIc = k => ICON_URL[k] ? '<img src="' + ICON_URL[k] + '" alt="">' : (typeof svgIcon === 'function' ? svgIcon(k) : '');
+
+/* ---- wild animals of a tameable kind sometimes drop a 幼崽 / 蛋 ---- */
+const PT_DROP = .05;
+animalDie = (o => function (a) { o(a); try { const k = a && a.animal; if (!k || k === 'dog' || !PTK[k] || a.pet) return; if (typeof ABY !== 'undefined' && ABY.on) return;
+    const ch = PT_DROP * (SPEC[k].pack ? .7 : 1) * (k === 'mutant' ? .6 : 1); if (Math.random() >= ch) return;
+    spawnLoot('cub_' + k, a.pos.x, a.pos.z, 1); burst(a.pos.x, 1, a.pos.z, 0xffd27a, 10, 3);
+    if (!S.ptTold) { S.ptTold = 1; banner('掉了一个' + ITEMS['cub_' + k].n + '！', '捡起来带回海岛，在「宠物」里放进宠物窝', 3.6); } } catch (e) { } })(animalDie);
+
+/* ---- hatching in the island's 宠物窝 (real time, keeps going while you're away) ---- */
+S.phatch = [];
+const ptHatchMs = k => (3 + PTK[k].t * 1.5) * 60000;
+function ptHatchPut(k) { if (!S.isl) { feed('回海岛才能放进宠物窝', '#ff9b8a'); return; } if (S.phatch.length >= PT_CAP_HATCH) { feed('宠物窝两个位置都在用', '#ff9b8a'); return; }
+  if (matHave('cub_' + k) < 1) return; matAdd('cub_' + k, -1); S.phatch.push({ k, t0: Date.now(), d: ptHatchMs(k) }); try { sfx.build(); } catch (e) { }
+  feed(ITEMS['cub_' + k].n + ' 放进宠物窝了，' + Math.round(ptHatchMs(k) / 60000) + ' 分钟后' + (PTK[k].egg ? '孵出来' : '养好'), '#ffd27a'); saveGame(); }
+function ptHatchTake(i) { const h = S.phatch[i]; if (!h || Date.now() < h.t0 + h.d) return; if (S.pets.length >= pcap()) { feed('宠物窝满了（' + pcap() + ' 只），先扩建或放生一只', '#ff9b8a'); return; }
+  S.phatch.splice(i, 1); const p = { id: 'p' + Date.now().toString(36), n: ptName(h.k) + (S.pets.filter(q => q.k === h.k).length + 1), k: h.k, lv: 1, xp: 0, stg: 0, eq: {}, pup: 0, age: 0, hp: 1, mode: 'home', col: SPEC[h.k].col };
+  ptFix(p); p.hp = petMax(p); S.pets.push(p); try { sfx.build(); burst(KENNEL.x, 1.2, KENNEL.z, 0xffd27a, 16, 4); } catch (e) { }
+  banner('欢迎新伙伴：' + p.n, '幼年' + ptName(h.k) + ' · 在「宠物」里叫它跟你走，一起打怪升级', 3.6); petHud(true); saveGame(); }
+setInterval(() => { try { if (!S.started) return; for (const h of S.phatch) if (!h.told && Date.now() >= h.t0 + h.d) { h.told = 1; feed('宠物窝里的' + ITEMS['cub_' + h.k].n + (PTK[h.k].egg ? '孵出来了' : '养好了') + ' · 回海岛在「宠物」里领', '#ffd27a'); }
+  if ($('pets') && $('pets').classList.contains('show') && S.phatch.length) ptPaintHatch(); } catch (e) { } }, 1000);
+
+/* ---- XP, level, evolution ---- */
+function ptFollowP() { for (const p of S.pets) if (p.mode === 'follow') { const P = PETS.get(p.id); if (P && !P.fake) return P; } return null; }
+function ptGainXp(p, n) { if (!p || !(n > 0)) return; ptFix(p); n *= 1 + pgV(p, 's') * 1.5; if (p.lv >= PT_MAXLV || p.lv >= S.level) { p.xp = Math.min(p.xp + n, ptNeed(p.lv)); return; }
+  p.xp += n; let up = 0; while (p.xp >= ptNeed(p.lv) && p.lv < Math.min(PT_MAXLV, S.level)) { p.xp -= ptNeed(p.lv); p.lv++; up++; }
+  if (up) { const mx = petMax(p); p.hp = mx; feed(p.n + ' 升到 Lv.' + p.lv + (ptEvoReady(p) ? ' · 可以进化了！' : ''), '#ffd27a'); const P = PETS.get(p.id); if (P) burst(P.pos.x, 1.2, P.pos.z, 0xffd27a, 10, 3); P && (P.relabel = 1); petHud(true); } }
+killZombie = (o => function (z) { const was = z && !z.dead; o.apply(this, arguments);
+  try { if (!was || !z.dead || z.pet || z.pvp || z.mirror || (typeof ABY !== 'undefined' && ABY.on) || (typeof pvpIn === 'function' && pvpIn())) return; const P = ptFollowP(); if (!P) return;
+    if (Math.hypot(P.pos.x - z.pos.x, P.pos.z - z.pos.z) > 30) return;
+    ptGainXp(P.p, (6 + 2 * (z.lv || 1)) * (z.boss ? 10 : z.elite ? 3 : z.animal ? .5 : 1)); } catch (e) { } })(killZombie);
+const ptEvoLv = s => s === 0 ? 10 : 25;
+function ptEvoCost(p) { const t = PTK[ptKind(p)].t, s = ptStg(p); return s === 0 ? { ['zs' + t]: 8, coin: 400 + 100 * t } : { ['zs' + t]: 20, heart: 1, coin: 1500 + 300 * t }; }
+function ptEvoReady(p) { return ptStg(p) < 2 && ptLv(p) >= ptEvoLv(ptStg(p)); }
+function ptEvoCan(p) { if (!ptEvoReady(p)) return false; const c = ptEvoCost(p); for (const k in c) if (k === 'coin' ? S.coin < c[k] : matHave(k) < c[k]) return false; return true; }
+function ptEvolve(p) { if (!ptEvoCan(p)) return; const c = ptEvoCost(p); for (const k in c) { if (k === 'coin') S.coin -= c[k]; else matAdd(k, -c[k]); }
+  p.stg = ptStg(p) + 1; ptFix(p); p.hp = petMax(p); petDespawn(p.id); try { sfx.build(); } catch (e) { }
+  banner(p.n + ' 进化成' + PT_STG[p.stg] + '！', p.stg === 2 ? '变得又大又强，现在可以骑了' : '长大了，咬得更狠了', 3.6); refreshHud(); petHud(true); saveGame(); }
+
+/* ---- each kind's own damage trick (pet bites go through hurtZombie while PT.cur is set) ---- */
+hurtZombie = (o => function (z, d, dx, dz) {
+  try { const P = PT.cur; if (z && !z.dead && P && !PT.inner) { const p = P.p, k = ptKind(p); P.hitAt = S.t; P.bites = (P.bites || 0) + 1; let m = 1, kb = 1;
+      if (k === 'wolf' && z.hp < z.max * .5) m = 1.4;
+      else if (k === 'camel' && Math.random() < .25) { m = 1.3; kb = 4; }
+      else if (k === 'croc' && P.bites % 4 === 0) { m = 3; burst(z.pos.x, 1, z.pos.z, 0x6a9a4a, 8, 4); }
+      else if (k === 'sleop' && P.lastT !== z) { m = 2.5; burst(z.pos.x, 1.2, z.pos.z, 0xffffff, 6, 4); }
+      else if (k === 'vult' && (z.boss || z.elite)) m = 1.35;
+      else if (k === 'goat') kb = 3.5;
+      else if (k === 'mutant' && Math.random() < .15) { m = 2.5; const D = d * 1.2; PT.inner = 1; try { for (const y of zombies) if (y !== z && !y.dead && !y.pet && Math.hypot(y.pos.x - z.pos.x, y.pos.z - z.pos.z) < 2) o(y, D, 0, 0); } finally { PT.inner = 0; } fxRing && fxRing(z.pos.x, z.pos.z, .4, 2.2, .4, 0xff5a3a, .7); }
+      P.lastT = z; d *= m; dx *= kb; dz *= kb;
+      if (k === 'crab' && Math.random() < .25) z.slowT = 2;
+      if (k === 'swolf') { z.slowT = 1.5; burst(z.pos.x, 1, z.pos.z, 0xbfe8ff, 3, 2); }
+      const dot = (share, n, col) => { const per = d * share / n; for (let i = 1; i <= n; i++) setTimeout(() => { try { if (!z.dead) { PT.inner = 1; o(z, per, 0, 0); PT.inner = 0; burst(z.pos.x, 1, z.pos.z, col, 2, 1.5); } } catch (e) { PT.inner = 0; } }, i * 1000); };
+      if (k === 'scorp') dot(.45, 3, 0x7aff5a); if (k === 'salam') dot(.6, 3, 0xff7a2a);
+      if (k === 'crow') z.crowT = S.t + 4;
+      if (k === 'bat') { p.hp = Math.min(petMax(p), p.hp + d * .3); if (!S.dead) S.hp = Math.min(S.maxHp, S.hp + d * .05); }
+      if (k === 'cat' && Math.random() < .3) { const d2 = d * .6; setTimeout(() => { try { if (!z.dead) { PT.inner = 1; o(z, d2, 0, 0); PT.inner = 0; } } catch (e) { PT.inner = 0; } }, 180); }
+    } else if (z && !PT.cur && z.crowT > S.t) d *= 1.15; } catch (e) { }
+  return o.call(this, z, d, dx, dz); })(hurtZombie);
+
+/* ---- the pet in the world: model by kind and stage, label with the level, fliers hover, riding ---- */
+const PAW_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="15.5" rx="4.6" ry="3.8" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="6.2" cy="10" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="9.8" cy="6.6" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="14.2" cy="6.6" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="17.8" cy="10" r="1.8" fill="none" stroke="#fff" stroke-width="1.4"/></svg>';
+function ptScale(p) { const k = ptKind(p), s = ptStg(p); if (k === 'dog') return [.55, .85, 1.25][s]; const th = (SPEC[k] && SPEC[k].th) || 1.4; return [.6, 1, Math.max(1.35, 1.25 / (th * .8))][s]; }
+// the height of the pet's back = top of its biggest body block (the torso), not the head / antlers / wings
+function ptBack(P) { let best = null, bv = 0; const hd = P.h.head;
+  (P.h.b || P.g).traverse(o => { if (!o.isMesh || !o.geometry) return; for (let q = o; q; q = q.parent) if (q === hd) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld), v = new THREE.Vector3(); b.getSize(v); const vol = v.x * v.y * v.z; if (vol > bv) { bv = vol; best = b; } });
+  return Math.max(.3, best ? best.max.y - P.g.position.y : .8); }
+petSpawn = (o => function (p) { let P = PETS.get(p.id); if (P) return P; ptFix(p); const k = ptKind(p);
+  if (k === 'dog') { P = o(p); if (!P || P.fake) return P;
+    for (let i = P.g.children.length - 1; i >= 0; i--) { const c = P.g.children[i]; if (c.isSprite) P.g.remove(c); } }
+  else { if (S.dun && typeof PVP_ID !== 'undefined' && DUN.id === PVP_ID) return o(p);
+    const m = animalMesh(k, p.col || SPEC[k].col); blob(.5, m.g); scene.add(m.g);
+    P = { p, h: m, g: m.g, pos: m.g.position, face: player.face, cd: 0, hurtCd: 0, barkT: 3 };
+    const a = player.face + Math.PI + rand(-.6, .6); P.pos.set(player.pos.x + Math.sin(a) * 2.5, 0, player.pos.z + Math.cos(a) * 2.5); PETS.set(p.id, P); }
+  try { const sc = ptScale(p); P.g.scale.setScalar(sc); P.g.updateMatrixWorld(true);
+    P.top = ptBack(P);
+    if (ptStg(p) === 2 && P.top < 1.05) { const f = Math.min(2.4, 1.05 / P.top); P.g.scale.setScalar(sc * f); P.g.updateMatrixWorld(true); P.top = ptBack(P); }
+    const stg = ptStg(p), lab = labelSprite(p.n + ' Lv.' + ptLv(p), stg === 2 ? '#ffd27a' : '#9fe8ff', .8); const sc2 = P.g.scale.x; lab.position.set(0, P.top / sc2 + .7, 0); lab.scale.multiplyScalar(1 / sc2); P.g.add(lab); P.lab = lab;
+    if (stg === 2) { const r = new THREE.Mesh(new THREE.RingGeometry(.55, .8, 24), new THREE.MeshBasicMaterial({ color: 0xffc94a, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      r.rotation.x = -Math.PI / 2; r.position.y = .04; r.scale.setScalar(1 / P.g.scale.x * Math.max(1, P.top)); P.g.add(r); P.aura = r; }
+  } catch (e) { P.top = P.top || .8; }
+  return P; })(petSpawn);
+// the pet's own fight logic runs with PT.cur set (so its bites use the kind's trick) and its own bite gap; gear armour softens hits
+petUpdate = (o => function (P, dt) { if (!P || P.fake) return o.apply(this, arguments); const p = P.p; ptFix(p);
+  if (PT.ride === p.id) { ptRideFollow(P, dt); return; }
+  const k = ptKind(p), K = PTK[k], hp0 = p.hp, cd0 = P.cd; PT.cur = P;
+  try { o.apply(this, arguments); } finally { PT.cur = null; }
+  try { if (P.cd > cd0 + .5) P.cd = P.cd * K.cd / .95;
+    if (p.hp < hp0 && p.mode !== 'home' && PETS.has(p.id)) p.hp = Math.min(petMax(p), p.hp + (hp0 - p.hp) * pgV(p, 'a') * .6);
+    if (k === 'deer' && p.mode === 'follow' && !S.dead && S.t - (P.hitAt || -99) < 4 && S.t - (P.heal || -99) > 15) { P.heal = S.t; S.hp = Math.min(S.maxHp, S.hp + S.maxHp * .05); burst(player.pos.x, 1.4, player.pos.z, 0x9aff9a, 10, 3); feed(p.n + ' 鹿鸣 · 回复生命', '#9aff9a'); }
+    if (P.aura) { P.aura.rotation.z += dt * .8; P.aura.material.opacity = .4 + Math.sin(S.t * 3) * .15; }
+    if (P.relabel) { P.relabel = 0; petDespawn(p.id); }
+  } catch (e) { } })(petUpdate);
+// fliers hover (and swoop when they bite); this runs after the ground-height wrappers set pos.y
+petsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { for (const [, P] of PETS) { if (P.fake || !P.p) continue; const k = ptKind(P.p); if (!PTK[k].fly) continue;
+      const sw = S.t - (P.hitAt || -99) < .5, want = PT.ride === P.p.id ? 1.1 : sw ? .7 : (SPEC[k].fly || 3) * .55 * Math.min(1.2, ptScale(P.p));
+      P.fy = (P.fy == null ? want : P.fy) + (want - (P.fy == null ? want : P.fy)) * Math.min(1, dt * 4);
+      const gy = S.isl ? (typeof terH === 'function' ? terH(P.pos.x, P.pos.z) : 0) : (typeof hillH === 'function' ? hillH(P.pos.x, P.pos.z) : 0); P.pos.y = gy + P.fy; } } catch (e) { }
+  return r; })(petsTick);
+// passive bonus of the pet following you (×.5 幼年, ×1 成年, ×1.6 王者)
+function ptPassive(k) { try { if (!S.started) return 0; const P = ptFollowP(); if (!P) return 0; const K = PTK[ptKind(P.p)]; return K.ps[0] === k ? K.ps[1] * PT_PSM[ptStg(P.p)] : 0; } catch (e) { return 0; } }
+skSt = (o => function (k) { return o(k) + ptPassive(k); })(skSt);
+const ptPsTxt = (K, s) => { const v = K.ps[1] * PT_PSM[s]; return K.ps[2].replace('{v}', Math.round(v * 10) / 10).replace('{p}', Math.round(v * 1000) / 10 + '%'); };
+
+/* ---- riding (王者 only) ---- */
+const RIDE_BASE = .35;
+function ptRideOk(p) { return p && ptStg(p) === 2 && p.mode === 'follow'; }
+function ptRideWhy() { if (S.dead) return '倒下了'; if (S.dun) return '副本里不能骑'; if (S.boat) return '在船上'; if ((typeof SW !== 'undefined' && SW.b) || (typeof SWN !== 'undefined' && SWN.on)) return '在水里';
+  if (S.up || S.fall || S.climbA || (S.fl | 0)) return '在楼上 / 爬梯'; if (document.body.classList.contains('bOpen') || (typeof GV !== 'undefined' && GV.on)) return '在建造';
+  if ((typeof WFLY !== 'undefined' && WFLY.on) || (typeof JSW !== 'undefined' && JSW.on)) return '正在飞'; if (typeof pvpIn === 'function' && pvpIn()) return '竞技场里不能骑'; return ''; }
+function ptRideToggle() { if (PT.ride) { ptRideOff(true); return; } const P = ptFollowP(); if (!P || !ptRideOk(P.p)) { feed('只有王者阶段、跟着你的宠物才能骑', '#ff9b8a'); return; }
+  const w = ptRideWhy(); if (w) { feed('现在不能骑：' + w, '#ff9b8a'); return; }
+  PT.ride = P.p.id; PT.seat = P.top || 1; PT.rideK = 0; try { sfx.pick(); } catch (e) { } animalVoice({ pos: P.pos, animal: ptKind(P.p) === 'dog' ? 'dog' : ptKind(P.p), pet: 'dog' }, 'idle'); feed('骑上了 ' + P.p.n, '#ffd27a'); ptRideBtn(); }
+function ptRideOff(say) { if (!PT.ride) return; const P = PETS.get(PT.ride); PT.ride = null; try { pm.legL.rotation.set(0, 0, 0); pm.legR.rotation.set(0, 0, 0); } catch (e) { }
+  if (P) { const a = player.face + Math.PI / 2; P.pos.x = player.pos.x + Math.sin(a) * 1.4; P.pos.z = player.pos.z + Math.cos(a) * 1.4; } if (say) feed('下来了', '#9fe8ff'); ptRideBtn(); }
+function ptRideFollow(P, dt) { const ox = P.pos.x, oz = P.pos.z; P.pos.x = player.pos.x; P.pos.z = player.pos.z; P.face = player.face; P.g.rotation.y = P.face;
+  const mv = Math.hypot(P.pos.x - ox, P.pos.z - oz) / Math.max(dt, 1e-4); P.mv = mv; animalAnim(P.h, mv, dt, false); if (P.lab) P.lab.visible = false; }
+swimMul = (o => function () { const v = o.apply(this, arguments); if (!PT.ride) return v; const P = PETS.get(PT.ride); return v * (1 + RIDE_BASE + (P ? pgV(P.p, 's') : 0)); })(swimMul);
+if (typeof wrunCan === 'function') wrunCan = (o => function () { return PT.ride ? false : o.apply(this, arguments); })(wrunCan);
+if (typeof jswMode === 'function') jswMode = (o => function () { return PT.ride ? '' : o.apply(this, arguments); })(jswMode);
+playerStep = (o => function () { if (PT.ride) return; return o.apply(this, arguments); })(playerStep);
+rollGo = (o => function () { if (PT.ride) ptRideOff(false); return o.apply(this, arguments); })(rollGo);
+terOff = (o => function () { const v = o.apply(this, arguments); return PT.ride && S.isl ? v + PT.rideK * ptSeatOff() : v; })(terOff);
+const ptSeatOff = () => { const P = PETS.get(PT.ride); const fl = P && PTK[ptKind(P.p)].fly ? (P.fy || 0) : 0; return Math.max(.1, PT.seat - .78) + fl; };
+skinFxTick = (o => function (dt) { o(dt); try {
+    if (PT.ride) { const P = PETS.get(PT.ride); if (!P || !ptRideOk(P.p) || ptRideWhy()) { ptRideOff(false); return; }
+      PT.rideK = Math.min(1, PT.rideK + dt * 5); if (P.lab) P.lab.visible = false;
+      if (!S.isl && pm && pm.g) pm.g.position.y = ((typeof playerY === 'function' && playerY()) || (typeof hillGy === 'function' ? hillGy() : 0)) + ptSeatOff() * PT.rideK;
+      pm.legL.rotation.set(-.3, 0, -.5); pm.legR.rotation.set(-.3, 0, .5); if (pm.legL.position) { pm.legL.position.z = 0; pm.legR.position.z = 0; }
+    } else if (PT.rideK > 0) { PT.rideK = 0; }
+  } catch (e) { } })(skinFxTick);
+// the ride button sits in the bag row (next to 检视), only when a 王者 pet follows you
+const RIDE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13c2-3 5-4 8-4s6 1 8 4l-1.5 2H5.5z" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 15v4M16 15v4M9 9.5c.5-2 1.6-3 3-3s2.5 1 3 3" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>';
+function ptRideBtn() { try { let b = $('bRide'); const q = $('qbag'); if (!b && q) { b = document.createElement('button'); b.id = 'bRide'; b.className = 'bagbtn'; b.setAttribute('aria-label', '骑乘');
+      b.addEventListener('click', () => { if (!S.started || S.paused) return; audioInit(); ptRideToggle(); }); const ins = $('bInspect'); if (ins && ins.parentNode === q) q.insertBefore(b, ins.nextSibling); else q.insertBefore(b, q.firstChild); }
+    if (!b) return; const P = ptFollowP(), show = !!(P && ptRideOk(P.p)) || !!PT.ride; b.style.display = show ? '' : 'none';
+    const t = PT.ride ? '下来' : '骑乘'; if (b._t !== t) { b._t = t; b.innerHTML = RIDE_SVG + '<span>' + t + '</span>'; b.classList.toggle('on', !!PT.ride); } } catch (e) { } }
+setInterval(ptRideBtn, 500);
+try { KEYB.push(['Digit9', '9', 'bRide', T2('骑乘 / 下来（王者宠物）', 'Ride / get off (king pet)')]); if (typeof PC_KEYS !== 'undefined') PC_KEYS.push(['9', '骑乘 / 下来（王者宠物）']); } catch (e) { }
+
+/* ---- HUD chip: the following pet's icon + name + level ---- */
+petHud = (o => function (force) { const b = $('bPet'); if (!b) return o.apply(this, arguments); const f = S.pets.find(p => p.mode === 'follow');
+  const key = S.pets.length + '|' + (f ? f.n + ptLv(f) + ptKind(f) + Math.round(f.hp / petMax(f) * 20) : ''); if (!force && key === _ptKey) return; _ptKey = key;
+  b.style.display = S.pets.length ? 'flex' : 'none'; b.setAttribute('aria-label', '宠物');
+  b.innerHTML = (f && ptKind(f) !== 'dog' ? PAW_SVG : DOG_SVG) + '<span>' + (f ? f.n + ' Lv.' + ptLv(f) : '宠物 ×' + S.pets.length) + '</span>' + (f ? '<u><i style="width:' + Math.round(f.hp / petMax(f) * 100) + '%"></i></u>' : ''); })(petHud);
+tameAct = (o => function () { const n0 = S.pets.length; o.apply(this, arguments); try { if (S.pets.length > n0) { const p = S.pets[S.pets.length - 1]; p.lv = 1; p.xp = 0; p.stg = 0; p.k = 'dog'; ptFix(p); p.hp = petMax(p); const P = PETS.get(p.id); if (P) { const x = P.pos.x, z = P.pos.z; petDespawn(p.id); petSpawn(p).pos.set(x, 0, z); } } } catch (e) { } })(tameAct);
+
+/* ---- the 宠物 window ---- */
+function ptPaintHatch() { const box = $('ptHatch'); if (!box) return; box.innerHTML = '';
+  for (let i = 0; i < PT_CAP_HATCH; i++) { const h = S.phatch[i], d = document.createElement('div'); d.className = 'pthslot' + (h ? '' : ' empty');
+    if (!h) { d.innerHTML = '<span class="pthe">空位 · 下面选一个幼崽 / 蛋放进来</span>'; box.appendChild(d); continue; }
+    const left = Math.max(0, h.t0 + h.d - Date.now()), pr = Math.min(1, 1 - left / h.d);
+    d.innerHTML = '<span class="pti">' + ptIc('cub_' + h.k) + '</span><div class="ptm"><b>' + ITEMS['cub_' + h.k].n + '</b><i class="ptbar"><u style="width:' + (pr * 100).toFixed(1) + '%"></u></i><small>' + (left > 0 ? '还要 ' + crfTime(left / 1000) : (PTK[h.k].egg ? '孵出来了！' : '养好了！')) + '</small></div>';
+    if (!left) { const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '领取'; b.disabled = !S.isl; b.addEventListener('click', () => { ptHatchTake(i); renderPets(); }); d.appendChild(b); }
+    box.appendChild(d); } }
+function ptCost(c) { return Object.keys(c).map(k => k === 'coin' ? '<span class="' + (S.coin >= c[k] ? '' : 'no') + '">' + c[k] + ' 币</span>' : '<span class="' + (matHave(k) >= c[k] ? '' : 'no') + '">' + mkName(k) + ' ' + matHave(k) + '/' + c[k] + '</span>').join(''); }
+function renderPets() {
+  const box = $('petList'); if (!box) return; box.innerHTML = ''; S.pets.forEach(ptFix);
+  const note = document.createElement('div'); note.className = 'snote'; note.textContent = '同一时间带 1 只宠物出门，它跟你一起打怪、给你加成。打怪就能升级，到 Lv.10 / Lv.25 用材料进化，王者阶段可以骑。野外的动物偶尔会掉幼崽或蛋，带回海岛放进宠物窝。'; box.appendChild(note);
+  // kennel size
+  { const r = shopRow('宠物窝 ' + S.pets.length + ' / ' + pcap(), pcap() >= 8 ? '已经扩建到最大' : '扩建 +1 个位置：' + (1500 * (pcap() - 3)) + ' 余烬币 或 120 晶石', '#ffd27a');
+    if (pcap() < 8) { const b1 = document.createElement('button'); b1.className = 'sbtn'; b1.textContent = (1500 * (pcap() - 3)) + ' 币'; b1.disabled = S.coin < 1500 * (pcap() - 3); b1.addEventListener('click', () => { const c = 1500 * (pcap() - 3); if (S.coin < c) return; S.coin -= c; S.pcap = pcap() + 1; sfx.build(); renderPets(); saveGame(); refreshHud(); }); r.appendChild(b1);
+      const b2 = document.createElement('button'); b2.className = 'sbtn ghostb'; b2.textContent = '120 晶石'; b2.disabled = (S.gem || 0) < 120; b2.addEventListener('click', () => { if ((S.gem || 0) < 120) return; S.gem -= 120; S.pcap = pcap() + 1; sfx.build(); renderPets(); saveGame(); }); r.appendChild(b2); }
+    r.classList.add('petcap'); box.appendChild(r); }
+  // hatching
+  { const h = document.createElement('div'); h.className = 'ptgh'; h.textContent = '孵化 · 养幼崽' + (S.isl ? '' : '（回海岛才能放进去 / 领取）'); box.appendChild(h);
+    const hs = document.createElement('div'); hs.id = 'ptHatch'; box.appendChild(hs); ptPaintHatch();
+    const cubs = Object.keys(PTK).filter(k => k !== 'dog' && matHave('cub_' + k) > 0);
+    if (cubs.length) { const w = document.createElement('div'); w.className = 'ptcubs'; cubs.forEach(k => { const b = document.createElement('button'); b.className = 'ptcub'; b.disabled = !S.isl || S.phatch.length >= PT_CAP_HATCH;
+        b.innerHTML = '<span class="pti">' + ptIc('cub_' + k) + '</span><b>' + ITEMS['cub_' + k].n + ' ×' + matHave('cub_' + k) + '</b><small>' + Math.round(ptHatchMs(k) / 60000) + ' 分钟 · 放进去</small>'; b.addEventListener('click', () => { ptHatchPut(k); renderPets(); }); w.appendChild(b); }); box.appendChild(w); }
+    else { const t = document.createElement('div'); t.className = 'snote'; t.textContent = '背包里没有幼崽或蛋。能驯服的：' + Object.keys(PTK).filter(k => k !== 'dog').map(k => ptName(k) + '（' + regionLabel(PTK[k].t) + '）').join('、') + '。狗还是在野外从狗妈妈身边带小狗回家。'; box.appendChild(t); } }
+  if (!S.pets.length) return;
+  const hh = document.createElement('div'); hh.className = 'ptgh'; hh.textContent = '宠物'; box.appendChild(hh);
+  S.pets.forEach(p => { const k = ptKind(p), K = PTK[k], s = ptStg(p), mx = petMax(p), L = ptLv(p);
+    const card = document.createElement('div'); card.className = 'ptcard' + (p.mode === 'follow' ? ' on' : '') + (s === 2 ? ' king' : '');
+    let ic = ''; try { ic = k === 'dog' ? icHtml((p.pup ? 'pup:' : 'adog:') + (p.col || 0x8a7a64) + '|' + (p.br || '')) : ptIc('pet_' + k); } catch (e) { }
+    const xpw = L >= Math.min(PT_MAXLV, S.level) ? 100 : Math.min(100, p.xp / ptNeed(L) * 100);
+    card.innerHTML = '<div class="pthd"><span class="pti big">' + ic + '</span><div class="ptm"><b>' + p.n + '</b> <em class="pts s' + s + '">' + PT_STG[s] + ptName(k) + '</em> <em class="ptl">Lv.' + L + '</em>' +
+      '<i class="ptbar hp"><u style="width:' + Math.round(p.hp / mx * 100) + '%"></u></i><small>生命 ' + Math.ceil(p.hp) + '/' + mx + ' · 攻击 ' + Math.round(petDmg(p)) + ' · ' + (p.mode === 'follow' ? (PT.ride === p.id ? '你骑着它' : '跟着你') : p.mode === 'sit' ? '坐着等你' : '在宠物窝') + '</small>' +
+      '<i class="ptbar xp"><u style="width:' + xpw.toFixed(1) + '%"></u></i><small>' + (L >= PT_MAXLV ? '满级' : L >= S.level ? '已到你的等级（' + S.level + '），你升级它才能再升' : '经验 ' + Math.floor(p.xp) + ' / ' + ptNeed(L) + ' · 跟着你打怪就涨') + '</small></div></div>' +
+      '<div class="ptsk"><b>技能 · ' + K.sk[0] + '</b>' + K.sk[1] + '</div><div class="ptsk"><b>跟随加成</b>' + ptPsTxt(K, s) + (s < 2 ? '<em>（' + PT_STG[2] + '：' + ptPsTxt(K, 2) + '）</em>' : '') + '</div>';
+    // gear slots
+    const gr = document.createElement('div'); gr.className = 'ptgear';
+    for (const sl of ['c', 'a', 's']) { const it = p.eq[sl], b = document.createElement('button'); b.className = 'ptslot' + (it ? ' has' : '') + (PT.pick && PT.pick.id === p.id && PT.pick.s === sl ? ' sel' : '');
+      b.innerHTML = it ? '<span class="pti">' + ptIc(it) + '</span><small>' + PG[it][2] + '</small>' : '<span class="pti">＋</span><small>' + PG_SLOT[sl] + '</small>';
+      b.addEventListener('click', () => { PT.pick = PT.pick && PT.pick.id === p.id && PT.pick.s === sl ? null : { id: p.id, s: sl }; renderPets(); }); gr.appendChild(b); }
+    card.appendChild(gr);
+    if (PT.pick && PT.pick.id === p.id) { const sl = PT.pick.s, pl = document.createElement('div'); pl.className = 'ptpick';
+      const own = Object.keys(PG).filter(g => PG[g][0] === sl && matHave(g) > 0);
+      if (p.eq[sl]) { const u = document.createElement('button'); u.className = 'sbtn ghostb'; u.textContent = '卸下 ' + PG[p.eq[sl]][2]; u.addEventListener('click', () => { matAdd(p.eq[sl], 1); delete p.eq[sl]; PT.pick = null; petDespawn(p.id); p.hp = Math.min(p.hp, petMax(p)); renderPets(); saveGame(); }); pl.appendChild(u); }
+      own.forEach(g => { const b = document.createElement('button'); b.className = 'sbtn'; b.innerHTML = PG[g][2] + ' ×' + matHave(g) + '<br><small>' + pgTxt(g) + '</small>';
+        b.addEventListener('click', () => { if (matHave(g) < 1) return; if (p.eq[sl]) matAdd(p.eq[sl], 1); matAdd(g, -1); p.eq[sl] = g; PT.pick = null; try { sfx.pick(); } catch (e) { } renderPets(); saveGame(); }); pl.appendChild(b); });
+      if (!own.length) { const t = document.createElement('small'); t.textContent = '背包里没有宠物' + PG_SLOT[sl] + '。在海岛工作台「合成」→ 宠物装备 里做（Lv.' + crfR('pg_' + sl + '1').lv + ' 起）。'; pl.appendChild(t); }
+      card.appendChild(pl); }
+    // evolution
+    if (s < 2) { const ev = document.createElement('div'); ev.className = 'ptevo'; const ready = ptEvoReady(p);
+      ev.innerHTML = '<b>进化成' + PT_STG[s + 1] + '</b><small>' + (ready ? '' : 'Lv.' + ptEvoLv(s) + ' 才能进化 · ') + (s + 1 === 2 ? '变大、发光、可以骑，属性 ×1.4' : '长大，属性 ×1') + '</small><div class="crfneed">' + ptCost(ptEvoCost(p)) + '</div>';
+      const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '进化'; b.disabled = !ptEvoCan(p); b.addEventListener('click', () => { ptEvolve(p); renderPets(); }); ev.appendChild(b); card.appendChild(ev); }
+    // commands
+    const row = document.createElement('div'); row.className = 'ptcmd';
+    const cmd = (t, cls, fn, dis) => { const b = document.createElement('button'); b.className = 'sbtn' + (cls ? ' ' + cls : ''); b.textContent = t; b.disabled = !!dis; b.addEventListener('click', () => { fn(); try { sfx.pick(); } catch (e) { } petHud(true); renderPets(); saveGame(); }); row.appendChild(b); return b; };
+    cmd('跟我走', '', () => { if (PT.ride && PT.ride !== p.id) ptRideOff(false); S.pets.forEach(q => { if (q.mode === 'follow') q.mode = 'home'; }); p.mode = 'follow'; if (!S.isl) feed(p.n + ' 跑过来了', '#9fe8ff'); const P = PETS.get(p.id); animalVoice({ pos: P ? P.pos : player.pos, animal: k, pet: p.pup ? 'pup' : 'dog' }, 'idle'); }, p.mode === 'follow');
+    cmd('坐下', 'ghostb', () => { if (PT.ride === p.id) ptRideOff(false); const P = PETS.get(p.id); p.mode = 'sit'; p.sl = S.isl ? 'isl' : 'gnd'; p.sx = P ? P.pos.x : player.pos.x + 1.5; p.sz = P ? P.pos.z : player.pos.z + 1.5; feed(p.n + ' 乖乖坐下了', '#9fe8ff'); }, p.mode === 'sit' || (!S.isl && p.mode !== 'follow'));
+    cmd('回窝', 'ghostb', () => { if (PT.ride === p.id) ptRideOff(false); p.mode = 'home'; if (!S.isl) feed(p.n + ' 回海岛的宠物窝了', '#9fe8ff'); }, p.mode === 'home');
+    if (s === 2) cmd(PT.ride === p.id ? '下来' : '骑上去', '', () => ptRideToggle(), p.mode !== 'follow' || !PETS.has(p.id));
+    const m = anyMeat(); cmd('喂肉', 'ghostb', () => { const kk = anyMeat(); if (!kk) return; matAdd(kk, -1); p.hp = Math.min(petMax(p), p.hp + petMax(p) * .5); eatSfx(); feed(p.n + ' 吃得很开心', '#9fe8ff'); }, !m || p.hp >= mx);
+    cmd('改名', 'ghostb', () => petRename(p));
+    const rl = cmd(p._rel ? '确定放生？' : '放生', 'ghostb', () => { if (!p._rel) { p._rel = 1; setTimeout(() => { p._rel = 0; }, 3000); return; } if (PT.ride === p.id) ptRideOff(false);
+      for (const sl in p.eq) if (PG[p.eq[sl]]) matAdd(p.eq[sl], 1); const i = S.pets.indexOf(p); if (i >= 0) S.pets.splice(i, 1); petDespawn(p.id); feed(p.n + ' 回到了野外（装备放回背包了）', '#c1a597'); });
+    rl.style.color = '#ff9b8a';
+    card.appendChild(row); box.appendChild(card); });
+}
+try { const st = document.createElement('style'); st.textContent =
+  '.ptgh{margin:12px 2px 4px;font-weight:800;font-size:13px;color:#ffd27a;text-align:left;letter-spacing:.08em}' +
+  '#ptHatch{display:grid;grid-template-columns:1fr;gap:6px}@media (min-width:640px){#ptHatch{grid-template-columns:1fr 1fr}}' +
+  '.pthslot{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(40,26,20,.85);border:1px solid rgba(255,200,120,.25);text-align:left}.pthslot.empty{justify-content:center;opacity:.55;border-style:dashed}.pthe{font-size:12px}' +
+  '.pti{flex:0 0 36px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-size:20px;color:#ffd27a}.pti img,.pti svg,.pti .ic{width:34px;height:34px;object-fit:contain}.pti.big{flex-basis:56px;width:56px;height:56px}.pti.big img,.pti.big .ic,.pti.big svg{width:54px;height:54px}' +
+  '.ptm{flex:1;min-width:0;text-align:left}.ptm b{font-size:14px;color:#fff0dc}.ptm small{display:block;font-size:11px;opacity:.75;margin-top:2px}' +
+  '.ptbar{display:block;height:6px;border-radius:3px;background:rgba(0,0,0,.45);margin-top:4px;overflow:hidden}.ptbar u{display:block;height:100%;background:linear-gradient(90deg,#ffb84a,#ffe08a)}.ptbar.hp u{background:linear-gradient(90deg,#e0393e,#ff8a6a)}.ptbar.xp u{background:linear-gradient(90deg,#4ab8ff,#9fe8ff)}' +
+  '.ptcubs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ptcub{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 8px;border-radius:12px;background:rgba(60,40,28,.9);border:1px solid rgba(255,210,122,.35);color:#fff;min-width:96px}.ptcub b{font-size:12px}.ptcub small{font-size:10.5px;opacity:.7}.ptcub:disabled{opacity:.45}' +
+  '.ptcard{padding:10px;border-radius:14px;background:rgba(36,24,20,.9);border:1px solid rgba(255,200,120,.22);margin-bottom:8px;text-align:left}.ptcard.on{border-color:#9fe8ff;box-shadow:0 0 0 1px rgba(159,232,255,.35) inset}.ptcard.king{background:linear-gradient(160deg,rgba(70,50,18,.95),rgba(36,24,20,.92))}' +
+  '.pthd{display:flex;gap:10px;align-items:flex-start}.pts,.ptl{font-style:normal;font-size:11px;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.1);margin-left:2px}.pts.s0{color:#bfe8a0}.pts.s1{color:#9fe8ff}.pts.s2{color:#ffd27a;background:rgba(255,200,80,.18)}' +
+  '.ptsk{font-size:12px;margin-top:6px;line-height:1.45;opacity:.92}.ptsk b{color:#ffd27a;margin-right:6px}.ptsk em{font-style:normal;opacity:.6;margin-left:4px}' +
+  '.ptgear{display:flex;gap:6px;margin-top:8px}.ptslot{flex:1;display:flex;flex-direction:column;align-items:center;padding:5px 2px;border-radius:10px;background:rgba(0,0,0,.3);border:1px dashed rgba(255,210,150,.35);color:#fff;min-width:0}.ptslot.has{border-style:solid}.ptslot.sel{border-color:#9fe8ff}.ptslot small{font-size:10.5px;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}' +
+  '.ptpick{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;padding:6px;border-radius:10px;background:rgba(0,0,0,.25)}.ptpick .sbtn{font-size:12px;line-height:1.3}.ptpick small{font-size:11px;opacity:.75}' +
+  '.ptevo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:8px;padding:6px 8px;border-radius:10px;background:rgba(255,200,80,.08)}.ptevo b{font-size:12.5px;color:#ffd27a}.ptevo small{font-size:11px;opacity:.75}.ptevo .crfneed{flex:1 1 100%}.ptevo .sbtn{margin-left:auto}' +
+  '.ptcmd{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.ptcmd .sbtn{padding:6px 10px;font-size:12px;min-width:0}' +
+  '#bRide.on{background:rgba(255,190,80,.35)}#petList>.ptgh,#petList>#ptHatch,#petList>.ptcubs,#petList>.snote,#petList>.petcap{grid-column:1/-1}#petList>.ptcard{margin-bottom:0}';
+  document.head.appendChild(st); } catch (e) { }
+
+/* ---- save / load (n_food.js foodSave keeps only the old dog fields; ours ride along as fd.p2 / fd.ph) ---- */
+foodSave = (o => function () { const r = o.apply(this, arguments); try { const m = {}; for (const p of S.pets) { ptFix(p); m[p.id] = [p.k, p.lv, Math.round(p.xp), p.stg, p.eq.c || '', p.eq.a || '', p.eq.s || '']; }
+    r.p2 = m; r.ph = S.phatch.map(h => [h.k, h.t0, h.d]); r.ptT = S.ptTold | 0; } catch (e) { } return r; })(foodSave);
+foodLoad = (o => function (d) { o.apply(this, arguments); PT.ride = null; PT.pick = null;
+  try { const f = d && d.fd, m = (f && f.p2) || {};
+    for (const p of S.pets) { const a = m[p.id];
+      if (Array.isArray(a)) { p.k = PTK[a[0]] ? a[0] : 'dog'; p.lv = Math.max(1, Math.min(PT_MAXLV, +a[1] || 1)); p.xp = Math.max(0, +a[2] || 0); p.stg = Math.max(0, Math.min(2, +a[3] || 0)); p.eq = {};
+        [['c', a[4]], ['a', a[5]], ['s', a[6]]].forEach(([s, g]) => { if (PG[g] && PG[g][0] === s) p.eq[s] = g; }); }
+      /* an old pet (before 宠物 2.0): keeps its strength — your level, puppies stay 幼年, grown dogs 成年 */
+      else { p.k = 'dog'; p.lv = Math.max(1, Math.min(PT_MAXLV, S.level || 1)); p.xp = 0; p.stg = p.pup ? 0 : 1; p.eq = {}; }
+      ptFix(p); if (p.k !== 'dog') p.col = SPEC[p.k].col; p.hp = Math.min(Math.max(1, p.hp), petMax(p)); }
+    S.phatch = []; (Array.isArray(f && f.ph) ? f.ph : []).slice(0, PT_CAP_HATCH).forEach(h => { if (Array.isArray(h) && PTK[h[0]] && h[0] !== 'dog') S.phatch.push({ k: h[0], t0: +h[1] || Date.now(), d: +h[2] || ptHatchMs(h[0]) }); });
+    S.ptTold = (f && f.ptT) | 0; } catch (e) { console.warn('pets2 load', e); } })(foodLoad);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -32496,7 +32817,7 @@ const ACH = [
   { id: 'cp1', n: '不再孤单', d: '招募 1 个同伴', v: () => S.st.recruit || 0, g: 1, rw: { coin: 500, med: 3 } },
   { id: 'cp2', n: '领袖', d: '累计招募 10 个同伴', v: () => S.st.recruit || 0, g: 10, rw: { coin: 3000, heart: 1 }, title: '领袖', tr: 3, ts: { hpPct: .02, def: .015, regen: .5 } },
   { id: 'cp3', n: '同生共死', d: '一个同伴升到 20 级', v: compLvMax, g: 20, rw: { coin: 6000, heart: 2 }, title: '同生共死', tr: 4, ts: { hpPct: .04, regen: 1 } },
-  { id: 'pt1', n: '驯犬师', d: '同时养 3 只狗', v: () => (S.pets || []).length, g: 3, rw: { coin: 1500, rmeat: 10 }, title: '驯犬师', tr: 2, ts: { spd: .02, hp: 30 } },
+  { id: 'pt1', n: '驯犬师', d: '同时养 3 只宠物', v: () => (S.pets || []).length, g: 3, rw: { coin: 1500, rmeat: 10 }, title: '驯犬师', tr: 2, ts: { spd: .02, hp: 30 } },
   { id: 'f1', n: '老农', d: '收获农田 50 次', v: () => S.st.harvest || 0, g: 50, rw: { coin: 1500 }, title: '老农', tr: 1, ts: { regen: .4 } },
   { id: 'f2', n: '丰收之神', d: '收获农田 500 次', v: () => S.st.harvest || 0, g: 500, rw: { coin: 10000, heart: 2 }, title: '丰收之神', tr: 4, ts: { regen: 1.2, hpPct: .03, sta: 20 } },
   { id: 'ht1', n: '猎人', d: '猎到 100 只动物', v: () => S.st.hunt || 0, g: 100, rw: { coin: 1200 }, title: '猎人', tr: 1, ts: { crit: .01 } },
@@ -33384,4 +33705,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795974759').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795976575').catch(()=>{});</script></body></html>
