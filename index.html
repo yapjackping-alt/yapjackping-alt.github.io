@@ -7734,7 +7734,7 @@ function renderHub() {
     { const g = document.createElement('div'); g.className = 'rwgrid'; seaOrder(i => S.sea.c.includes(i), L).forEach(i => { const r = seaReward(i), got = S.sea.c.includes(i), c = rwCard(r.d, got ? 'got' : i <= L ? 'can' : 'lock', () => seaClaim(i), '赛季 ' + i + ' 级'); g.appendChild(c); }); box.appendChild(g); }
     note('高级奖励（外观、晶石、神话装备）在「商城 · 赛季手册」。');
   } else {
-    COL.forEach((c, i) => { const have = c.ks.filter(x => S.col[x[0]]).length, all = have === c.ks.length, got = S.col['done' + i];
+    COL.forEach((c, i) => { if (c.hide) return; const have = c.ks.filter(x => S.col[x[0]]).length, all = have === c.ks.length, got = S.col['done' + i];
       const rw = Object.keys(c.rw).map(k => (k === 'coin' ? '余烬币' : MAT[k].n) + ' ×' + c.rw[k]).join(' · ');
       hubRow(box, c.n + ' ' + have + '/' + c.ks.length, c.ks.map(x => (S.col[x[0]] ? '✓' : '?') + x[1]).join('  ') + ' · 奖励：' + rw, got ? '#8fd16f' : all ? '#ffc94a' : '#c1a597', got ? '已领' : all ? '领取' : '收集中', () => colClaim(i), got || !all); });
   }
@@ -31341,6 +31341,187 @@ const S5_SIDE = [
       if (pre) q.pre = pre; pre = id; N.q.push(q); VQ.by[id] = q; }); } })();
 // a quest whose place is not on the map is hidden (never offered)
 vqState = (o => function (q) { try { if (q && q.need && S5_K[q.need.k] && q.need.place && !s5L(q.need.place)) return 'lock'; } catch (e) { } return o.apply(this, arguments); })(vqState);
+/* ============ 丧尸图鉴 (owner 29 Nov: 像明日之后那样的图鉴；丧尸 + 巢穴首领 + 地方首领 + 副本/地洞首领 + 深渊首领；
+   遇到 = 显示照片和名字，打死 = 点亮；第一次击败给奖励 + 收集进度大奖；介绍 + 弱点/技能、出没地区、击败数量 + 第一次遇到的时间；
+   不要旋转模型，放全身照；入口放在「更多」里) ============
+   - `BST_CAT` five tabs, entries built lazily (`bstEntries`): Z:<zombie type>, L:<lair id>, P:<place id>, D:<dungeon> / U:<land> / H,
+     A:<boss kind>. `bstKey(z)` maps a live zombie / boss to its entry.
+   - Seen: a scan every .5 s (petsTick + zSpecialTick) for monsters within 25 m → S.bst.s[key] = time; a FULL-BODY PHOTO of the real
+     model is taken the first time (`bstShot`: clone on a small stage, main renderer into a render target, 150×190 jpeg) and kept in
+     IndexedDB 'ember_bst' (per device, shared by the characters on it), so pictures survive reloads without filling the save.
+   - Killed: killZombie wrapper → S.bst.k[key]++; the FIRST kill pays `bstFirstRw` (coins / XP, bosses + 强化石);
+     each tab has 4 progress prizes at 25/50/75/100 % (`BST_MS`, claimed in S.bst.m[cat]).
+   - The old 「遇到新丧尸」 banner (z_rz `_seenRZ`) was never saved, so it came back after every reload: it is now filled from S.bst.s.
+   - The old 活动 · 图鉴 lists 丧尸图鉴 / 区域丧尸图鉴 / 首领图鉴 are hidden there (their data stays) — this window replaces them.
+   Saved r.bst {s, k, m}. */
+const BST_CAT = [['z', '丧尸'], ['l', '巢穴首领'], ['p', '地方首领'], ['d', '副本·地洞'], ['a', '深渊首领']];
+const BST_Z = ['walker', 'runner', 'crawler', 'brute', 'spitter', 'bomber', 'screamer', 'shield', 'healer', 'dog', 'bark', 'sand', 'bloat', 'frost', 'hook', 'roll', 'magma', 'shade', 'herald'];
+const BST_ZN = { walker: ['行尸', '最常见的丧尸，走得慢，成群出现', '一枪一个，别被围住就好'], runner: ['疾跑者', '跑得很快的瘦丧尸，会突然冲过来', '血少，先打它；翻滚躲开扑击'],
+  crawler: ['爬行者', '贴着地面爬，草丛里很难看到', '血少，近战两下就倒'], brute: ['巨尸', '又高又壮，血多、打人很痛', '拉开距离慢慢打，镐子对它伤害更高'],
+  spitter: ['喷吐者', '远远吐出毒液，落地会留下毒水', '看到它先打，别站在绿水里'], bomber: ['自爆者', '身体鼓胀，死的时候会爆炸', '远处打死，别让它贴身'],
+  screamer: ['尖叫者', '会大叫，把附近的丧尸都叫过来', '优先打掉，不然会越打越多'], shield: ['盾卫', '举着铁板挡在前面，正面很难打', '绕到侧面或后面打，散弹也好用'],
+  healer: ['腐医', '会给身边的丧尸回血', '先打它，再打别的'],
+  dog: [0, 0, '血很少但一来一群；退到墙边或用散弹、斧子扫'], bark: [0, 0, '看到孤零零的枯树先开一枪，别被藤蔓打中'], sand: [0, 0, '钻进沙里时打不到，一冒头马上打或翻滚躲开'],
+  bloat: [0, 0, '远处打死，死后别走进毒雾'], frost: [0, 0, '冰块飞来时左右移动，先打它'], hook: [0, 0, '红线出现就往旁边走，被拖过去就翻滚拉开'],
+  roll: [0, 0, '滚过来时躲开，它头晕的几秒是打它的时候'], magma: [0, 0, '出现红圈就离开，等喷完再回去打'], shade: [0, 0, '它消失后马上转身，背靠墙打'], herald: [0, 0, '它会躲在后面放陨火，冲过去先打它'] };
+const BST_SK = { slam: '砸地：脚下出现红圈，快跑出圈', charge: '冲撞：地上出现红色直线，往旁边躲', bolt: '光弹：远处打来的弹，翻滚可以躲开', summon: '召唤：叫来小丧尸，先清掉再打它', nova: '冲击波：一大圈红色范围，拉开距离' };
+const BST_MS = [.25, .5, .75, 1];
+const BST_MSRW = { z: [{ coin: 400, estone: 2 }, { coin: 800, estone: 4 }, { coin: 1200, heart: 1 }, { gem: 60, heart: 2, crystal: 2 }],
+  l: [{ coin: 800, estone: 3 }, { heart: 1, estone: 5 }, { crystal: 2, estone: 8, gem: 60 }, { gem: 120, heart: 3, gear: 4 }],
+  p: [{ coin: 800, estone: 3 }, { heart: 1, estone: 5 }, { crystal: 2, estone: 8, gem: 60 }, { gem: 120, heart: 3, gear: 4 }],
+  d: [{ coin: 600, estone: 3 }, { heart: 1, estone: 4 }, { crystal: 1, estone: 6, gem: 40 }, { gem: 100, heart: 2, gear: 4 }],
+  a: [{ coin: 500, estone: 2 }, { heart: 1, estone: 3 }, { crystal: 1, estone: 5, gem: 40 }, { gem: 80, heart: 2, gear: 3 }] };
+const BSTS = () => (S.bst = S.bst || { s: {}, k: {}, m: {} });
+const bstLand = t => { try { return regionLabel(t); } catch (e) { return '地区 ' + t; } };
+const bstSkills = T => (T && T.skills ? T.skills.map(k => BST_SK[k]).filter(Boolean) : []);
+let BST_E = null;
+function bstEntries() { if (BST_E) return BST_E; const E = []; const add = o => E.push(o);
+  try { for (const k of BST_Z) { if (!ZT[k]) continue; const n = BST_ZN[k], rt = (typeof RZ !== 'undefined') ? RZ.indexOf(k) : -1;
+      add({ key: 'Z:' + k, c: 'z', n: (n && n[0]) || ZT[k].n || k, d: (n && n[1]) || ZT[k].d || '', tip: n ? [n[2]] : [ZT[k].d || ''], where: rt > 0 ? bstLand(rt) + '（这个地区特有）' : '所有地区', t: rt > 0 ? rt : 0 }); } } catch (e) { }
+  try { const L = [...lairsAll().values()].sort((a, b) => a.rb - b.rb || a.x - b.x); for (const l of L) { const T = BOSS_TYPES[(l.tp || 0) % BOSS_TYPES.length];
+      add({ key: 'L:' + l.id, c: 'l', n: l.title || (typeof BOSS_R !== 'undefined' && BOSS_R[l.rb - 1] ? BOSS_R[l.rb - 1].n : T.name), d: '守在「' + (l.name || '巢穴') + '」的首领。打倒它会掉首领之心、首领印记和装备，10 分钟后会回来。', tip: bstSkills(T), where: bstLand(l.rb) + ' · ' + (l.name || '巢穴'), t: l.rb, x: l.x, z: l.z, lair: 1 }); } } catch (e) { }
+  try { for (const L of (typeof P2_LIST !== 'undefined' ? P2_LIST : [])) { const big = L.P.k === 'b', T = big ? BOSS_TYPES[L.P.tp % BOSS_TYPES.length] : null, rz = typeof RZ !== 'undefined' && ZT[RZ[L.t]] ? ZT[RZ[L.t]].n : '丧尸';
+      add({ key: 'P:' + L.id, c: 'p', n: L.P.n, sub: big ? '大首领' : '小首领', d: big ? '「' + L.name + '」里的大首领。' : '「' + L.name + '」的小首领，是' + rz + '变成的头目：生命是普通的 14 倍，打人更痛。', tip: big ? bstSkills(T) : ['它会一直追着你，边退边打', '它还会叫附近的丧尸一起上'], where: bstLand(L.t) + ' · ' + L.name, t: L.t, x: L.x, z: L.z }); } } catch (e) { }
+  try { for (let i = 1; i <= 4; i++) { const D = DUNS[i]; if (!D) continue; add({ key: 'D:' + i, c: 'd', n: D.boss || D.nm, sub: '剧情副本', d: '剧情副本「' + D.sh + '」最后的首领。', tip: ['副本的提示和录音会告诉你怎么打它'], where: '码头 → 副本 · ' + D.sh, t: 0 }); }
+    for (let t = 1; t <= 10; t++) { const B = UG_BOSS[t]; if (!B) continue; add({ key: 'U:' + t, c: 'd', n: B[0], sub: '地洞首领', d: bstLand(t) + '山洞下面的地洞最深处。打倒它会留下一个箱子。', tip: bstSkills(BOSS_TYPES[B[1] % BOSS_TYPES.length]), where: bstLand(t) + ' · 山洞里的地洞', t }); }
+    add({ key: 'H', c: 'd', n: '洞穴之主', sub: '隐藏首领', d: '藏在山洞最深的洞室里，走近才会醒。每个山洞的样子都不一样。', tip: ['走进最深的洞室之前先回满血'], where: '各地的山洞', t: 0 }); } catch (e) { }
+  try { BOSS_TYPES.forEach((T, i) => add({ key: 'A:' + i, c: 'a', n: '深渊·' + T.name, sub: '每 5 层', d: '无尽深渊里每 5 层出现的首领，越深越强。', tip: bstSkills(T), where: '无尽深渊', t: 0 })); } catch (e) { }
+  BST_E = E; return E; }
+function bstKey(z) { try { if (!z || z.animal || z.mirror || z.pvp) return null;
+    if (z.p2id) return 'P:' + String(z.p2id).slice(1);
+    if (z.boss || z.type === 'boss') { const id = String((z.site && z.site.id) || '');
+      if (typeof ABY !== 'undefined' && ABY.on) { const i = BOSS_TYPES.indexOf(z.T); return i >= 0 ? 'A:' + i : null; }
+      if (/^dun[1-4]$/.test(id)) return 'D:' + id.slice(3);
+      if (id[0] === 'P') return 'P:' + id.slice(1);
+      if (id[0] === 'U') return 'U:' + ((typeof UGD !== 'undefined' && UGD.cave && UGD.cave.t) || 1);
+      if (id[0] === 'H') return 'H';
+      return 'L:' + id; }
+    if (BST_Z.indexOf(z.type) >= 0) return 'Z:' + z.type; } catch (e) { } return null; }
+
+/* ---- photos (IndexedDB, per device) ---- */
+const BSTI = { db: null, img: {}, rt: null, sc: null, cam: null, busy: false };
+try { const rq = indexedDB.open('ember_bst', 1); rq.onupgradeneeded = () => { try { rq.result.createObjectStore('img'); } catch (e) { } };
+  rq.onsuccess = () => { BSTI.db = rq.result; try { const st = BSTI.db.transaction('img').objectStore('img'), c = st.openCursor(); c.onsuccess = () => { const r = c.result; if (!r) return; BSTI.img[r.key] = r.value; r.continue(); }; } catch (e) { } }; } catch (e) { }
+function bstSave(key, url) { BSTI.img[key] = url; try { if (BSTI.db) BSTI.db.transaction('img', 'readwrite').objectStore('img').put(url, key); } catch (e) { } }
+function bstShot(key, src) { if (BSTI.img[key] || !src || typeof renderer === 'undefined' || !renderer.readRenderTargetPixels) return;
+  try { const W = 150, H = 190;
+    if (!BSTI.sc) { BSTI.sc = new THREE.Scene(); BSTI.sc.add(new THREE.HemisphereLight(0xfff4e0, 0x3a3440, 1.15)); const dl = new THREE.DirectionalLight(0xffffff, .85); dl.position.set(3, 5, 6); BSTI.sc.add(dl);
+      BSTI.cam = new THREE.PerspectiveCamera(28, W / H, .1, 200); BSTI.rt = new THREE.WebGLRenderTarget(W, H); }
+    const c = src.clone(true), drop = []; c.traverse(o => { if (o.isSprite || (o.material && o.material.transparent && o.material.depthWrite === false)) drop.push(o); }); drop.forEach(o => o.parent && o.parent.remove(o));
+    c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); BSTI.sc.add(c); c.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(c), h = Math.max(.5, bb.max.y - bb.min.y), cy = (bb.max.y + bb.min.y) / 2, d = h / (2 * Math.tan(14 * Math.PI / 180)) * 1.12;
+    BSTI.cam.position.set(d * .28, cy + h * .05, d); BSTI.cam.lookAt(0, cy, 0);
+    const old = renderer.getRenderTarget(), oc = renderer.getClearColor(new THREE.Color()).getHex(), oa = renderer.getClearAlpha();
+    renderer.setRenderTarget(BSTI.rt); renderer.setClearColor(0x1c1a22, 1); renderer.clear(); renderer.render(BSTI.sc, BSTI.cam);
+    const buf = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(BSTI.rt, 0, 0, W, H, buf); renderer.setRenderTarget(old); renderer.setClearColor(oc, oa); BSTI.sc.remove(c);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'), id = x.createImageData(W, H);
+    for (let y = 0; y < H; y++) id.data.set(buf.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+    x.putImageData(id, 0, 0); const g = x.createRadialGradient(W / 2, H * .45, 10, W / 2, H * .5, H * .7); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.45)'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+    bstSave(key, cv.toDataURL('image/jpeg', .78)); } catch (e) { console.warn('bst shot', e); } }
+
+/* ---- seen / killed ---- */
+function bstSeen(key, z) { const s = BSTS(); if (!s.s[key]) { s.s[key] = Date.now(); const E = bstEntries().find(e => e.key === key); if (E && E.c !== 'z') feed('图鉴 · 新发现：' + E.n, '#9fe8ff'); }
+  if (!BSTI.img[key] && z && z.g) bstShot(key, z.g); }
+function bstScan() { if (!S.started || S.dead) return; for (const z of zombies) { if (z.dead || !z.pos) continue; if (Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) > 25) continue; const k = bstKey(z); if (k) bstSeen(k, z); } }
+const BSTT = { t: 0 };
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { BSTT.t -= dt; if (BSTT.t <= 0) { BSTT.t = .5; bstScan(); } } catch (e) { } return r; })(petsTick);
+zSpecialTick = (o => function (dt) { o(dt); try { if (S.dun) { BSTT.t -= dt; if (BSTT.t <= 0) { BSTT.t = .5; bstScan(); } } } catch (e) { } })(zSpecialTick);
+function bstFirstRw(E) { const t = Math.max(1, E.t || 1), R = {};
+  if (E.c === 'z') { R.coin = 30 + 15 * t; R.xp = .03; } else if (E.c === 'p' && E.sub === '小首领') { R.coin = 60 * t; R.xp = .05; } else { R.coin = 120 * t + (E.c === 'a' || E.key[0] === 'D' ? 300 : 0); R.estone = 1 + (t > 5 ? 1 : 0); R.xp = .08; }
+  return R; }
+function bstPay(R) { const got = []; for (const k in R) { const n = R[k]; if (!n) continue;
+    if (k === 'xp') { const x = Math.round(xpNeed(S.level) * n); addXp(x); got.push('经验 +' + x); } else if (k === 'gem') { addGem(n, '图鉴'); got.push('晶石 ×' + n); } else if (k === 'gear') { try { giveGear(n); got.push((GQ[n] ? GQ[n].n : '') + '装备'); } catch (e) { } } else { gain(k, n); got.push((k === 'coin' ? '余烬币' : ITEMS[k] ? ITEMS[k].n : MAT[k] ? MAT[k].n : k) + ' ×' + n); } }
+  try { refreshHud(); } catch (e) { } return got.join(' · '); }
+killZombie = (o => function (z) { const was = z && z.dead, k = !was ? bstKey(z) : null, r = o.apply(this, arguments);
+  try { if (k) { const s = BSTS(); if (!s.s[k]) bstSeen(k, z); const first = !s.k[k]; s.k[k] = (s.k[k] || 0) + 1;
+      if (first) { const E = bstEntries().find(e => e.key === k); if (E) { const t = bstPay(bstFirstRw(E)); feed('图鉴点亮：' + E.n + (t ? ' · ' + t : ''), '#ffd27a'); bstDot(); } } } } catch (e) { console.warn('bst', e); }
+  return r; })(killZombie);
+// the old banner for region zombies (never saved → it came back after every reload)
+try { colAdd = (o => function (k) { if (typeof k === 'string' && (k.startsWith('z:') || k.startsWith('b:'))) { if (S.col && !S.col[k]) S.col[k] = 1; return; } return o.apply(this, arguments); })(colAdd); } catch (e) { }
+try { COL.forEach(c => { if (c.n === '丧尸图鉴' || c.n === '区域丧尸图鉴' || c.n === '首领图鉴') c.hide = 1; }); } catch (e) { }
+
+/* ---- progress prizes ---- */
+function bstProg(c) { const E = bstEntries().filter(e => e.c === c), s = BSTS(); const k = E.filter(e => s.k[e.key]).length; return { n: E.length, k, sn: E.filter(e => s.s[e.key]).length }; }
+function bstClaimable(c) { const P = bstProg(c), m = BSTS().m[c] | 0; return m < 4 && P.n && P.k / P.n >= BST_MS[m] - 1e-9; }
+function bstDot() { try { const b = $('bBest'); if (b) b.classList.toggle('bdot', BST_CAT.some(([c]) => bstClaimable(c))); } catch (e) { } }
+
+/* ---- the window ---- */
+const BSTV = { c: 'z', sel: null };
+const BST_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5c2.6-.9 5.4-.6 8 1v14c-2.6-1.6-5.4-1.9-8-1z" fill="none" stroke="#ffd9a8" stroke-width="1.8" stroke-linejoin="round"/><path d="M20 4.5c-2.6-.9-5.4-.6-8 1v14c2.6-1.6 5.4-1.9 8-1z" fill="none" stroke="#ffd9a8" stroke-width="1.8" stroke-linejoin="round"/><circle cx="16" cy="10" r="1.9" fill="#ff8a5a"/><path d="M15 12.6h2" stroke="#ff8a5a" stroke-width="1.4"/></svg>';
+function bstOpen(c) { if (c) BSTV.c = c; BSTV.sel = null; let m = $('bstM'); if (!m) { m = document.createElement('div'); m.id = 'bstM'; document.body.appendChild(m);
+    m.addEventListener('click', e => { if (e.target === m) bstClose(); }); }
+  if (!S.paused) { S.paused = true; BSTV.paused = true; } try { inputReset(); } catch (e) { } bstRender(); m.classList.add('show'); }
+function bstClose() { const m = $('bstM'); if (m) m.classList.remove('show'); if (BSTV.paused) { BSTV.paused = false; if (!document.querySelector('.overlay.show')) S.paused = false; } }
+const bstFmt = t => { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+function bstPic(E, big) { const s = BSTS(), seen = s.s[E.key], img = BSTI.img[E.key];
+  if (!seen) return '<div class="bpic none"><b>?</b></div>';
+  return '<div class="bpic' + (s.k[E.key] ? ' lit' : ' dim') + '">' + (img ? '<img src="' + img + '" alt="">' : '<b class="nop">还没拍到<br>再遇到一次</b>') + '</div>'; }
+function bstRender() { const m = $('bstM'); if (!m) return; const s = BSTS(), c = BSTV.c, E = bstEntries().filter(e => e.c === c), P = bstProg(c), ms = s.m[c] | 0;
+  let h = '<div class="bstb"><div class="bsth"><b>丧尸图鉴</b><span>遇到会记下照片，打倒就点亮</span><button class="bstx">✕</button></div>';
+  h += '<div class="bstt">' + BST_CAT.map(([k, n]) => { const p = bstProg(k); return '<button data-c="' + k + '" class="' + (k === c ? 'on' : '') + (bstClaimable(k) ? ' dot' : '') + '">' + n + '<small>' + p.k + '/' + p.n + '</small></button>'; }).join('') + '</div>';
+  if (BSTV.sel) { const e = E.find(x => x.key === BSTV.sel) || bstEntries().find(x => x.key === BSTV.sel); h += bstDetail(e); }
+  else {
+    h += '<div class="bstp"><div class="bstbar"><i style="width:' + (P.n ? P.k / P.n * 100 : 0) + '%"></i></div><span>点亮 ' + P.k + ' / ' + P.n + ' · 遇到 ' + P.sn + '</span></div>';
+    h += '<div class="bstms">' + BST_MS.map((f, i) => { const need = Math.ceil(P.n * f), R = BST_MSRW[c][i], got = i < ms, can = i === ms && P.k >= need;
+      return '<div class="bmsr' + (got ? ' got' : can ? ' can' : '') + '"><b>' + Math.round(f * 100) + '%</b><span>' + bstRwTxt(R) + '</span>' + (got ? '<em>已领</em>' : can ? '<button data-ms="' + i + '">领取</button>' : '<em>' + P.k + '/' + need + '</em>') + '</div>'; }).join('') + '</div>';
+    h += '<div class="bstg">' + E.map(e => { const seen = s.s[e.key], n = s.k[e.key] | 0;
+      return '<button class="bcard' + (n ? ' lit' : seen ? ' seen' : '') + '" data-k="' + e.key + '">' + bstPic(e) + '<b>' + (seen ? e.n : '？？？') + '</b><small>' + (n ? '已击败 ×' + n : seen ? '遇到过' : (e.c === 'z' ? '未遇见' : e.where)) + '</small></button>'; }).join('') + '</div>'; }
+  m.innerHTML = h + '</div>';
+  m.querySelector('.bstx').addEventListener('click', e => { e.stopPropagation(); bstClose(); });
+  m.querySelectorAll('.bstt button').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); BSTV.c = b.dataset.c; BSTV.sel = null; bstRender(); }));
+  m.querySelectorAll('.bcard').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); BSTV.sel = b.dataset.k; bstRender(); const sc = m.querySelector('.bstb'); if (sc) sc.scrollTop = 0; }));
+  m.querySelectorAll('[data-ms]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); const i = +b.dataset.ms; if (i !== (s.m[c] | 0) || !bstClaimable(c)) return; s.m[c] = i + 1;
+    const t = bstPay(BST_MSRW[c][i]); banner('图鉴奖励', BST_CAT.find(x => x[0] === c)[1] + ' ' + Math.round(BST_MS[i] * 100) + '% · ' + t, 3); try { sfx.build(); } catch (er) { } saveGame(); bstDot(); bstRender(); }));
+  const bk = m.querySelector('.bback'); if (bk) bk.addEventListener('click', e => { e.stopPropagation(); BSTV.sel = null; bstRender(); });
+  const mp = m.querySelector('.bmap'); if (mp) mp.addEventListener('click', e => { e.stopPropagation(); const en = bstEntries().find(x => x.key === BSTV.sel); bstClose(); if (en) try { showOnMap({ x: en.x, z: en.z }); } catch (er) { } }); }
+function bstRwTxt(R) { return Object.keys(R).map(k => (k === 'coin' ? '余烬币' : k === 'gem' ? '晶石' : k === 'gear' ? (GQ[R[k]] ? GQ[R[k]].n : '') + '装备' : ITEMS[k] ? ITEMS[k].n : MAT[k] ? MAT[k].n : k) + (k === 'gear' ? '' : ' ×' + R[k])).join(' · '); }
+function bstDetail(e) { if (!e) return ''; const s = BSTS(), seen = s.s[e.key], n = s.k[e.key] | 0, R = bstFirstRw(e);
+  let h = '<div class="bdet"><button class="bback">‹ 返回</button><div class="bdtop">' + bstPic(e, 1) + '<div class="bdinfo"><b>' + (seen ? e.n : '？？？') + '</b>' + (e.sub ? '<i>' + e.sub + '</i>' : '') +
+    '<p>' + (n ? '<u class="lit">已点亮</u>' : seen ? '<u>遇到过 · 还没打倒</u>' : '<u class="no">还没遇到</u>') + '</p>' +
+    '<p>击败 <em>' + n + '</em> 次</p>' + (seen ? '<p>第一次遇到：' + bstFmt(seen) + '</p>' : '') + '</div></div>';
+  h += '<div class="bdsec"><b>出没地区</b><span>' + e.where + '</span>' + (seen && e.x != null ? '<button class="bmap sbtn">在地图上看</button>' : '') + '</div>';
+  if (seen) { h += '<div class="bdsec"><b>介绍</b><span>' + e.d + '</span></div>';
+    if (e.tip && e.tip.filter(Boolean).length) h += '<div class="bdsec"><b>' + (e.c === 'z' ? '弱点 · 怎么打' : '技能 · 怎么躲') + '</b>' + e.tip.filter(Boolean).map(x => '<span class="bdtip">' + x + '</span>').join('') + '</div>'; }
+  else h += '<div class="bdsec"><span>遇到它以后才会显示介绍和弱点。</span></div>';
+  h += '<div class="bdsec"><b>第一次击败奖励</b><span>' + bstRwTxt(Object.assign({}, R, { xp: undefined })).replace(/ · xp ×undefined/, '') + ' · 经验' + (n ? '（已领）' : '') + '</span></div>';
+  return h + '</div>'; }
+
+/* ---- the button in the 更多 tray + PC key H ---- */
+setTimeout(function bstBtn() { try { const tray = $('qtray'); if (!tray) { setTimeout(bstBtn, 500); return; } if ($('bBest')) return;
+    const b = document.createElement('button'); b.id = 'bBest'; b.className = 'bagbtn qitem'; b.innerHTML = '<span class="qic">' + BST_SVG + '</span><small class="qlb">图鉴</small>';
+    b.addEventListener('click', e => { e.stopPropagation(); setTimeout(() => { try { qTray(false); } catch (er) { } }, 50); bstOpen(); }); tray.appendChild(b); bstDot(); } catch (e) { } }, 300);
+try { KEYB.push(['KeyH', 'H', 'bBest', '丧尸图鉴']); } catch (e) { }
+try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) g[1].push(['bBest', '图鉴', '丧尸和首领的图鉴：遇到会拍照，打倒就点亮，收集进度有奖励（电脑：H）']); } catch (e) { }
+window.addEventListener('keydown', e => { if (e.code === 'Escape' && $('bstM') && $('bstM').classList.contains('show')) { e.stopImmediatePropagation(); bstClose(); } }, true);
+
+/* ---- save ---- */
+shopSave = (o => function () { const r = o.apply(this, arguments); try { r.bst = BSTS(); } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o.apply(this, arguments); S.bst = { s: {}, k: {}, m: {} };
+  try { const b = d && d.sh && d.sh.bst; if (b) { for (const k in b.s || {}) S.bst.s[k] = +b.s[k] || Date.now(); for (const k in b.k || {}) S.bst.k[k] = b.k[k] | 0; for (const k in b.m || {}) S.bst.m[k] = Math.min(4, b.m[k] | 0); }
+    else if (S.col) { for (const k of BST_Z) if (S.col['z:' + k]) { S.bst.s['Z:' + k] = Date.now(); S.bst.k['Z:' + k] = 1; } }   /* older saves: the old 丧尸图鉴 kills count */
+    if (typeof _seenRZ !== 'undefined') for (const k in S.bst.s) if (k.startsWith('Z:')) _seenRZ[k.slice(2)] = 1; } catch (e) { }
+  setTimeout(bstDot, 500); })(shopLoad);
+// a region zombie's first-sight banner also marks it seen (so it never comes back)
+try { const st = document.createElement('style'); st.textContent =
+  '#bstM{position:fixed;inset:0;z-index:9100;background:rgba(6,4,8,.6);display:none;align-items:center;justify-content:center;padding:12px;box-sizing:border-box}#bstM.show{display:flex}' +
+  '#bstM .bstb{width:min(760px,100%);max-height:100%;overflow-y:auto;overflow-x:hidden;padding:12px;border-radius:16px;background:linear-gradient(#26222c,#17141b);border:1px solid rgba(255,200,140,.35);box-sizing:border-box;color:#f2e6d8}' +
+  '#bstM .bsth{display:flex;align-items:center;gap:10px}#bstM .bsth b{font-size:18px;color:#ffd8a0}#bstM .bsth span{flex:1;font-size:11.5px;opacity:.65}#bstM .bstx{width:34px;height:34px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.35);color:#fff;font-size:16px}' +
+  '#bstM .bstt{display:flex;gap:6px;margin:10px 0 8px;overflow-x:auto;scrollbar-width:none}#bstM .bstt button{flex:0 0 auto;position:relative;padding:6px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e8dccb;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:1px}' +
+  '#bstM .bstt button small{font-size:10px;opacity:.7}#bstM .bstt button.on{background:linear-gradient(#a8622a,#7a3e1a);border-color:#ffb46a;color:#fff}#bstM .bstt button.dot:after,#bBest.bdot:after{content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#ff4a3a;box-shadow:0 0 4px #ff4a3a}#bBest{position:relative}' +
+  '#bstM .bstp{display:flex;align-items:center;gap:10px;font-size:12px}#bstM .bstbar{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}#bstM .bstbar i{display:block;height:100%;background:linear-gradient(90deg,#ff9a4a,#ffd27a)}' +
+  '#bstM .bstms{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0 10px}#bstM .bmsr{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 4px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);text-align:center}' +
+  '#bstM .bmsr b{color:#ffd27a;font-size:13px}#bstM .bmsr span{font-size:10px;opacity:.75;line-height:1.35}#bstM .bmsr em{font-style:normal;font-size:11px;opacity:.7}#bstM .bmsr.got{opacity:.55}#bstM .bmsr.can{border-color:#ffc94a;box-shadow:0 0 10px rgba(255,200,80,.35)}' +
+  '#bstM .bmsr button{padding:4px 10px;border-radius:8px;border:1px solid #ffc94a;background:linear-gradient(#ffcf5a,#e09a2a);color:#3a1e08;font-weight:800;font-size:12px}' +
+  '#bstM .bstg{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}#bstM .bcard{display:flex;flex-direction:column;align-items:center;gap:3px;padding:5px 4px 7px;border-radius:12px;border:1px solid rgba(255,255,255,.1);background:rgba(0,0,0,.25);color:#e8dccb;min-width:0}' +
+  '#bstM .bcard b{font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#bstM .bcard small{font-size:10px;opacity:.65;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#bstM .bcard.lit{border-color:rgba(255,200,100,.7);background:linear-gradient(rgba(255,190,90,.14),rgba(0,0,0,.25))}#bstM .bcard.lit b{color:#ffd8a0}' +
+  '#bstM .bpic{width:100%;aspect-ratio:150/190;border-radius:9px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:radial-gradient(#2e2a36,#141218)}#bstM .bpic img{width:100%;height:100%;object-fit:cover;display:block}' +
+  '#bstM .bpic.dim img{filter:grayscale(.85) brightness(.75)}#bstM .bpic.none b{font-size:34px;color:rgba(255,255,255,.18)}#bstM .bpic .nop{font-size:10px;opacity:.5;text-align:center;font-weight:400}#bstM .bpic.lit{box-shadow:inset 0 0 0 1px rgba(255,210,120,.6)}' +
+  '#bstM .bdet{display:flex;flex-direction:column;gap:8px}#bstM .bback{align-self:flex-start;padding:5px 10px;border-radius:9px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.3);color:#e8dccb;font-size:12.5px}' +
+  '#bstM .bdtop{display:flex;gap:12px;align-items:flex-start}#bstM .bdtop .bpic{width:128px;flex:0 0 128px}#bstM .bdinfo{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}#bstM .bdinfo b{font-size:18px;color:#ffd8a0}#bstM .bdinfo i{font-style:normal;font-size:11px;color:#ffb27a}' +
+  '#bstM .bdinfo p{margin:0;font-size:12.5px;opacity:.85}#bstM .bdinfo em{font-style:normal;color:#ffd27a;font-weight:800}#bstM .bdinfo u{text-decoration:none;padding:1px 8px;border-radius:8px;background:rgba(255,255,255,.1);font-size:11.5px}#bstM .bdinfo u.lit{background:rgba(255,190,80,.25);color:#ffd27a}#bstM .bdinfo u.no{opacity:.6}' +
+  '#bstM .bdsec{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.05)}#bstM .bdsec b{font-size:12.5px;color:#ffc98a}#bstM .bdsec span{font-size:12.5px;line-height:1.5;opacity:.9}#bstM .bdsec .bdtip:before{content:"▸ ";color:#ff9a5a}#bstM .bmap{align-self:flex-start;margin-top:2px}' +
+  '@media (orientation:landscape){#bstM .bstg{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}}';
+  document.head.appendChild(st); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -32419,4 +32600,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795910321').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795911108').catch(()=>{});</script></body></html>
