@@ -2938,7 +2938,20 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) audio
 window.addEventListener('pagehide', audioPause); window.addEventListener('blur', () => setTimeout(() => { if (document.hidden) audioPause(); }, 50)); window.addEventListener('pageshow', audioResume); window.addEventListener('focus', audioResume);
 window.emberAudio = on => { if (on) audioResume(); else audioPause(); };   // called by the Android app when it goes to the background
 // out(pan): a destination node, optionally panned left/right (-1..1)
-function out(pan) { if (!pan || !AC.createStereoPanner) return BUS; const p = AC.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); p.connect(BUS); return p; }
+function out(pan) { const B = _rlBus || BUS; if (!pan || !AC.createStereoPanner) return B; const p = AC.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); p.connect(B); return p; }
+/* reload sounds go through their own gain node so a cancelled reload (weapon switch, death) can be cut off at once (owner 29 Nov) */
+let _rlBus = null, _rlG = null; const RLQ = { off: 0 };
+// weapon switch: guns = leather holster rub + metal draw + slide click; melee = blade drawn from its sheath (shing), axe/pick heavier
+function drawSfx(id) { if (!AC) return; const W = WEAP[id]; if (!W) return;
+  if (W.cls === 'melee') { const hv = id === 'axe' || id === 'pick';
+    sfxNoise(.07, .14, 900, { type: 'bandpass', q: 1.2 });
+    sfxNoise(.26, hv ? .2 : .26, hv ? 2200 : 3600, { type: 'bandpass', q: 3, f1: hv ? 4200 : 8200, delay: .04 });
+    sfxTone(hv ? 1400 : 2600, hv ? 1250 : 2450, hv ? .25 : .5, hv ? .05 : .07, 'sine', { delay: .26 }); sfxTone(hv ? 2100 : 3900, hv ? 1900 : 3700, .35, .03, 'sine', { delay: .27 });
+    if (hv) sfxTone(160, 90, .1, .18, 'triangle', { delay: .3 }); return; }
+  sfxNoise(.12, .16, 700, { type: 'bandpass', q: 1 });
+  sfxNoise(.08, .2, 2600, { type: 'bandpass', q: 2, delay: .1 }); sfxTone(420, 260, .05, .14, 'square', { delay: .11 });
+  sfxNoise(.04, .26, 3400, { type: 'highpass', delay: .24 }); sfxTone(1300, 800, .03, .18, 'square', { delay: .24 }); }
+function reloadSfxCut() { try { if (_rlG && AC) { const t = AC.currentTime; _rlG.gain.cancelScheduledValues(t); _rlG.gain.setValueAtTime(_rlG.gain.value, t); _rlG.gain.linearRampToValueAtTime(0, t + .03); const g = _rlG; setTimeout(() => { try { g.disconnect(); } catch (e) { } }, 120); } } catch (e) { } _rlG = null; }
 const _nb = {};
 function noiseBuf(dur) { const k = Math.round(dur * 50); if (_nb[k]) return _nb[k]; const n = Math.max(1, Math.floor(AC.sampleRate * dur)), b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2); return (_nb[k] = b); }
 function sfxNoise(dur, vol, freq, o) {
@@ -2959,8 +2972,12 @@ function sfxTone(f0, f1, dur, vol, type, o) {
 // where a world position sits for the ears: [volume 0..1, pan -1..1]
 function earOf(x, z, range) { const dx = x - player.pos.x, dz = z - player.pos.z, d = Math.hypot(dx, dz); return [Math.max(0, 1 - d / (range || 30)), clamp(dx / 14, -.9, .9)]; }
 // reloading, timed to the real reload: magazine out, the empty one clatters, a fresh one clicks in, slide / bolt / pump
-function reloadSfx(id) {
-  if (!AC) return; const W = WEAP[id]; if (!W || W.cls === 'melee') return; const rt = reloadTime(), d = k => ({ delay: rt * k });
+// off = seconds before the first sound (the reload button waits .32 s for a possible 2nd tap = weapon switch); the sequence is squeezed so it still ends with the reload
+function reloadSfx(id, off) {
+  if (!AC) return; const W = WEAP[id]; if (!W || W.cls === 'melee') return; reloadSfxCut(); _rlG = AC.createGain(); _rlG.connect(BUS); _rlBus = _rlG;
+  try { reloadSfx0(id, off || 0); } finally { _rlBus = null; } }
+function reloadSfx0(id, off) {
+  const rt0 = reloadTime(), rt = Math.max(.3, rt0 - off), d = k => ({ delay: off + rt * k });
   const click = (k, f, v) => { sfxNoise(.04, v * 1.2, f, Object.assign({ type: 'bandpass', q: 2 }, d(k))); sfxTone(f * .7, f * .55, .025, v, 'square', d(k)); };
   if (id === 'shotgun') {
     const n = 3; for (let i = 0; i < n; i++) { click(.12 + i * .22, 1500, .26); sfxNoise(.06, .18, 700, d(.15 + i * .22)); }
@@ -2976,7 +2993,7 @@ function reloadSfx(id) {
   click(.02, 2000, .26);                                                                    // release
   sfxNoise(.09, .22, 800, d(.28)); sfxTone(260, 180, .07, .16, 'triangle', d(.28));          // empty mag drops
   click(.66, 1500, .32); sfxNoise(.05, .25, 1200, d(.68));                                  // new mag seated
-  sfxNoise(.06, .32, 3200, Object.assign({ type: 'highpass' }, d(.9))); sfxTone(700, 1500, .045, .22, 'square', d(.9)); sfxTone(1500, 700, .04, .22, 'square', { delay: rt * .9 + .07 });   // slide / charging handle
+  sfxNoise(.06, .32, 3200, Object.assign({ type: 'highpass' }, d(.9))); sfxTone(700, 1500, .045, .22, 'square', d(.9)); sfxTone(1500, 700, .04, .22, 'square', { delay: off + rt * .9 + .07 });   // slide / charging handle
 }
 // one sound per weapon: fire, hit (melee) and reload
 const WSFX = {
@@ -2999,7 +3016,7 @@ const sfx = {
   boom() { sfxNoise(.5, .6, 380); sfxTone(90, 30, .5, .35, 'sine'); },
   build() { sfxTone(300, 520, .12, .12, 'square'); },
   growl() { if (!playV('roar', .35, { rate: vR(.8, .95), lp: 1400 })) sfxTone(95, 45, .5, .1, 'sawtooth'); },
-  reload() { reloadSfx(S.wp); }
+  reload() { reloadSfx(S.wp, RLQ.off); }
 };
 /* zombie voices: each zombie moans now and then, but at most 3 voices at once and only the near ones;
    footsteps of the whole crowd are mixed into one soft shuffle so 30 zombies never sound like 30 drums */
@@ -32538,7 +32555,7 @@ function gatherNear() {
   return best;
 }
 // switch the model in your hands without the usual swap message
-function quietWield(id) { if (!WEAP[id] || id === S.wp) return; wState(S.wp).m = S.mag; S.wp = id; S.reload = 0; S.swingT = 0; S.magSize = magSizeNow(); const m = wState(id).m; S.mag = m == null ? S.magSize : Math.min(m, S.magSize); equipModel(); refreshHud(); }
+function quietWield(id) { if (!WEAP[id] || id === S.wp) return; wState(S.wp).m = S.mag; S.wp = id; S.reload = 0; reloadSfxCut(); S.swingT = 0; S.magSize = magSizeNow(); const m = wState(id).m; S.mag = m == null ? S.magSize : Math.min(m, S.magSize); equipModel(); refreshHud(); }
 function gatherBack() { if (GATH.back) { const b = GATH.back; GATH.back = null; quietWield(b); } }
 function gatherAct() {
   if (GATH.p) { pickPlant(GATH.p); return; }
@@ -32572,7 +32589,7 @@ function useMed() {
 const _wingW = () => { try { return !S.isl && typeof hasWings === 'function' && hasWings(); } catch (e) { return false; } };
 /* ============ death ============ */
 function playerDie() {
-  S.dead = true; input.fire = false; pm.g.rotation.x = -1.4; pm.g.position.y = .3 + (typeof hillGy === 'function' ? hillGy() : 0);
+  S.dead = true; input.fire = false; reloadSfxCut(); pm.g.rotation.x = -1.4; pm.g.position.y = .3 + (typeof hillGy === 'function' ? hillGy() : 0);
   S.sprint = false; const D = dif(), lost = Math.min(S.xp, Math.round(xpNeed(S.level) * D.xp)); S.xp -= lost;
   // the price of dying grows with the difficulty: coins, common materials, worn gear
   const lc = Math.floor(S.coin * D.coin); S.coin -= lc; const lm = [];
@@ -32592,7 +32609,7 @@ function equip(id) {
   if (!WEAP[id] || wLv(id) <= 0 || id === S.wp || S.dead) return;
   wState(S.wp).m = S.mag; S.wpPrev = S.wp; S.wp = id; S.reload = 0; S.swingT = 0; S.fireCd = .15;
   S.magSize = magSizeNow(); const m = wState(id).m; S.mag = m == null ? S.magSize : Math.min(m, S.magSize);
-  equipModel(); if (AC) { sfxNoise(.06, .22, 2200); sfxTone(900, 1300, .04, .16, 'square', { delay: .05 }); } feed('换上 ' + wName(id) + ' Lv.' + wLv(id), '#ffc46b'); refreshHud(); saveGame();
+  equipModel(); reloadSfxCut(); drawSfx(id); feed('换上 ' + wName(id) + ' Lv.' + wLv(id), '#ffc46b'); refreshHud(); saveGame();
 }
 const swapWeapon = () => { if (wLv(S.wpPrev) > 0) equip(S.wpPrev); else { const o = W_ORDER.find(id => id !== S.wp && wLv(id) > 0); if (o) equip(o); } };
 /* ============ radar ============ */
@@ -32967,7 +32984,7 @@ function bindBtn(id, down, up) {
 bindBtn('bFire', () => { input.fire = true; }, () => { input.fire = false; });
 // reload: tap to reload, double-tap to switch to the backup weapon
 let _rlTap = 0;
-bindBtn('bReload', () => { const now = performance.now(); if (now - _rlTap < 320) { _rlTap = 0; S.reload = 0; swapWeapon(); $('bReload').classList.remove('flash'); void $('bReload').offsetWidth; $('bReload').classList.add('flash'); } else { _rlTap = now; startReload(); } });
+bindBtn('bReload', () => { const now = performance.now(); if (now - _rlTap < 320) { _rlTap = 0; S.reload = 0; reloadSfxCut(); swapWeapon(); $('bReload').classList.remove('flash'); void $('bReload').offsetWidth; $('bReload').classList.add('flash'); } else { _rlTap = now; RLQ.off = .32; try { startReload(); } finally { RLQ.off = 0; } } });
 bindBtn('bMed', useMed); bindBtn('bGather', gatherAct);
 bindBtn('bBuild', toggleBuild, null);
 bindBtn('bPlace', placeBuild); bindBtn('bRot', rotateBuild);
@@ -33091,4 +33108,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795942341').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795943037').catch(()=>{});</script></body></html>
