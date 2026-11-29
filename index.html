@@ -28469,7 +28469,7 @@ const GBX_W = { 0: 10, 2: 7, 3: 4, 4: 2, 5: .5 };
 try { for (let i = WSK_DIRECT.length - 1; i >= 0; i--) if (/^jian9/.test(WSK_DIRECT[i][0])) WSK_DIRECT.splice(i, 1); const j = SKIN_DIRECT.indexOf('jxian'); if (j >= 0) SKIN_DIRECT.splice(j, 1); WINGS.jsword.box = 1; } catch (e) { }
 const GBX_G = { 0: ['普通', '#b9b2aa'], 2: ['稀有', '#5aa9ff'], 3: ['史诗', '#c28bff'], 4: ['传说', '#ffc94a'], 5: ['神话', '#ff4d8d'] };
 const X9_SKINS = [['jian9', 'rifle'], ['jian9b', 'blade'], ['jian9p', 'pistol'], ['jian9s', 'sniper'], ['jian9g', 'shotgun'], ['jian9a', 'axe'], ['jian9k', 'pick']];
-const gbxIt = (r, k, n) => ({ r, n: ((typeof ITEMS !== 'undefined' && ITEMS[k] && ITEMS[k].n) || { coin: '余烬币' }[k] || k) + ' ×' + n, ic: 'item:' + k, f: () => gain(k, n) });
+const gbxIt = (r, k, n) => ({ r, get n() { return ((typeof ITEMS !== 'undefined' && ITEMS[k] && ITEMS[k].n) || (typeof MAT !== 'undefined' && MAT[k] && MAT[k].n) || { coin: '余烬币' }[k] || k) + ' ×' + n; }, ic: 'item:' + k, f: () => gain(k, n) });
 const GBX = {
   xian: { n: '九霄 · 修仙时装箱', sub: '神话时装「九霄剑仙」 · 传说飞剑「青冥飞剑」', big: 'skin:jxian', th: 'xian',
     slots: () => [
@@ -31858,6 +31858,64 @@ setInterval(tuiFlash, 200);
 try { const st = document.createElement('style'); st.textContent = '#storyTrk.tuiFl{animation:tuiFl 1.4s ease-out}#storyTrk.tuiFl>b{color:#ffe28a}' +
   '@keyframes tuiFl{0%{box-shadow:0 0 0 0 rgba(255,206,90,0);border-color:rgba(255,206,90,.3)}15%{box-shadow:0 0 0 3px rgba(255,206,90,.95),0 0 22px 6px rgba(255,190,60,.75);border-color:#ffd25a;background:rgba(120,84,20,.75)}55%{box-shadow:0 0 0 2px rgba(255,206,90,.6),0 0 14px 3px rgba(255,190,60,.4);border-color:#ffd25a}100%{box-shadow:0 0 0 0 rgba(255,206,90,0)}}';
   document.head.appendChild(st); } catch (e) { }
+/* ============ 概率说明「!」 (owner 29 Nov: 每个抽奖都要像王者荣耀那样有个感叹号告诉玩家多少倍率 + 保底规则) ============
+   The 补给抽奖 pools already had one (poolInfo in r_shop.js). Added here:
+   - 九霄 boxes (z_gbox.js gbxPage): the REAL odds of the next draw by grade (weights GBX_W over the prizes still in the box, so
+     the numbers change after every draw), the chance the 神话 has come out by draw N (seeded simulation from the box as it is
+     now), every prize per grade (drawn ones ticked), the price of each draw and the box rules.
+   - 蓝图抽奖机 (z_bp.js renderBpm): BPG odds, every prize per grade, 保底 60 + 十连 ≥ 史诗, your current count.
+   - poolInfo (old pools) gets your current 保底 count as a last line. */
+const ODDS_IC = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="#fff" stroke-width="1.8"/><path d="M12 6.6v7.2" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.35" fill="#fff"/></svg>';
+function oddsPop(title, html) { const old = $('ginfo'); if (old && old.parentNode) old.parentNode.removeChild(old);
+  const m = document.createElement('div'); m.id = 'ginfo'; m.className = 'skpv'; const bx = document.createElement('div'); bx.className = 'skpvbox ginfobox'; m.appendChild(bx);
+  bx.innerHTML = '<button class="skpvx" aria-label="关闭">✕</button><b class="gih">' + title + '</b><div class="gitxt">' + html + '</div>';
+  document.body.appendChild(m); const close = () => { if (m.parentNode) m.parentNode.removeChild(m); };
+  bx.querySelector('.skpvx').addEventListener('click', close); m.addEventListener('click', e => { if (e.target === m) close(); }); }
+function oddsBtn(host, fn) { if (!host || host.querySelector(':scope > .ginfo')) return; const b = document.createElement('button'); b.className = 'ginfo'; b.setAttribute('aria-label', '概率说明'); b.innerHTML = ODDS_IC;
+  b.addEventListener('click', e => { e.stopPropagation(); fn(); }); host.appendChild(b); }
+const oddsPct = p => (p >= .9995 ? '100' : p < .0005 && p > 0 ? '<0.1' : (p * 100).toFixed(1)) + '%';
+
+/* ---- 九霄 boxes ---- */
+// chance that the 神话 slot has been drawn by each later draw (seeded, so the numbers do not jump between openings)
+function gbxMythBy(SL, left) { const out = [], N = 20000, R = mulberry32(strSeed('gbxodds' + left.join(','))), cnt = new Array(left.length).fill(0);
+  const mi = left.findIndex(i => SL[i].r === 5); if (mi < 0) return out;
+  for (let t = 0; t < N; t++) { const L = left.slice(); for (let d = 0; d < left.length; d++) { let sum = 0; for (const i of L) sum += GBX_W[SL[i].r] || 1; let x = R() * sum, j = 0;
+      while (j < L.length - 1 && x >= (GBX_W[SL[L[j]].r] || 1)) { x -= GBX_W[SL[L[j]].r] || 1; j++; }
+      if (SL[L[j]].r === 5) { cnt[d]++; break; } L.splice(j, 1); } }
+  let acc = 0; for (let d = 0; d < left.length; d++) { acc += cnt[d]; out.push(acc / N); } out[out.length - 1] = 1; return out; }
+function gbxOdds(k) { const B = GBX[k], st = GBXS()[k], SL = B.slots(), n = st.g.length, left = SL.map((s, i) => i).filter(i => !st.g.includes(i));
+  const sum = left.reduce((a, i) => a + (GBX_W[SL[i].r] || 1), 0);
+  let h = '<div class="oddsnote">一箱 10 样奖励，抽到的打勾、不会再抽到。下面是<b>下一抽</b>的真实概率，每抽一次都会重新计算。</div>';
+  for (const r of [5, 4, 3, 2, 0]) { const ss = SL.map((s, i) => [s, i]).filter(([s]) => s.r === r); if (!ss.length) continue; const G = GBX_G[r];
+    const w = left.filter(i => SL[i].r === r).reduce((a, i) => a + (GBX_W[r] || 1), 0), p = sum ? w / sum : 0;
+    h += '<div><b style="color:' + G[1] + '">' + G[0] + ' ' + oddsPct(p) + '</b>' + ss.map(([s, i]) => st.g.includes(i) ? '<s>✓ ' + gbxTxt(s) + '</s>' : gbxTxt(s)).join('、') + '</div>'; }
+  const my = left.length ? gbxMythBy(SL, left) : [];
+  if (my.length) h += '<div class="oddsby"><b style="color:#ff4d8d">神话什么时候出</b><span class="oddsg">' + my.map((p, d) => '<i><small>到第 ' + (n + d + 1) + ' 抽</small>' + oddsPct(p) + '</i>').join('') + '</span></div>';
+  else if (n) h += '<div class="oddsnote">这一箱的神话已经抽到了。</div>';
+  h += '<div><b style="color:#ffd27a">每抽价格</b>' + GBX_PRICE.map((p, i) => (i === n ? '<u>第 ' + (i + 1) + ' 抽 ' + p + '</u>' : '第 ' + (i + 1) + ' 抽 ' + p)).join(' · ') + ' 晶石（一箱合计 ' + GBX_PRICE.reduce((a, b) => a + b, 0) + '）</div>';
+  h += '<div class="gis">保底：抽满 10 次就拿到箱里全部 10 样，所以神话最晚第 10 抽一定出。神话越到后面越容易出（它的权重最低）。' +
+    (k === 'xian' ? '修仙时装箱是限定一箱，抽完就关闭。' : '武器箱抽到神话后，箱子马上重新开始（价格回到 ' + GBX_PRICE[0] + ' 晶石），神话奖励是七把九霄武器皮肤里你没有的任选一把；七把都拥有后箱子关闭。') +
+    ' 已经拥有的外观换成强化石。</div>';
+  oddsPop(B.n + ' · 概率说明', h); }
+gbxPage = (o => function (box, k) { const r = o.apply(this, arguments); try { const hs = box.querySelectorAll('.gbxhero'); oddsBtn(hs[hs.length - 1], () => gbxOdds(k)); } catch (e) { console.warn('odds gbx', e); } return r; })(gbxPage);
+
+/* ---- 蓝图抽奖机 ---- */
+function bpmOdds() { const nm = x => typeof x[0] === 'function' ? x[2] : x[0];
+  let h = '<div class="oddsnote">每一抽的概率都一样（十连也一样）。</div>';
+  for (const G of BPG) { const L = BPPOOL[G.r] || []; if (!L.length) continue; const each = G.p / L.length;
+    h += '<div><b style="color:' + G.c + '">' + G.n + ' ' + oddsPct(G.p) + '</b>' + L.map(x => nm(x) + '<small class="oddse">' + oddsPct(each) + '</small>').join('、') + '</div>'; }
+  h += '<div class="gis">保底：连续 ' + BP_PITY + ' 抽没出神话，第 ' + BP_PITY + ' 抽必出神话（你现在 ' + (S.bmp | 0) + ' / ' + BP_PITY + '）；十连至少一个史诗。重复的蓝图变成「蓝图精华」（稀有 1 / 史诗 4 / 传说 12 / 神话 40），去「蓝图兑换」换你想要的。</div>';
+  oddsPop('蓝图抽奖机 · 概率说明', h); }
+renderBpm = (o => function () { const r = o.apply(this, arguments); try { oddsBtn(document.querySelector('.bpmhero'), bpmOdds); } catch (e) { } return r; })(renderBpm);
+
+/* ---- the old pools: show where your 保底 is ---- */
+poolInfo = (o => function (K) { o.apply(this, arguments);
+  try { const t = document.querySelector('#ginfo .gitxt'); if (t) { const d = document.createElement('div'); d.className = 'gis'; d.innerHTML = '保底：' + MPITY + ' 抽内必出神话（你现在 ' + (S[MKEY[K]] | 0) + ' / ' + MPITY + '，抽到神话后重新计数）；十连至少一个史诗。每一抽的概率都一样。'; t.appendChild(d); } } catch (e) { } })(poolInfo);
+
+try { const st = document.createElement('style'); st.textContent = '.gbxhero .ginfo{z-index:4}.bpmhero .ginfo{z-index:4}' +
+  '.gitxt s{text-decoration:none;opacity:.45}.gitxt u{text-decoration:none;color:#ffe08a;font-weight:700}.oddsnote{font-size:12.5px!important;color:#cbbfb4!important}.oddsnote b{min-width:0!important;margin:0!important;color:#ffe08a}' +
+  '.oddse{font-size:11px;opacity:.65;margin-left:3px}.oddsg{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.oddsg i{font-style:normal;display:flex;flex-direction:column;align-items:center;min-width:58px;padding:4px 6px;border-radius:8px;background:rgba(255,77,141,.12);border:1px solid rgba(255,77,141,.35);font-weight:700;color:#ffd0e0}.oddsg small{font-size:10.5px;font-weight:400;color:#d8c0c8}';
+  document.head.appendChild(st); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -32936,4 +32994,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795926913').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795927543').catch(()=>{});</script></body></html>
