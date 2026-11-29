@@ -3965,7 +3965,7 @@ function updateZombie(z, dt) {
   if (z.hasteT > 0) { z.hasteT -= dt; speed *= 1.35; }
   if (z.hold) { z.hold = false; mx = mz = 0; }
   { const ox = z.pos.x, oz = z.pos.z; z.pos.x += mx * speed * dt * (waterAt(ox, oz) > .2 ? .6 : 1) + z.knx * dt; z.pos.z += mz * speed * dt * (waterAt(ox, oz) > .2 ? .6 : 1) + z.knz * dt;
-    if (deepAt(z.pos.x, z.pos.z) && !deepAt(ox, oz)) { z.pos.x = ox; z.pos.z = oz; z.wt = 0;   /* villages are no longer safe: zombies can walk in; the guards deal with them */
+    if (deepAt(z.pos.x, z.pos.z) && !deepAt(ox, oz) && !(chase && typeof zSwimIn === 'function' && zSwimIn(z))) { z.pos.x = ox; z.pos.z = oz; z.wt = 0;   /* villages are no longer safe: zombies can walk in; the guards deal with them */
       // can't get in (village fence / deep water): don't pile up at the edge, give up for a while and wander off
       if (chase && !z.boss && !z.idef) { z.edgeT = (z.edgeT || 0) + dt; if (z.edgeT > 2.5) { z.edgeT = 0; z.chasing = false; z.horde = false; z.giveT = S.t + 10; z.wx = -mx; z.wz = -mz; z.wt = 4; } } }
     // up on the floors: they may walk anywhere on them (also across from one floor tile to the next), just not off the edge
@@ -31940,6 +31940,41 @@ try { WEAP.sniper.d = WEAP.sniper.d.replace('一枪穿透 3 个', '一枪穿透 
 try { const st = document.createElement('style'); st.textContent = '#snpRing{position:absolute;left:2px;top:2px;width:22px;height:22px;pointer-events:none;--k:0}' +
   '#snpRing i{position:absolute;left:50%;top:50%;width:calc(6px + 14px * var(--k));height:calc(6px + 14px * var(--k));transform:translate(-50%,-50%);border-radius:50%;border:2px solid #ffa04a;box-sizing:border-box;transition:width .08s,height .08s}' +
   '#snpRing.st i{border-color:#7dff9a;background:#7dff9a;box-shadow:0 0 6px #7dff9a}'; document.head.appendChild(st); } catch (e) { }
+/* ============ 丧尸会游泳 (owner 29 Nov: 僵尸在海上走路，可以给他们加入游泳动作；海上不会生成僵尸) ============
+   Answers: they SWIM and slowly chase you; no spawning in the sea outside the mainland; a swimming zombie still grabs you.
+   - Mainland (not island, not dungeon): in water deeper than ZSW.deep a zombie sinks to the shoulders (pos.y = −1.05 × size, small
+     bob), slows (slowT → ×.55 on top of b2's ×.6 in water) and does a swimming crawl: body leant forward, head up, arms
+     windmilling, legs kicking, ripples now and then. On the island the old wading code (z_swim2 compSwimTick) already sinks them;
+     they get the same pose here.
+   - A CHASING normal zombie may now step from shallow into deep water (b2_enemies used to push every zombie back at the edge,
+     `zSwimIn`); bosses and wanderers still stop at the edge.
+   - spawnZombie in the open sea (past the coast, deep) moves the spawn point toward the continent until it is on land. */
+const ZSW = { deep: 1.0 };
+const zSwimIn = z => !S.isl && !S.dun && !z.boss && !z.idef && !z.pvp && !z.mirror;
+function zSwimDepth(z) { try {
+    if (S.dun) return 0;
+    if (S.isl) { if (typeof islWaterLevel !== 'function') return 0; const l = islWaterLevel(z.pos.x, z.pos.z); return l == null ? 0 : l - swGround(z.pos.x, z.pos.z); }
+    return waterAt(z.pos.x, z.pos.z); } catch (e) { return 0; } }
+function zSwimPose(z, t) { const h = z.h; if (!h) return; const ph = t * 5.5 + (z.face || 0) * 3;
+  if (h.body) { h.body.rotation.x = (z.crawl ? 1.2 : 0) + .9; h.body.rotation.z = Math.sin(ph) * .12; }
+  if (h.head) h.head.rotation.x = -.75;
+  if (h.armL) { h.armL.rotation.x = -(ph % 6.283); h.armL.rotation.z = .2; } if (h.armR) { h.armR.rotation.x = -((ph + Math.PI) % 6.283); h.armR.rotation.z = -.2; }
+  if (h.legL) h.legL.rotation.x = Math.sin(t * 11 + z.face) * .45; if (h.legR) h.legR.rotation.x = -Math.sin(t * 11 + z.face) * .45; }
+function zSwimOff(z) { const h = z.h; z.swim = 0; if (!h) return; if (h.body) { h.body.rotation.x = z.crawl ? 1.2 : 0; h.body.rotation.z = 0; } if (h.head) h.head.rotation.x = 0; if (h.armL) h.armL.rotation.z = 0; if (h.armR) h.armR.rotation.z = 0; }
+function zSwimTick(dt) { if (S.dun || !S.started) return; const t = S.t || 0;
+  for (const z of zombies) { if (z.dead || z.removed || !z.pos || z.up || z.pvp || z.mirror) continue; const sc = z.sc || 1, wd = zSwimDepth(z);
+    if (wd > ZSW.deep * sc) { z.swim = 1; z.slowT = Math.max(z.slowT || 0, .25);
+      if (!S.isl) z.pos.y = -1.05 * sc + Math.sin(t * 2.6 + z.face) * .05;
+      if (!(z.stg > 0)) zSwimPose(z, t);
+      z._swr = (z._swr || 0) - dt; if (z._swr <= 0) { z._swr = rand(.5, 1.1); try { burst(z.pos.x + rand(-.3, .3), (S.isl ? z.pos.y + 1.1 * sc : .02), z.pos.z + rand(-.3, .3), 0xdff6ff, 2, 1); } catch (e) { } } }
+    else if (z.swim) zSwimOff(z); } }
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { zSwimTick(dt); } catch (e) { } return r; })(petsTick);
+/* no zombies are born in the open sea */
+spawnZombie = (o => function (type, x, z) { try { if (!S.isl && !S.dun && typeof coastR === 'function' && waterAt(x, z) > 1.6 && Math.hypot(x, z) > coastR(x, z) - 60) {
+      const d = Math.hypot(x, z) || 1, ux = -x / d, uz = -z / d; let nx = x, nz = z;
+      for (let i = 0; i < 120 && waterAt(nx, nz) > .3; i++) { nx += ux * 8; nz += uz * 8; }
+      if (waterAt(nx, nz) <= .3) { arguments[1] = nx; arguments[2] = nz; } } } catch (e) { }
+  return o.apply(this, arguments); })(spawnZombie);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -33018,4 +33053,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795928221').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795928572').catch(()=>{});</script></body></html>
