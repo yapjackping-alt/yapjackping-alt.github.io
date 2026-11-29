@@ -5124,53 +5124,19 @@ function traderFace(t, dt, x, z) {
   t.h.body.position.y = Math.sin(S.t * 2) * .02;
   return d;
 }
-const merch = { on: false, g: null, obs: [], t: 0, x: 0, z: 0, near: false, h: null };
 const homeM = { g: null, h: null, x: HOME.x - 14, z: HOME.z + 4, near: false };
 (function homeTrader() {
   const tr = makeTrader('家园商人', '#9ff29a', 0x7fe06a, 14); tr.root.position.set(homeM.x, 0, homeM.z); scene.add(tr.root);
   homeM.g = tr.root; homeM.h = tr.h; tr.h.g.rotation.y = 1.2;
   homeM.obs = [addCircle(homeM.x, homeM.z, 1.2, { pass: true }), addBox(homeM.x + 2.2, homeM.z + .4, 1.4, .7, { pass: true })];
 })();
-S.merchT = 150; S.merchFail = 0;
-function spawnMerchant() {
-  if (merch.on) return false;
-  let p = null;
-  for (let i = 0; i < 50 && !p; i++) {
-    const a = rand(0, 6.283), r = rand(32, 75);
-    const x = player.pos.x + Math.cos(a) * r, z = player.pos.z + Math.sin(a) * r;
-    if (nearSpecial(x, z, 20) || roadDist(x, z) < 2 || overlapsAny(x, z, 3.5, 3.5, 1) || insideHouse(x, z)) continue;
-    p = { x, z };
-  }
-  if (!p) return false;
-  const tr = makeTrader('流浪商人', '#ffd25a', 0xffd25a, 22); tr.root.position.set(p.x, 0, p.z); scene.add(tr.root);
-  merch.on = true; merch.g = tr.root; merch.h = tr.h; merch.x = p.x; merch.z = p.z; merch.t = 240; merch.near = false;
-  merch.obs = [addCircle(p.x, p.z, 1.2, { pass: true }), addBox(p.x + 2.2, p.z + .4, 1.4, .7, { pass: true })];
-  const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
-  banner('流浪商人出现了！', '在你的' + dirName(p.x - player.pos.x, p.z - player.pos.z) + '方向约 ' + Math.round(d) + ' 米，只停留 4 分钟，货最全', 5); sfx.growl();
-  return true;
-}
-function despawnMerchant(leave) {
-  if (!merch.on) return;
-  scene.remove(merch.g); merch.obs.forEach(removeObstacle); merch.obs = [];
-  merch.on = false; merch.near = false;
-  if ($('shop').classList.contains('show') && shopCtx === 'wild') closePanel('shop');
-  if (leave) banner('流浪商人离开了', '下一次不知道什么时候才会出现……', 3.2);
-}
 let _tradeShown = false;
 function merchTick(dt) {
   { const d = traderFace(homeM, dt, homeM.x, homeM.z); homeM.near = d < 5 && !S.dead; }
-  if (merch.on) {
-    merch.t -= dt;
-    const d = traderFace(merch, dt, merch.x, merch.z); merch.near = d < 4.8 && !S.dead;
-    if (merch.t <= 0) despawnMerchant(true);
-  } else if (!S.dead && !S.isl) {
-    S.merchT -= dt;
-    if (S.merchT <= 0) { S.merchT = 60; if (Math.random() < Math.min(.22, .07 + .01 * S.merchFail)) { S.merchFail = 0; spawnMerchant(); } else S.merchFail++; }
-  }
   const show = nearMerchant() !== null;
   const lbl = nearMerchant() === 'vil' ? '和' + nearVil.role + nearVil.name + '交易' : '与商人交易'; if (show !== _tradeShown || lbl !== $('bTrade').textContent) { _tradeShown = show; $('bTrade').style.display = show ? 'block' : 'none'; $('bTrade').textContent = lbl; }
 }
-function nearMerchant() { return merch.on && merch.near ? 'wild' : homeM.near ? 'home' : (!S.isl && nearVil) ? 'vil' : null; }
+function nearMerchant() { return homeM.near ? 'home' : (!S.isl && nearVil) ? 'vil' : null; }
 
 /* ---- trade window ---- */
 const SHOP_BUY = [
@@ -5183,10 +5149,6 @@ const SHOP_BUY = [
   { n: '火药 ×5', d: '武器升级材料', p: 105, f() { matAdd('powder', 5); }, c: MAT.powder.c },
   { n: '电子元件 ×3', d: '武器升级材料', p: 160, f() { matAdd('circuit', 3); }, c: MAT.circuit.c },
   { n: '洗点药剂', d: '返还全部天赋点，重新规划天赋树', p: 800, f() { treeReset(); }, c: '#7de0ff' },
-  { n: '精钢锭', d: '稀有 · 只有流浪商人有货', p: 260, f() { matAdd('steel', 1); }, c: MAT.steel.c, wild: 1 },
-  { n: '变异血清', d: '稀有 · 只有流浪商人有货', p: 320, f() { matAdd('serum', 1); }, c: MAT.serum.c, wild: 1 },
-  { n: '腐化晶体', d: '史诗 · 只有流浪商人有货', p: 1560, f() { matAdd('crystal', 1); }, c: MAT.crystal.c, wild: 1 },
-  { n: '终焉核心', d: '史诗 · 只有流浪商人有货，可重置天赋', p: 2730, f() { S.core++; }, c: MAT.core.c, wild: 1 }
 ];
 const SELL_PRICE = { wood: 1, metal: 3, powder: 8, circuit: 12, steel: 50, serum: 60, crystal: 210, core: 350 };
 const CRAFT = [
@@ -5219,20 +5181,20 @@ function shopRow(name, desc, color) {
 }
 function renderShop() {
   const home = shopCtx === 'home';
-  $('shopTitle').textContent = shopCtx === 'vil' && shopVil ? shopVil.vil.name + ' · ' + shopVil.role + shopVil.name : home ? '家园商人' : '流浪商人';
+  $('shopTitle').textContent = shopCtx === 'vil' && shopVil ? shopVil.vil.name + ' · ' + shopVil.role + shopVil.name : '家园商人';
   $('shopCoin').textContent = S.coin;
   $('tabMarket').style.display = home ? '' : 'none'; if (shopTab === 'craft') shopTab = 'buy';
   ['Buy', 'Sell', 'Craft', 'Market'].forEach(n => $('tab' + n).classList.toggle('on', shopTab === n.toLowerCase()));
   const box = $('shopList'); box.innerHTML = '';
   if (shopCtx === 'vil') { renderVillager(box); return; }
   if (shopTab === 'buy') {
-    SHOP_BUY.filter(it => home ? !it.wild : true).forEach(it => {
+    SHOP_BUY.forEach(it => {
       const row = shopRow(it.n, it.d, it.c);
       const pp = Math.max(1, Math.round(it.p * (1 - ts('shop')))), mx = Math.min(99, Math.floor(S.coin / pp));
       row.appendChild(qtyCtl(mx, q => '买 ' + q + ' 份 · ' + q * pp + ' 币', q => { q = Math.min(q, Math.floor(S.coin / pp)); if (q <= 0) return; S.coin -= pp * q; for (let i = 0; i < q; i++) it.f(); sfx.pick(); refreshHud(); renderShop(); saveGame(); })); row.classList.add('qr'); box.appendChild(row);
     });
     const note = document.createElement('div'); note.className = 'snote';
-    note.textContent = (home ? '稀有材料只有偶尔出现的流浪商人才有货。' : '') + '首领之心是传说材料，只有击败首领或开出红色箱子才有，商人不收也不卖。'; box.appendChild(note);
+    note.textContent = '首领之心是传说材料，只有击败首领或开出红色箱子才有，商人不收也不卖。'; box.appendChild(note);
   } else if (shopTab === 'sell') {
     let any = false;
     Object.keys(SELL_PRICE).forEach(k => {
@@ -5637,7 +5599,6 @@ function remotesTick(dt) {
 /* ============ radar extras: merchant and other survivors ============ */
 function drawExtraRadar(tx, tz, edgeMark) {
   const k = _mapK || 2;
-  if (merch.on && !S.isl) { edgeMark({ x: merch.x, z: merch.z }, '#ffd25a'); mapPin(mctx, tx(merch.x), tz(merch.z), 5.5 * k, '#ffd25a', '$', k); }
   if (S.isl) mapPin(mctx, tx(homeM.x), tz(homeM.z), 5 * k, '#9ff29a', '$', k);
   try { markDraw(tx, tz, edgeMark, k); } catch (e) { }
   for (const o of MP.others.values()) { if (o.isl || S.isl) continue; mctx.fillStyle = '#0c1a20'; mctx.beginPath(); mctx.arc(tx(o.tx), tz(o.tz), 4 * k, 0, 7); mctx.fill(); mctx.fillStyle = '#7de0ff'; mctx.beginPath(); mctx.arc(tx(o.tx), tz(o.tz), 2.8 * k, 0, 7); mctx.fill(); }
@@ -5978,10 +5939,10 @@ const ITEMS = {
   metal:   { n: '铁片', r: 0, cat: 'mat', d: '从废车和机器里拆下来的齿轮与钢板。', use: '建造铁墙、炮塔、小屋；制作弹药；武器升级。', src: '怪物、箱子；商人出售。' },
   powder:  { n: '火药', r: 1, cat: 'mat', d: '颗粒细腻、微微发荧光的火药，很不稳定。', use: '武器升级；制作大批量弹药。', src: '怪物、青色及以上箱子；商人出售。' },
   circuit: { n: '电子元件', r: 1, cat: 'mat', d: '末日之前的精密电路板，居然还能用。', use: '武器升级。', src: '精英怪、青色及以上箱子；商人出售。' },
-  steel:   { n: '精钢锭', r: 2, cat: 'rare', d: '提炼过的蓝钢，沉甸甸的，表面泛冷光。', use: '武器升级。', src: '强壮的怪物、紫色及以上箱子；流浪商人出售。' },
-  serum:   { n: '变异血清', r: 2, cat: 'rare', d: '从变异体里抽出来的荧光血清，别直接喝。', use: '武器升级。', src: '强壮的怪物、紫色及以上箱子；流浪商人出售。' },
-  crystal: { n: '腐化晶体', r: 3, cat: 'rare', d: '被末日污染的晶体，贴近它，耳边有低语。', use: '武器升级。', src: '极少数怪物、金色及以上箱子、Boss；流浪商人出售。' },
-  core:    { n: '终焉核心', r: 3, cat: 'rare', d: '一颗仍在缓缓转动的能量核心，来自旧世界的尽头。', use: '在「角色」里重置天赋点。', src: '金色及以上箱子、Boss；流浪商人出售。' },
+  steel:   { n: '精钢锭', r: 2, cat: 'rare', d: '提炼过的蓝钢，沉甸甸的，表面泛冷光。', use: '武器升级。', src: '强壮的怪物、紫色及以上箱子。' },
+  serum:   { n: '变异血清', r: 2, cat: 'rare', d: '从变异体里抽出来的荧光血清，别直接喝。', use: '武器升级。', src: '强壮的怪物、紫色及以上箱子。' },
+  crystal: { n: '腐化晶体', r: 3, cat: 'rare', d: '被末日污染的晶体，贴近它，耳边有低语。', use: '武器升级。', src: '极少数怪物、金色及以上箱子、Boss。' },
+  core:    { n: '终焉核心', r: 3, cat: 'rare', d: '一颗仍在缓缓转动的能量核心，来自旧世界的尽头。', use: '在「角色」里重置天赋点。', src: '金色及以上箱子、Boss。' },
   heart:   { n: '首领之心', r: 4, cat: 'boss', d: '首领倒下后留下的金色心脏，仍在跳动，火焰在它周围缭绕。', use: '武器 5、10、15、20 级突破的必需品。', src: '击败 Boss 有机会掉落；红色箱子必出。商人不收也不卖。' }
 };
 const BAG_TABS = [['all', '全部'], ['use', '消耗品'], ['mat', '基础材料'], ['rare', '稀有材料'], ['boss', 'Boss 战利品']];
@@ -6615,7 +6576,7 @@ function clearGround() {
   for (const z of zombies) scene.remove(z.g); zombies.length = 0; boss = null; el.boss.style.display = 'none';
   slamRing.visible = false; boltRings.forEach(m => { m.visible = false; });
   for (const l of loot) scene.remove(l.m); loot.length = 0;
-  despawnMerchant(false); unloadAllChunks();
+  unloadAllChunks();
   if (EV.cur) { if (EV.cur.g) scene.remove(EV.cur.g); EV.cur = null; $('evTxt').classList.remove('on'); } S.streak = 0; $('streak').classList.remove('on');
   COOP.mirrors.clear(); COOP.hq.clear(); COOP.follow = null; COOP.host = null; COOP.tElect = 0;
 }
@@ -8553,7 +8514,7 @@ const GUIDE = [
     ['bBag', '背包', '物品、装备、武器、外观都在这里，点物品看详情'],
     ['tdTrk', '今日目标', '点任务栏打开任务书 → 今日目标：每天三个小目标，做完就领奖，三个都领了开每日宝箱；任务栏亮红点 = 有东西可以领'],
     ['bQuest', '任务', '每日、每周任务和成就，连续登录奖励也在这里'],
-    ['bInspect', '检视', '站着不动点一下，把手里的武器拿出来展示一圈（电脑：U）'],
+    ['bInspect', '检视', '站着不动点一下，把手里的武器拿出来展示一圈（电脑：Y）'],
     ['bHub', '活动', '今日挑战、签到、周王、赛季、图鉴'],
     ['bMall', '商城', '补给抽奖、赛季手册、晶石']]]
 ];
@@ -9056,6 +9017,7 @@ function updateLoot(dt) {
     l.m.position.x += l.vx * dt; l.m.position.z += l.vz * dt; l.vx *= Math.pow(.02, dt); l.vz *= Math.pow(.02, dt);
     l.m.position.y = .65 + Math.sin(l.t * 3) * .12 + (l.y || 0); l.m.rotation.y += dt * 2;
     const dx = player.pos.x - l.m.position.x, dz = player.pos.z - l.m.position.z, d = Math.hypot(dx, dz), room = bagRoom(l.type);
+    if (l.hold) { if (d > 2.8) l.hold = 0; else { if (l.life <= 0) { scene.remove(l.m); loot.splice(i, 1); } continue; } }   /* dropped from the bag: not picked up again until you walked away once */
     if (!S.dead && d < 5 && room > 0) { const sp = 7 + (5 - d) * 2; l.m.position.x += dx / d * sp * dt; l.m.position.z += dz / d * sp * dt; }
     if (!S.dead && d < 1.2 && l.life > 0) {
       if (room <= 0) { if (S.t > _fullT) { _fullT = S.t + 4; uiToast('背包满了（' + bagSlotsUsed() + ' / ' + bagCap() + ' 格），放进储物柜或卖掉一些'); } continue; }
@@ -11247,7 +11209,7 @@ petsTick = (o => function (dt) { o(dt); try { chatTick(dt); } catch (e) { } })(p
 
 /* ---- playing on a computer ---- */
 const PC_KEYS = [['W A S D / 方向键', '移动'], ['鼠标左键（按住）', '射击 / 挥砍，自动瞄准最近的敌人'], ['空格 / F', '翻滚'], ['Shift', '奔跑（再按一次停下）'], ['R', '换弹'], ['Q', '切换手上的武器和备用武器'], ['H', '用医疗包'],
-  ['B', '打开 / 关闭建造'], ['E', '放下建筑 · 在商人旁边打开商店'], ['C 或 T', '角色页面（属性、天赋、设置、联机）'], ['U', '武器页面'], ['M', '大地图'], ['Enter', '聊天'], ['鼠标', '所有按钮都可以用鼠标点']];
+  ['B', '打开 / 关闭建造'], ['E', '放下建筑 · 在商人旁边打开商店'], ['C 或 T', '角色页面（属性、天赋、设置、联机）'], ['U', '武器页面'], ['Y', '检视手里的武器'], ['0', '丧尸图鉴'], ['M', '大地图'], ['Enter', '聊天'], ['鼠标', '所有按钮都可以用鼠标点']];
 if (IS_PC) {
   GUIDE.unshift(['电脑键盘操作', PC_KEYS.map(([k, d]) => ['key:' + k, k, d])]);
   renderGuide = (o => function () { o(); try { document.querySelectorAll('#guideBox .gi').forEach(it => { const b = it.querySelector('.gt b'); const ic = it.querySelector('.gic'); if (!b || !ic) return; const k = PC_KEYS.find(x => x[0] === b.textContent); if (k && ic.textContent.trim() === k[0]) { ic.innerHTML = '<span class="kcap">' + k[0].replace(/ \/ /g, '<br>') + '</span>'; } }); } catch (e) { } })(renderGuide);
@@ -12761,7 +12723,7 @@ function lootClose() { LP.c = null; const p = $('lootP'); if (p) p.style.display
 function lootTake(o) { if (!o.shown || o.took) return; const C = LP.c;
   if (o.k === 'gear') { if (S.ginv.length >= gcap()) { feed('装备背包满了', '#ff9b8a'); return; } o.took = true; pickGear(o.it); if (o.it[1] === 6) banner('不朽装备！', '「' + gName(o.it) + '」永不损坏', 4.5); }
   else if (o.k === 'col') { o.took = true; colGet(o.id); }
-  else { if (o.k !== 'coin' && typeof bagRoom === 'function' && bagRoom(o.k) < o.n) { feed('背包放不下' + _iInfo(o.k).n + '了', '#ff9b8a'); try { uiToast('背包满了'); } catch (e) { } return; } o.took = true; gain(o.k, o.n); }
+  else { /* owner 29 Nov: a full bag that already holds some of it takes what still fits (it used to refuse the whole pile) */ let n = o.n; if (o.k !== 'coin' && typeof bagRoom === 'function') { const rm = bagRoom(o.k); if (rm <= 0) { feed('背包放不下' + _iInfo(o.k).n + '了', '#ff9b8a'); try { uiToast('背包满了'); } catch (e) { } return; } if (rm < n) { n = rm; o.n -= rm; gain(o.k, n); feed('背包只放得下 ' + rm + ' 个，剩下的还在这里', '#ff9b8a'); return; } } o.took = true; gain(o.k, n); }
   try { sfx.pick(); } catch (e) { } if (C && C.items.every(x => x.took)) { C.empty = true; C.tag.visible = false; } lootRender(); }
 function lootRender() { const C = LP.c, p = $('lootP'); if (!p) return; if (!C) { p.style.display = 'none'; return; } p.style.display = 'flex';
   const T = CABT[C.type], searching = C.items.some(o => !o.shown), left = C.items.filter(o => !o.took).length;
@@ -25191,9 +25153,7 @@ x9Desc('jian9k', 'pick', '剑山变成一柄柄巨大的石剑从地下破土刺
    Also: the shared sword / talisman materials are marked keep (x9Free used to dispose them after every effect = shader rebuilds). */
 try { j9Mats = (o => function () { const M = o.apply(this, arguments); for (const k in M) if (M[k] && M[k].userData) M[k].userData.keep = 1; return M; })(j9Mats); } catch (e) { }
 try { x9TalMat = (o => function () { const m = o.apply(this, arguments); if (m && m.userData) m.userData.keep = 1; return m; })(x9TalMat); } catch (e) { }
-const JXL = { tmp: new THREE.Vector3() };
 const jxlEase = k => 1 - (1 - k) * (1 - k);
-const jxlFade = (g, f) => g.traverse(o => { if (o.material) { if (!o.userData.own) { o.material = o.material.clone(); o.material.userData = {}; o.userData.own = 1; } o.material.transparent = true; o.material.opacity = f * (o.userData.o0 || (o.userData.o0 = 1)); } });
 function jxlBez(a, b, c, t) { const u = 1 - t; return [u * u * a[0] + 2 * u * t * b[0] + t * t * c[0], u * u * a[1] + 2 * u * t * b[1] + t * t * c[1], u * u * a[2] + 2 * u * t * b[2] + t * t * c[2]]; }
 
 /* ---- 狙击 · 星河归剑 ---- */
@@ -25313,7 +25273,10 @@ skSt = (o => function (k) { const v = o(k); if (k !== 'spd') return v; return wF
 function wrunCan() { if (!(typeof hasWings === 'function' && hasWings())) return false; if (typeof jswOn === 'function' && jswOn()) return false;   /* the sword has its own ride */
   if (S.dead || S.boat || S.up || S.fall || S.climbA || (S.fl | 0) || (typeof GV !== 'undefined' && GV.on) || (typeof SW !== 'undefined' && SW.b)) return false;
   if (typeof WFLY !== 'undefined' && WFLY.on) return false;
+  /* owner 29 Nov: over ANY water (sea, river, lake on the mainland) a winged look flies by itself, walking too — feet never touch the water */
+  if (!S.isl && wrunOverWater()) return true;
   return !!S.sprint && (typeof jswMv === 'function' ? jswMv() : Math.hypot(input.mx || 0, input.mz || 0)) > .2; }
+function wrunOverWater() { try { const x = player.pos.x, z = player.pos.z; if (S.dun) return false; if (waterAt(x, z) <= .15) return false; return !(roadDist(x, z) < .8); } catch (e) { return false; } }
 // island: the lift is added to the ground height (terOff); elsewhere pm.g is lifted after the frame
 terOff = (o => function () { const v = o(); return WRUN.k > .001 && !(typeof WFLY !== 'undefined' && WFLY.on) ? v + WRUN.L * WRUN.k : v; })(terOff);
 skinFxTick = (o => function (dt) { o(dt); try { const want = wrunCan(), T = S.t || 0; wrunLiftTick(dt);
@@ -28896,7 +28859,7 @@ setInterval(() => { try { insPlace(); } catch (e) { } }, 400);
 function insPlace() { const b = insBtn(), box = document.getElementById('qbag'); if (!box || !S.started) return;
   if (b.parentNode !== box || box.firstChild !== b) box.insertBefore(b, box.firstChild);
   const hide = !!S.dead; if ((b.style.display === 'none') !== hide) b.style.display = hide ? 'none' : ''; }
-window.addEventListener('keydown', e => { if (e.code !== 'KeyU' || e.repeat) return; const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; if (WINSP.on) insStop(); else if (!insOk()) feed(insWhy(), '#ffb27a'); else insStart(); });
+window.addEventListener('keydown', e => { if (e.code !== 'KeyY' || e.repeat) return; const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; if (WINSP.on) insStop(); else if (!insOk()) feed(insWhy(), '#ffb27a'); else insStart(); });
 (() => { try { const st = document.createElement('style'); st.textContent =
   '.insb{position:fixed;z-index:30;width:44px;height:44px;padding:0;border-radius:50%;border:1.5px solid rgba(255,224,138,.75);background:rgba(20,24,30,.62);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;touch-action:manipulation}' +
   '.insb svg{width:22px;height:22px}.insb small{font-size:9px;line-height:1;color:#ffe08a;font-weight:800;margin-top:1px}body.gvOn .insb,body.bOpen .insb,body.swimOn .insb{display:none!important}#qbag #bInspect svg{width:22px;height:22px;display:block;margin:0 auto}' +
@@ -29732,8 +29695,11 @@ function crfStart(id, n) { const R = crfR(id); if (!R || n < 1) return; if (S.cr
   for (const k in R.i) matAdd(k, -R.i[k] * n); S.coin -= R.c * n;
   S.craft.push({ r: id, n, t0: crfNow(), d: R.s * n }); try { sfx.build(); } catch (e) { } feed('开始合成：' + mkName(R.o) + ' ×' + R.on * n + '（' + crfTime(R.s * n) + '）', '#ffd27a'); refreshHud(); saveGame(); }
 // take the finished pieces of a slot (all of it when done, or the part that is done)
-function crfTake(i) { const q = S.craft[i]; if (!q) return; const R = crfR(q.r); if (!R) { S.craft.splice(i, 1); return; } const k = crfDoneN(q); if (k < 1) return;
-  const amt = k * R.on, room = typeof bagRoom === 'function' ? bagRoom(R.o) : 1e9; if (room < amt) { feed('背包放不下（还能放 ' + room + ' 个），先清一清', '#ff9b8a'); return; }
+function crfTake(i) { const q = S.craft[i]; if (!q) return; const R = crfR(q.r); if (!R) { S.craft.splice(i, 1); return; } let k = crfDoneN(q); if (k < 1) return;
+  /* owner 29 Nov: a full bag takes as many finished pieces as still fit (it used to refuse them all) */
+  const room = typeof bagRoom === 'function' ? bagRoom(R.o) : 1e9; if (room < R.on) { feed('背包放不下了，先清一清', '#ff9b8a'); return; }
+  if (room < k * R.on) { k = Math.floor(room / R.on); feed('背包只放得下 ' + k * R.on + ' 个，剩下的还在工作台', '#ff9b8a'); }
+  const amt = k * R.on;
   matAdd(R.o, amt); q.n -= k; q.t0 += k * R.s * 1000; q.d = q.n * R.s; if (q.n <= 0) S.craft.splice(i, 1);
   try { sfx.pick(); } catch (e) { } feed('领取：' + mkName(R.o) + ' ×' + amt, '#7de0ff'); refreshHud(); saveGame(); }
 // cancel: the pieces not made yet give their materials back
@@ -30097,7 +30063,7 @@ qmTarget = (o => function () { try { if (!S.dead && !(typeof DUN !== 'undefined'
 storySave = (o => function () { const a = o(); try { a[5] = 1; } catch (e) { } return a; })(storySave);
 storyLoad = (o => function (a) { o(a); try { if (Array.isArray(a) && (a[4] | 0) >= 4 && (a[5] | 0) < 1 && FM_POS[S.story.c]) { let s = S.story.s | 0; for (const p of FM_POS[S.story.c]) if (p <= s) s++; S.story.s = s; } } catch (e) { } })(storyLoad);
 // save / load
-shopSave = (o => function () { const r = o.apply(this, arguments); try { const s = fmS(); r.fmap = { l: Object.keys(s.l).map(Number), m: Object.keys(s.m), t: s.t, lm: s.lm }; r.lairK = Object.keys(S.lairK || {}).slice(0, 60); } catch (e) { } return r; })(shopSave);
+shopSave = (o => function () { const r = o.apply(this, arguments); try { const s = fmS(); r.fmap = { l: Object.keys(s.l).map(Number), m: Object.keys(s.m), t: s.t, lm: s.lm }; r.lairKv = 2; r.lairK = Object.keys(S.lairK || {}).slice(0, 60); } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o.apply(this, arguments); S.fmap = null; const s = fmS(); S.lairK = {};
   try { const g = d && d.sh && d.sh.fmap, ok = t => Number.isInteger(+t) && +t >= 1 && +t <= 10;
     if (g) { (g.l || []).forEach(t => { if (ok(t)) s.l[t] = 1; }); (g.m || []).forEach(k => { if (typeof k === 'string') s.m[k] = 1; });
@@ -30105,7 +30071,10 @@ shopLoad = (o => function (d) { o.apply(this, arguments); S.fmap = null; const s
       if (g.lm && typeof g.lm === 'object') for (const id in g.lm) { const L = g.lm[id]; if (Array.isArray(L) && Number.isFinite(L[0])) s.lm[id] = L.slice(0, 4); } }
     const k = d && d.sh && d.sh.lairK; if (Array.isArray(k)) k.forEach(x => { if (typeof x === 'string') S.lairK[x] = 1; });
     if (g && Array.isArray(g.b)) setTimeout(() => { try { g.b.forEach(t => fmLairs(+t).forEach(l => S.lairK[l.id] = 1)); } catch (e) { } }, 2500);   /* the first version's boss maps */
-    if (!Array.isArray(k)) setTimeout(() => { try { for (const l of lairsAll().values()) if (fogSeen(l.x, l.z)) S.lairK[l.id] = 1; } catch (e) { } }, 2500);
+    /* owner 29 Nov: boss lairs were all on his map (an old start-up step marked every lair under cleared fog as known, and a bought
+       全图 clears the fog of a whole land). Now a lair is known only if you went near it, beat it or bought its 首领图.
+       Saves from before (lairKv < 2) are rebuilt once from the lairs you have actually beaten / met. */
+    if (!(d && d.sh && d.sh.lairKv >= 2)) setTimeout(() => { try { S.lairK = {}; for (const l of lairsAll().values()) if ((S.lairCd && S.lairCd[l.id] != null) || (S.bst && S.bst.s && S.bst.s['L:' + l.id])) S.lairK[l.id] = 1; if (g && Array.isArray(g.b)) g.b.forEach(t => fmLairs(+t).forEach(l => S.lairK[l.id] = 1)); } catch (e) { } }, 2600);
     setTimeout(() => { try { for (const t in s.l) fogRevealLand(+t); } catch (e) { } }, 3500); } catch (e) { } })(shopLoad);
 try { const st = document.createElement('style'); st.textContent =
   '#fmapM{position:fixed;inset:0;z-index:70;background:rgba(6,4,8,.55);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}' +
@@ -31464,8 +31433,10 @@ function bstDetail(e) { if (!e) return ''; const s = BSTS(), seen = s.s[e.key], 
 setTimeout(function bstBtn() { try { const tray = $('qtray'); if (!tray) { setTimeout(bstBtn, 500); return; } if ($('bBest')) return;
     const b = document.createElement('button'); b.id = 'bBest'; b.className = 'bagbtn qitem'; b.innerHTML = '<span class="qic">' + BST_SVG + '</span><small class="qlb">图鉴</small>';
     b.addEventListener('click', e => { e.stopPropagation(); setTimeout(() => { try { qTray(false); } catch (er) { } }, 50); bstOpen(); }); tray.appendChild(b); bstDot(); } catch (e) { } }, 300);
-try { KEYB.push(['KeyH', 'H', 'bBest', '丧尸图鉴']); } catch (e) { }
-try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) g[1].push(['bBest', '图鉴', '丧尸和首领的图鉴：遇到会拍照，打倒就点亮，收集进度有奖励（电脑：H）']); } catch (e) { }
+/* PC key 0 (the button sits in the folded 更多 tray, so KEYB's "visible button" rule can't reach it) */
+window.addEventListener('keydown', e => { if (e.code !== 'Digit0' || e.repeat || !S.started || S.dead) return; const t = e.target; if (t && /input|textarea|select/i.test(t.tagName || '')) return;
+  const m = $('bstM'); if (m && m.classList.contains('show')) bstClose(); else if (!S.paused) bstOpen(); });
+try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) g[1].push(['bBest', '图鉴', '丧尸和首领的图鉴：遇到会拍照，打倒就点亮，收集进度有奖励（电脑：0）']); } catch (e) { }
 window.addEventListener('keydown', e => { if (e.code === 'Escape' && $('bstM') && $('bstM').classList.contains('show')) { e.stopImmediatePropagation(); bstClose(); } }, true);
 
 /* ---- save ---- */
@@ -31834,6 +31805,67 @@ teleAll = (o => function () { const A = o.apply(this, arguments); if (TELE_X) { 
   for (const T of TELE_X) A.push(T); return A; })(teleAll);
 teleModel = (o => function (T) { const B = o.apply(this, arguments); try { if (T.lm && typeof hillH === 'function') { const y = hillH(T.x, T.z) || 0; if (y) B.g.position.y = y; } } catch (e) { } return B; })(teleModel);
 hillNear = (o => function (x, z, r) { if (TELE_X) for (const T of TELE_X) if (Math.abs(T.x - x) < r + 8 && Math.abs(T.z - z) < r + 8 && Math.hypot(T.x - x, T.z - z) < r + 6) return true; return o.apply(this, arguments); })(hillNear);
+/* ============ 新手教程 3 (owner 29 Nov) ============
+   1) HUD one by one like other games: for NEW saves (ulOn) during the prologue and chapter 1 the screen starts with ONLY the joystick
+      and the life bar; a button appears when the story reaches the step that teaches it (`TUI_K` by step kind: sprint → stamina ring,
+      chop → gather + bag + wood/metal, cook → hunger row, build → hammer, reach → minimap + tracker, kill → fire + level/XP + skill,
+      reload → reload, med → medkit, home → go-home and the rest (chat, companions, inspect, walk-up trader / workbench, PC key strip)).
+      z_unlock's level gates still apply on top. Old saves never see it.
+   2) The tutorial is FORCED: 老陈's lines no longer wait for a quiet moment during the prologue and chapter 1 (stCalm wrapper).
+   3) 换弹 step: the line says that tapping 换弹 twice quickly switches weapons; if neither the weapon in hand nor the backup is a gun
+      the step becomes 「快速按两下「换弹」切换武器」 and a switch completes it (equip wrapper).
+   4) Bag: every material / item card has 丢弃 (1 / 一半 / 全部) → the pile lands at your feet (`bagDrop`), it is NOT picked up again
+      until you have walked 2.8 m away (l.hold, z_mat2 updateLoot) and it lies 5 minutes. */
+/* each element appears once the story reaches the step of that kind (prologue: move sprint chop pick cook build reach;
+   chapter 1: kill have reload crate kill med home …) */
+const TUI_K = {
+  sprint: ['#bSprint', '#staRing'],
+  chop: ['#bGather', '#bBag', '#res'],
+  cook: ['#foodRow'],
+  build: ['#bBuild'],
+  reach: ['#mapwrap > :not(#qbag)', '#storyTrk', '#bPort'],   /* the bag row lives inside #mapwrap at run time */
+  kill: ['#bFire', '#lvTxt', '#cpTxt', '#xpBar', '#tpBadge', '#streak', '#evTxt', '#bSkill'],
+  reload: ['#bReload'],
+  med: ['#bMed'],
+  home: ['#bRecall', '#bChat', '#pcRow', '#bTrade', '#bBench', '#keyHint', '#eHint', '#bSwap', '#bFish', '#bBoat', '#chatFeed', '#qbag .viewbtn', '#bInspect'] };
+const TUI = { key: null, css: null };
+function tuiSeen() { try { if (!(typeof ulOn === 'function' && ulOn()) || !S.story || S.story.c >= 2) return null; const got = new Set();
+    for (let c = 0; c <= S.story.c; c++) { const st = STORY[c] && STORY[c].steps || [], last = c < S.story.c ? st.length - 1 : S.story.s; for (let i = 0; i <= last && i < st.length; i++) got.add(st[i].k); }
+    return got; } catch (e) { return null; } }
+function tuiApply() { const got = S.started ? tuiSeen() : null, hide = [];
+  if (got) for (const k in TUI_K) if (!got.has(k)) hide.push(...TUI_K[k]);
+  const key = hide.join(','); if (key === TUI.key) return; TUI.key = key;
+  if (!TUI.css) { TUI.css = document.createElement('style'); TUI.css.id = 'tuiCss'; document.head.appendChild(TUI.css); }
+  TUI.css.textContent = hide.length ? key + '{display:none!important}' + (got && !got.has('reach') ? '#mapwrap{background:none!important;border-color:transparent!important;box-shadow:none!important}' : '') : '';
+  try { document.body.classList.toggle('tuiOn', !!hide.length); } catch (e) { } }
+setInterval(() => { try { tuiApply(); } catch (e) { } }, 250);
+
+/* ---- 2) forced: the prologue / chapter 1 talks come at once, even mid-fight ---- */
+stCalm = (o => function () { try { if (S.story && S.story.c <= 1 && !(typeof VQ !== 'undefined' && VQ.d)) return !!S.started && !S.dead && !S.paused && !document.querySelector('.overlay.show'); } catch (e) { } return o(); })(stCalm);
+
+/* ---- 3) the 换弹 step ---- */
+function tuiHasGun() { try { return [S.wp, S.wpPrev].some(id => id && WEAP[id] && WEAP[id].cls !== 'melee' && wLv(id) > 0); } catch (e) { return true; } }
+try { const C1s = STORY[1] && STORY[1].steps; const R = C1s && C1s.find(x => x.k === 'reload');
+  if (R) { const d0 = R.d, s0 = R.say;
+    Object.defineProperty(R, 'd', { configurable: true, get: () => tuiHasGun() ? T2('点「换弹」换 1 次弹匣（快速按两下是切换武器）', 'Tap Reload once (tap twice quickly to switch weapons)') : T2('快速按两下「换弹」，切换一次武器', 'Tap Reload twice quickly to switch weapons') });
+    Object.defineProperty(R, 'say', { configurable: true, get: () => tuiHasGun() ? T2('子弹快打空的时候，点「换弹」换弹匣，别等到丧尸贴脸才换。还有：快速按两下「换弹」，就是切换手里的武器和备用武器。', 'When the magazine is nearly empty, tap Reload. And tapping Reload twice quickly switches between your weapon and your backup.') : T2('你手里两把都是近战，不用换弹。快速按两下「换弹」按钮，就能切换手里的武器和备用武器，试一次。', 'Both your weapons are melee, so there is nothing to reload. Tap the Reload button twice quickly to switch weapons — try it once.') }); } } catch (e) { console.warn('tui reload', e); }
+equip = (o => function (id) { const w0 = S.wp, r = o.apply(this, arguments); try { if (S.wp !== w0) { const st = stStep(); if (st && st.k === 'reload' && !tuiHasGun()) st2Ev('reload'); } } catch (e) { } return r; })(equip);
+
+/* ---- 4) dropping things from the bag ---- */
+function bagDrop(k, n) { const have = typeof bagHave === 'function' ? bagHave(k) : 0; n = Math.min(n | 0, have); if (n <= 0 || S.dead) return;
+  if (S.dun && typeof abyOn === 'function' && abyOn()) { uiToast('深渊里不能丢东西'); return; }
+  matAdd(k, -n); const x = player.pos.x, z = player.pos.z, before = new Set(loot);
+  spawnLoot(k, x + .6, z + .6, n, .25);
+  for (const l of loot) if (!before.has(l) || (l.type === k && Math.hypot(l.m.position.x - x, l.m.position.z - z) < 4)) { l.hold = 1; l.life = Math.max(l.life, 300); }
+  feed('丢下了 ' + (ITEMS[k] ? ITEMS[k].n : k) + ' ×' + n + '（走开后再回来可以捡回）', '#d8c8a8'); try { sfx.pick(); } catch (e) { } refreshHud(); saveGame(); try { renderBag(); } catch (e) { } }
+bagDetail0 = (o => function (box) { o.apply(this, arguments);
+  try { const k = bagSel; if (!k || /^[gw]:/.test(k) || !ITEMS[k] || (typeof NOSLOT !== 'undefined' && NOSLOT[k])) return; const have = bagHave(k); if (have <= 0) return;
+    const d = box.querySelector('.dtl'); if (!d) return; let acts = d.querySelector('.acts'); if (!acts) { acts = document.createElement('div'); acts.className = 'acts'; d.appendChild(acts); }
+    const row = document.createElement('div'); row.className = 'tuidrop'; row.innerHTML = '<i>丢弃</i>';
+    [['1 个', 1], ['一半', Math.max(1, Math.floor(have / 2))], ['全部', have]].forEach(([t, n], j) => { if (j === 1 && have < 2) return; const b = document.createElement('button'); b.className = 'sbtn ghostb'; b.textContent = t + (j ? ' · ' + n : '');
+      b.addEventListener('click', e => { e.stopPropagation(); if (b._arm) { bagDrop(k, n); return; } b._arm = 1; b.textContent = '再按一次确认'; setTimeout(() => { b._arm = 0; b.textContent = t + (j ? ' · ' + n : ''); }, 2200); }); row.appendChild(b); });
+    d.appendChild(row); } catch (e) { console.warn('tui drop', e); } })(bagDetail0);
+try { const st = document.createElement('style'); st.textContent = '.dtl .tuidrop{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed rgba(255,255,255,.15)}.dtl .tuidrop i{font-style:normal;font-size:12px;opacity:.7;margin-right:2px}.dtl .tuidrop .sbtn{padding:5px 10px;font-size:12px}'; document.head.appendChild(st); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -32912,4 +32944,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795915260').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795924710').catch(()=>{});</script></body></html>
