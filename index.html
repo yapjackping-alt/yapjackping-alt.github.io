@@ -22683,7 +22683,7 @@ try { if (FASH2_ON && typeof SKIN_P !== 'undefined') {
 
 /* wings keep you fast in water (owner 18 Nov: "带了翅膀不会被水影响速度"): with any wings on — 炽天之翼 / 天穹神裔's crystal wings,
    or a wings item — swimming / wading no longer slows you down */
-const hasWings = () => { try { return !!((typeof wingBlockName === 'function' && wingBlockName()) || (typeof wingActive === 'function' && wingActive())); } catch (e) { return false; } };
+const hasWings = () => { try { return !!((typeof wingBlockName === 'function' && wingBlockName()) || (typeof wingActive === 'function' && wingActive()) || (typeof ptFlyRide === 'function' && ptFlyRide())); } catch (e) { return false; } };
 if (typeof swimMul === 'function') swimMul = (o => function () { if (!hasWings()) return o();
   // the other wrappers (abyss cards…) still count: only the water part is switched off for this call
   const a = typeof SWN !== 'undefined' ? SWN.on : null, b = typeof SW !== 'undefined' ? SW.b : null;
@@ -32479,9 +32479,10 @@ petUpdate = (o => function (P, dt) { if (!P || P.fake) return o.apply(this, argu
 // fliers hover (and swoop when they bite); this runs after the ground-height wrappers set pos.y
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   try { for (const [, P] of PETS) { if (P.fake || !P.p) continue; const k = ptKind(P.p); if (!PTK[k].fly) continue;
-      const sw = S.t - (P.hitAt || -99) < .5, want = PT.ride === P.p.id ? 1.1 : sw ? .7 : (SPEC[k].fly || 3) * .55 * Math.min(1.2, ptScale(P.p));
+      const sw = S.t - (P.hitAt || -99) < .5, want = PT.ride === P.p.id ? RIDE_ALT : sw ? .7 : (SPEC[k].fly || 3) * .55 * Math.min(1.2, ptScale(P.p));
       P.fy = (P.fy == null ? want : P.fy) + (want - (P.fy == null ? want : P.fy)) * Math.min(1, dt * 4);
-      const gy = S.isl ? (typeof terH === 'function' ? terH(P.pos.x, P.pos.z) : 0) : (typeof hillH === 'function' ? hillH(P.pos.x, P.pos.z) : 0); P.pos.y = gy + P.fy; } } catch (e) { }
+      const gy = S.isl ? (typeof terH === 'function' ? terH(P.pos.x, P.pos.z) : 0) : (typeof hillH === 'function' ? hillH(P.pos.x, P.pos.z) : 0); P.pos.y = gy + P.fy;
+      if (PT.ride === P.p.id && pm && pm.g) P.pos.y = pm.g.position.y - Math.max(.1, PT.seat - .78) * PT.rideK; } } catch (e) { }
   return r; })(petsTick);
 // passive bonus of the pet following you (×.5 幼年, ×1 成年, ×1.6 王者)
 function ptPassive(k) { try { if (!S.started) return 0; const P = ptFollowP(); if (!P) return 0; const K = PTK[ptKind(P.p)]; return K.ps[0] === k ? K.ps[1] * PT_PSM[ptStg(P.p)] : 0; } catch (e) { return 0; } }
@@ -32489,11 +32490,13 @@ skSt = (o => function (k) { return o(k) + ptPassive(k); })(skSt);
 const ptPsTxt = (K, s) => { const v = K.ps[1] * PT_PSM[s]; return K.ps[2].replace('{v}', Math.round(v * 10) / 10).replace('{p}', Math.round(v * 1000) / 10 + '%'); };
 
 /* ---- riding (王者 only) ---- */
-const RIDE_BASE = .35;
+const RIDE_BASE = .35, RIDE_ALT = 3.2;
+// riding a winged pet (秃鹫 乌鸦 吸血蝠): always up in the air (owner 30 Nov), over sea, rivers and lakes too (hasWings in z_fash2.js asks this)
+function ptFlyRide() { if (!PT.ride) return false; const P = PETS.get(PT.ride); return !!(P && PTK[ptKind(P.p)].fly); }
 function ptRideOk(p) { return p && ptStg(p) === 2 && p.mode === 'follow'; }
 function ptRideWhy() { if (S.dead) return '倒下了'; if (S.dun) return '副本里不能骑'; if (S.boat) return '在船上'; if ((typeof SW !== 'undefined' && SW.b) || (typeof SWN !== 'undefined' && SWN.on)) return '在水里';
   if (S.up || S.fall || S.climbA || (S.fl | 0)) return '在楼上 / 爬梯'; if (document.body.classList.contains('bOpen') || (typeof GV !== 'undefined' && GV.on)) return '在建造';
-  if ((typeof WFLY !== 'undefined' && WFLY.on) || (typeof JSW !== 'undefined' && JSW.on)) return '正在飞'; if (typeof pvpIn === 'function' && pvpIn()) return '竞技场里不能骑'; return ''; }
+  if ((typeof WFLY !== 'undefined' && WFLY.on && !ptFlyRide()) || (typeof JSW !== 'undefined' && JSW.on)) return '正在飞'; if (typeof pvpIn === 'function' && pvpIn()) return '竞技场里不能骑'; return ''; }
 function ptRideToggle() { if (PT.ride) { ptRideOff(true); return; } const P = ptFollowP(); if (!P || !ptRideOk(P.p)) { feed('只有王者阶段、跟着你的宠物才能骑', '#ff9b8a'); return; }
   const w = ptRideWhy(); if (w) { feed('现在不能骑：' + w, '#ff9b8a'); return; }
   PT.ride = P.p.id; PT.seat = P.top || 1; PT.rideK = 0; try { sfx.pick(); } catch (e) { } animalVoice({ pos: P.pos, animal: ptKind(P.p) === 'dog' ? 'dog' : ptKind(P.p), pet: 'dog' }, 'idle'); feed('骑上了 ' + P.p.n, '#ffd27a'); ptRideBtn(); }
@@ -33705,4 +33708,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795976575').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1795977034').catch(()=>{});</script></body></html>
