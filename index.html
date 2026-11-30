@@ -7248,19 +7248,7 @@ function cookNear() {
 let _ckShown = false;
 function cookTick() { const s = cookNear() && !benchNear() && !nearMerchant(); if (s !== _ckShown) { _ckShown = s; const b = $('bCook'); if (b) b.style.display = s ? 'block' : 'none'; }
   if (ISL_POT.g && S.isl) ISL_POT.g.userData.flame.scale.set(1.1 + Math.sin(S.t * 13) * .12, 1 + Math.sin(S.t * 11) * .15, 1); }
-function renderCook() {
-  const box = $('cookList'); if (!box) return; box.innerHTML = '';
-  const head = document.createElement('div'); head.className = 'snote'; head.innerHTML = '饱食 <b class="gold">' + Math.round(S.food) + '</b> / 100 · ' + ['rmeat', 'rbm', 'apple', 'berry', 'chili', 'mush'].map(k => FOODS[k].n + ' ' + matHave(k)).join(' · '); box.appendChild(head);
-  RECIPES.forEach(r => { const F = FOODS[r.k], ok = Object.keys(r.need).every(k => matHave(k) >= r.need[k]);
-    const row = shopRow(F.n + (matHave(r.k) ? '（有 ' + matHave(r.k) + '）' : ''), r.e, F.c);
-    try { row.firstChild.lastChild.innerHTML = r.e + '<br>' + Object.keys(r.need).map(k => '<span style="color:' + (matHave(k) >= r.need[k] ? '#9fe8a0' : '#ff8a7a') + '">' + FOODS[k].n + ' ' + matHave(k) + '/' + r.need[k] + '</span>').join('　'); } catch (e) { }
-    const ic = document.createElement('span'); ic.className = 'ckic'; ic.innerHTML = svgIcon(r.k); if (row.insertBefore) row.insertBefore(ic, row.firstChild);
-    const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '烹饪'; b.disabled = !ok;
-    b.addEventListener('click', () => { if (!Object.keys(r.need).every(k => matHave(k) >= r.need[k])) return; Object.keys(r.need).forEach(k => matAdd(k, -r.need[k])); matAdd(r.k, 1); cookSfx(); feed('做好了：' + F.n, '#ffd27a'); try { questTick('cook', 1); } catch (e) { } refreshHud(); renderCook(); saveGame(); });
-    row.appendChild(b);
-    if (matHave(r.k)) { const e = document.createElement('button'); e.className = 'sbtn ghostb'; e.textContent = '吃'; e.addEventListener('click', () => { eatFood(r.k); renderCook(); }); row.appendChild(e); }
-    box.appendChild(row); });
-}
+/* renderCook (the 锅炉 window) lives in z_cook2.js */
 { const H = $('hud');
   if (H && H.appendChild) {
     const b = document.createElement('button'); b.className = 'btn2'; b.id = 'bCook'; b.textContent = '烹饪'; H.appendChild(b);
@@ -33281,6 +33269,155 @@ try { const st = document.createElement('style'); st.textContent =
   '#banner:empty{display:none}#banner small{display:block;font-size:11px!important;font-weight:500!important;margin-top:1px!important;color:#c8ccd4!important;letter-spacing:0!important}' +
   '#pdFx .pdt{top:calc(env(safe-area-inset-top,0px) + 70px)!important}#pdFx .pdt b{font-size:18px!important;letter-spacing:3px!important}#pdFx .pdt span{font-size:11px!important}';
   document.head.appendChild(st); } catch (e) { }
+/* ============ 烹饪 2.0 (owner 30 Nov: 烹饪页面要改，改得高级一点，自己去弄) ============
+   The old 锅炉 window was a plain list of rows with a line of ingredient counts on top. Now:
+   - header: a drawn cooking pot with rising steam, the title, a 饱食 bar (red under 30) and the food buffs that are running (time left);
+   - tabs 全部 / 现在能做 / 增益料理 / 回血料理 (remembered), dishes you can cook now come first;
+   - dishes are cards (icon on a rarity disc, name, short effect tags, 「可做 N」 / 「有 N」 badges);
+   - the chosen dish has a detail panel: big icon, description, ingredient tiles (have / need, red when short), effects,
+     amount − n + 最多 (batch cooking up to 20), a big 烹饪 button with a short sizzle (steam, bar, sound) and 吃一个;
+   - a 食材 strip with every ingredient any recipe uses (tap one → where it comes from).
+   Landscape: cards left, detail right. Upright phone: detail sticks to the bottom of the window.
+   Same rules as before: cooking only next to a pot (cookNear), questTick('cook', n) counts every dish (story / daily / village). */
+const CK2 = { tab: 'all', sel: null, n: 1, busy: false, tip: '' };
+try { CK2.tab = localStorage.getItem('ember_cktab') || 'all'; } catch (e) { }
+const CK2_HELP = '站在锅炉旁边，把食材做成料理。<br>· 做好的料理放进背包，在背包里点「食用」，或在这里点「吃一个」。<br>· <b>饱食</b>低于 30：体力恢复变慢、消耗变大；低于 10 会慢慢掉血，饿到 0 会饿死。<br>· <b>增益料理</b>吃了会在几分钟内加属性，同一种不叠加，再吃会重新计时。<br>· 「− 1 +」和「最多」可以一次做好几份。<br>· 点「食材」里的图标，可以看这样东西在哪里找到。';
+const CK2_TABS = [['all', '全部'], ['can', '现在能做'], ['buff', '增益料理'], ['heal', '回血料理']];
+const ck2Max = r => { let m = 99; for (const k in r.need) m = Math.min(m, Math.floor(matHave(k) / r.need[k])); return Math.max(0, Math.min(20, m)); };
+const ck2Rar = k => (typeof RAR !== 'undefined' && RAR[Math.max(0, Math.min(4, (FOODS[k] && FOODS[k].r) || 0))]) || { c: '#b9b2aa', rgb: '185,178,170', n: '普通' };
+const ck2Ic = k => { try { return svgIcon(k); } catch (e) { return ''; } };
+const ck2Nm = k => (FOODS[k] && FOODS[k].n) || (ITEMS[k] && ITEMS[k].n) || (MAT[k] && MAT[k].n) || k;
+function ck2BuffTxt(b) { const N = BUFF_N[b[0]] || ['', b[0], '#fff']; return N[1] + ' +' + (b[0] === 'regen' ? b[1] + '/秒' : Math.round(b[1] * 100) + '%'); }
+function ck2Tags(r) { const t = ['<i class="ck2t f">饱食 +' + r.food + '</i>'];
+  if (r.heal) t.push('<i class="ck2t h">生命 +' + r.heal + '</i>');
+  if (r.buff) { const N = BUFF_N[r.buff[0]] || ['', '', '#fff']; t.push('<i class="ck2t b" style="--bc:' + N[2] + '">' + ck2BuffTxt(r.buff) + '</i>'); }
+  return t.join(''); }
+const ck2Mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const CK2_POT = '<svg viewBox="0 0 64 64" aria-hidden="true"><g class="ck2st"><path d="M24 20c-4-5 4-8 0-14"/><path d="M33 19c-4-5 4-8 0-14"/><path d="M42 20c-4-5 4-8 0-14"/></g>' +
+  '<path d="M12 30h40v4c0 12-8 20-20 20S12 46 12 34z" fill="#3a3a44" stroke="#6a6a76" stroke-width="2"/><rect x="9" y="26" width="46" height="6" rx="3" fill="#56565f"/>' +
+  '<path d="M9 29h-4M59 29h-4" stroke="#6a6a76" stroke-width="3" stroke-linecap="round"/><ellipse cx="32" cy="28.5" rx="19" ry="2.5" fill="#d98a3a"/>' +
+  '<g class="ck2fl"><path d="M22 60c-3-4 0-6 2-9 1 3 4 4 2 9z" fill="#ff8a2a"/><path d="M31 61c-3-5 1-8 3-11 1 4 5 5 2 11z" fill="#ffb03a"/><path d="M41 60c-3-4 0-6 2-9 1 3 4 4 2 9z" fill="#ff8a2a"/></g></svg>';
+
+function ck2List() { const can = r => ck2Max(r) > 0;
+  let L = RECIPES.filter(r => FOODS[r.k]);
+  if (CK2.tab === 'can') L = L.filter(can); else if (CK2.tab === 'buff') L = L.filter(r => r.buff); else if (CK2.tab === 'heal') L = L.filter(r => r.heal);
+  return L.map((r, i) => [r, i]).sort((a, b) => (can(b[0]) - can(a[0])) || a[1] - b[1]).map(a => a[0]); }
+
+function renderCook() {
+  const box = $('cookList'); if (!box) return; const ov = $('cook'); if (ov) ov.classList.add('ck2ov');
+  const sc = ov ? ov.scrollTop : 0, gEl = box.querySelector && box.querySelector('.ck2grid'), gs = gEl ? gEl.scrollTop : 0;
+  const L = ck2List(); if (!CK2.sel || !REC_BY[CK2.sel] || !L.some(r => r.k === CK2.sel)) { const f = L.find(r => ck2Max(r) > 0) || L[0]; CK2.sel = f ? f.k : null; CK2.n = 1; }
+  const R = CK2.sel && REC_BY[CK2.sel];
+  // header
+  const fd = Math.round(S.food), low = fd < 30;
+  let h = '<div class="ck2hd"><span class="ck2pot">' + CK2_POT + '</span><div class="ck2ti"><b>锅炉 · 烹饪<button class="ck2i" aria-label="说明">!</button></b></div>' +
+    '<div class="ck2food' + (low ? ' low' : '') + '"><span>饱食</span><i><u style="width:' + Math.max(0, Math.min(100, fd)) + '%"></u></i><b>' + fd + '<em>/100</em></b></div></div>';
+  const bufs = Object.keys(S.fbuf || {}).filter(k => S.fbuf[k].t > 0 && BUFF_N[k]);
+  if (bufs.length) h += '<div class="ck2buf">' + bufs.map(k => { const N = BUFF_N[k]; return '<span style="--bc:' + N[2] + '"><i>' + N[0] + '</i>' + ck2BuffTxt([k, S.fbuf[k].v]) + '<em>' + ck2Mmss(S.fbuf[k].t) + '</em></span>'; }).join('') + '</div>';
+  const cnt = { all: RECIPES.length, can: RECIPES.filter(r => ck2Max(r) > 0).length, buff: RECIPES.filter(r => r.buff).length, heal: RECIPES.filter(r => r.heal).length };
+  h += '<div class="ck2tabs">' + CK2_TABS.map(([k, n]) => '<button data-t="' + k + '" class="' + (CK2.tab === k ? 'on' : '') + '">' + n + '<em>' + cnt[k] + '</em></button>').join('') + '</div>';
+  // cards
+  h += '<div class="ck2body"><div class="ck2grid">';
+  if (!L.length) h += '<div class="ck2none">' + (CK2.tab === 'can' ? '食材不够，一道菜都做不了。<br>去摘果子、打猎、种地、钓鱼吧。' : '没有这类料理') + '</div>';
+  for (const r of L) { const F = FOODS[r.k], RR = ck2Rar(r.k), m = ck2Max(r), have = matHave(r.k);
+    h += '<button class="ck2c' + (r.k === CK2.sel ? ' sel' : '') + (m ? ' can' : '') + '" data-k="' + r.k + '" style="--rc:' + RR.c + ';--rg:' + RR.rgb + '">' +
+      '<span class="ck2ci">' + ck2Ic(r.k) + '</span><b>' + F.n + '</b><span class="ck2tg">' + ck2Tags(r) + '</span>' +
+      (m ? '<em class="ck2bd">可做 ' + m + '</em>' : '') + (have ? '<em class="ck2hv">有 ' + have + '</em>' : '') + '</button>'; }
+  h += '</div>';
+  // detail
+  if (R) { const F = FOODS[R.k], RR = ck2Rar(R.k), m = ck2Max(R), have = matHave(R.k); CK2.n = Math.max(1, Math.min(CK2.n, Math.max(1, m)));
+    h += '<div class="ck2det" style="--rc:' + RR.c + ';--rg:' + RR.rgb + '"><div class="ck2dtop"><span class="ck2di">' + ck2Ic(R.k) + '<i class="ck2steam"><u></u><u></u><u></u></i></span>' +
+      '<div class="ck2dn"><small style="color:' + RR.c + '">' + RR.n + ' · 料理</small><b>' + F.n + '</b><p>' + (F.d || '') + '</p></div>' + (have ? '<button class="ck2eat">吃一个<small>有 ' + have + '</small></button>' : '') + '</div>' +
+      '<div class="ck2fx">' + ck2Tags(R) + (R.buff ? '<i class="ck2t d">持续 ' + Math.round(R.buff[2] / 60) + ' 分钟</i>' : '') + '</div>' +
+      '<div class="ck2ing">' + Object.keys(R.need).map(k => { const hv = matHave(k), nd = R.need[k] * CK2.n, ok = hv >= nd;
+        return '<span class="' + (ok ? 'ok' : 'no') + '" data-i="' + k + '"><i>' + ck2Ic(k) + '</i><b>' + ck2Nm(k) + '</b><em>' + hv + '<small>/' + nd + '</small></em></span>'; }).join('') + '</div>' +
+      '<div class="ck2act"><div class="ck2qty"><button data-q="-1" aria-label="少一份">−</button><b>' + CK2.n + '</b><button data-q="1" aria-label="多一份">+</button><button data-q="max" class="mx">最多</button></div>' +
+      '<button class="ck2go"' + (m ? '' : ' disabled') + '>' + (m ? '烹饪 ×' + CK2.n : '食材不够') + '<i class="ck2bar"><u></u></i></button></div></div>';
+  }
+  h += '</div>';
+  // pantry
+  const ing = []; for (const r of RECIPES) for (const k in r.need) if (!ing.includes(k)) ing.push(k);
+  h += '<div class="ck2pan"><div class="ck2ph">食材<small>' + (CK2.tip || '点一个看哪里能找到') + '</small></div><div class="ck2pl">' + ing.map(k => { const v = matHave(k);
+    return '<button class="' + (v ? '' : 'z') + '" data-i="' + k + '"><i>' + ck2Ic(k) + '</i><em>' + v + '</em></button>'; }).join('') + '</div></div>';
+  box.innerHTML = '<div class="ck2">' + h + '</div>';
+  if (!box.querySelectorAll || !box.querySelector) return;   /* headless test DOM */
+  // events
+  box.querySelectorAll('.ck2tabs button').forEach(b => b.addEventListener('click', () => { CK2.tab = b.dataset.t; try { localStorage.setItem('ember_cktab', CK2.tab); } catch (e) { } CK2.sel = null; ck2Click(); renderCook(); }));
+  box.querySelectorAll('.ck2c').forEach(b => b.addEventListener('click', () => { if (CK2.sel !== b.dataset.k) { CK2.sel = b.dataset.k; CK2.n = 1; } ck2Click(); renderCook(); }));
+  box.querySelectorAll('.ck2qty button').forEach(b => b.addEventListener('click', () => { const m = Math.max(1, ck2Max(R)); const q = b.dataset.q;
+    CK2.n = q === 'max' ? m : Math.max(1, Math.min(m, CK2.n + +q)); ck2Click(); renderCook(); }));
+  box.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.i, I = ITEMS[k]; CK2.tip = ck2Nm(k) + '：' + ((I && I.src) || (FOODS[k] && FOODS[k].src) || '野外找找看'); ck2Click(); renderCook(); }));
+  const inf = box.querySelector('.ck2i'); if (inf) inf.addEventListener('click', e => { e.stopPropagation(); try { oddsPop('烹饪说明', CK2_HELP); } catch (er) { } });
+  const go = box.querySelector('.ck2go'); if (go) go.addEventListener('click', () => ck2Cook(R, go));
+  const eat = box.querySelector('.ck2eat'); if (eat) eat.addEventListener('click', () => { if (CK2.busy) return; eatFood(R.k); renderCook(); });
+  const g2 = box.querySelector('.ck2grid'); if (g2) g2.scrollTop = gs; if (ov) ov.scrollTop = sc;
+}
+function ck2Click() { try { if (AC) sfxTone(900, 700, .05, .025, 'sine'); } catch (e) { } }
+function ck2Cook(R, btn) { if (!R || CK2.busy) return; if (!cookNear()) { feed('离锅炉太远了', '#ff9b8a'); return; }
+  const n = Math.min(CK2.n, ck2Max(R)); if (n < 1) return; CK2.busy = true;
+  const det = btn.closest ? btn.closest('.ck2det') : null; if (det) det.classList.add('cking'); btn.disabled = true;
+  try { cookSfx(); } catch (e) { }
+  setTimeout(() => { CK2.busy = false;
+    if (!Object.keys(R.need).every(k => matHave(k) >= R.need[k] * n)) { renderCook(); return; }
+    Object.keys(R.need).forEach(k => matAdd(k, -R.need[k] * n)); matAdd(R.k, n);
+    feed('做好了：' + FOODS[R.k].n + (n > 1 ? ' ×' + n : ''), '#ffd27a'); try { questTick('cook', n); } catch (e) { }
+    try { refreshHud(); } catch (e) { } CK2.n = 1; renderCook(); saveGame();
+    const cl = $("cookList"), d2 = cl && cl.querySelector && cl.querySelector(".ck2di"); if (d2) { const p = document.createElement('i'); p.className = 'ck2pop'; p.textContent = '+' + n; d2.appendChild(p); }
+    try { if (AC) { sfxTone(660, 990, .12, .05, 'triangle'); sfxTone(990, 1320, .14, .04, 'triangle', { delay: .09 }); } } catch (e) { }
+  }, 750); }
+
+try { const st = document.createElement('style'); st.textContent =
+  '#cook.ck2ov>h2{display:none}#cook.ck2ov{padding-top:calc(env(safe-area-inset-top,0px) + 12px)}#cook.ck2ov #cookList{max-width:980px;margin:0 auto;width:100%}' +
+  '.ck2{display:flex;flex-direction:column;gap:10px;color:#f2e6d8;text-align:left;padding-bottom:8px}' +
+  '.ck2hd{display:flex;align-items:center;gap:12px;padding:10px 14px;margin-right:50px;border-radius:16px;background:radial-gradient(120% 140% at 0% 0%,rgba(255,140,50,.28),transparent 60%),linear-gradient(180deg,#2a1d16,#1a1410);border:1px solid rgba(255,170,90,.35);box-shadow:inset 0 1px 0 rgba(255,220,170,.12),0 6px 18px rgba(0,0,0,.35);}' +
+  '.ck2pot{width:52px;height:52px;flex:none}.ck2pot svg{width:100%;height:100%;overflow:visible}' +
+  '.ck2st path{fill:none;stroke:rgba(255,255,255,.55);stroke-width:2.2;stroke-linecap:round;animation:ck2St 2.4s ease-in-out infinite;opacity:0}.ck2st path:nth-child(2){animation-delay:.8s}.ck2st path:nth-child(3){animation-delay:1.6s}' +
+  '@keyframes ck2St{0%{opacity:0;transform:translateY(6px)}30%{opacity:.8}100%{opacity:0;transform:translateY(-6px)}}' +
+  '.ck2fl{animation:ck2Fl .35s ease-in-out infinite alternate;transform-origin:32px 60px}@keyframes ck2Fl{to{transform:scaleY(1.15) scaleX(.94)}}' +
+  '.ck2ti{flex:1;min-width:0}.ck2ti b{display:block;font-size:20px;font-weight:900;letter-spacing:.12em;color:#ffcf7a;text-shadow:0 2px 10px rgba(255,120,30,.45)}.ck2i{margin-left:9px;vertical-align:3px;width:22px;height:22px;border-radius:50%;border:1.5px solid #ffcf7a;background:rgba(0,0,0,.35);color:#ffcf7a;font-size:13px;font-weight:900;line-height:1;padding:0;letter-spacing:0;text-shadow:none}' +
+  '.ck2food{display:flex;align-items:center;gap:7px;flex:none;min-width:150px}.ck2food span{font-size:12px;color:#d8c6b2}.ck2food i{flex:1;height:9px;border-radius:6px;background:rgba(0,0,0,.45);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.6);min-width:70px}' +
+  '.ck2food u{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,#ff9a3a,#ffd56a);box-shadow:0 0 8px rgba(255,180,60,.6)}.ck2food.low u{background:linear-gradient(90deg,#d8332a,#ff7a4a)}' +
+  '.ck2food b{font-size:16px;color:#ffe3a8;font-weight:900}.ck2food b em{font-style:normal;font-size:10px;color:#a8988a;font-weight:500}.ck2food.low b{color:#ff8a7a}' +
+  '.ck2buf{display:flex;flex-wrap:wrap;gap:6px}.ck2buf span{display:flex;align-items:center;gap:5px;padding:3px 9px 3px 3px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid var(--bc);font-size:11.5px;color:#eee}' +
+  '.ck2buf i{width:18px;height:18px;border-radius:50%;background:var(--bc);color:#111;font-style:normal;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center}.ck2buf em{font-style:normal;color:#aaa;font-variant-numeric:tabular-nums}' +
+  '.ck2tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.ck2tabs::-webkit-scrollbar{display:none}' +
+  '.ck2tabs button{flex:none;padding:7px 13px;border-radius:20px;border:1px solid rgba(255,190,120,.22);background:rgba(255,255,255,.04);color:#cdbcaa;font-size:13px;font-weight:700}' +
+  '.ck2tabs button em{font-style:normal;margin-left:5px;font-size:11px;opacity:.7}.ck2tabs button.on{background:linear-gradient(180deg,#ffb04a,#e07a22);color:#2a1408;border-color:#ffc070;box-shadow:0 3px 10px rgba(255,140,40,.35)}' +
+  '.ck2body{display:flex;flex-direction:column;gap:10px}' +
+  '.ck2grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}' +
+  '.ck2c{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 6px 8px;border-radius:14px;border:1px solid rgba(var(--rg),.28);background:linear-gradient(180deg,rgba(var(--rg),.10),rgba(20,16,14,.85) 60%);color:#e8dccd;min-height:132px;opacity:.62;filter:saturate(.6);transition:transform .12s,opacity .2s}' +
+  '.ck2c.can{opacity:1;filter:none}.ck2c.sel{border-color:var(--rc);box-shadow:0 0 0 1.5px var(--rc),0 0 16px rgba(var(--rg),.45);opacity:1;filter:none}.ck2c:active{transform:scale(.96)}' +
+  '.ck2ci{width:58px;height:58px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,rgba(var(--rg),.45),rgba(var(--rg),.06) 65%,transparent 70%)}.ck2ci>*{width:50px;height:50px}' +
+  '.ck2c>b{font-size:13px;font-weight:800;color:#fff4e2;text-align:center;line-height:1.2}.ck2tg{display:flex;flex-wrap:wrap;justify-content:center;gap:3px}' +
+  '.ck2t{font-style:normal;font-size:10px;padding:1px 6px;border-radius:8px;background:rgba(0,0,0,.4);color:#ffd9a0;white-space:nowrap}.ck2t.h{color:#ff9aa6}.ck2t.b{color:var(--bc);box-shadow:inset 0 0 0 1px var(--bc)}.ck2t.d{color:#bbb}' +
+  '.ck2bd{position:absolute;top:6px;left:6px;font-style:normal;font-size:10px;font-weight:800;padding:1px 6px;border-radius:8px;background:#5fd07a;color:#0e2a14}' +
+  '.ck2hv{position:absolute;top:6px;right:6px;font-style:normal;font-size:10px;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.12);color:#eee}' +
+  '.ck2none{grid-column:1/-1;padding:26px 10px;text-align:center;color:#b8a898;font-size:13px;line-height:1.7}' +
+  '.ck2det{position:sticky;bottom:0;z-index:2;padding:12px;border-radius:16px;background:linear-gradient(180deg,rgba(var(--rg),.16),rgba(26,20,16,.97) 45%);border:1px solid rgba(var(--rg),.45);box-shadow:0 -8px 24px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(6px)}' +
+  '.ck2dtop{display:flex;gap:12px;align-items:center}.ck2di{position:relative;width:74px;height:74px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 42%,rgba(var(--rg),.55),rgba(var(--rg),.08) 64%,transparent 70%)}.ck2di>:first-child{width:62px;height:62px}' +
+  '.ck2dn{min-width:0;flex:1}.ck2dn small{font-size:11px;font-weight:700}.ck2dn b{display:block;font-size:18px;font-weight:900;color:#fff2dc}.ck2dn p{margin:2px 0 0;font-size:11.5px;color:#bfae9c;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}' +
+  '.ck2fx{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0 8px}.ck2fx .ck2t{font-size:11.5px;padding:3px 9px;border-radius:10px}' +
+  '.ck2ing{display:flex;flex-wrap:wrap;gap:6px}.ck2ing span{display:flex;align-items:center;gap:6px;padding:4px 10px 4px 4px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid rgba(120,220,130,.35)}.ck2ing span.no{border-color:rgba(255,110,90,.55);background:rgba(90,20,14,.35)}' +
+  '.ck2ing i{width:30px;height:30px;display:flex;align-items:center;justify-content:center}.ck2ing i>*{width:28px;height:28px}.ck2ing b{font-size:12px;font-weight:700;color:#eadfce}.ck2ing em{font-style:normal;font-weight:900;font-size:13px;color:#8fe89a}.ck2ing .no em{color:#ff8a7a}.ck2ing em small{font-weight:500;color:#a99}' +
+  '.ck2act{display:flex;align-items:center;gap:8px;margin-top:10px}.ck2qty{display:flex;align-items:center;gap:4px;padding:3px;border-radius:12px;background:rgba(0,0,0,.4)}' +
+  '.ck2qty button{width:30px;height:32px;border-radius:9px;border:0;background:rgba(255,255,255,.08);color:#fff;font-size:17px;font-weight:800}.ck2qty button.mx{width:auto;padding:0 9px;font-size:12px}.ck2qty b{min-width:26px;text-align:center;font-size:16px;color:#ffe3a8}' +
+  '.ck2go{position:relative;flex:1;min-width:0;height:44px;border-radius:13px;border:0;font-size:16px;font-weight:900;letter-spacing:.08em;color:#2a1206;background:linear-gradient(180deg,#ffc35a,#f07c22);box-shadow:0 4px 14px rgba(255,130,40,.45),inset 0 1px 0 rgba(255,255,255,.5);overflow:hidden}' +
+  '.ck2go[disabled]{background:#3a3430;color:#8a7f76;box-shadow:none}.ck2bar{position:absolute;left:0;bottom:0;height:4px;width:100%;background:rgba(0,0,0,.25)}.ck2bar u{display:block;height:100%;width:0;background:#fff8d0}' +
+  '.cking .ck2bar u{animation:ck2Bar .75s linear forwards}@keyframes ck2Bar{to{width:100%}}' +
+  '.ck2eat{flex:none;align-self:flex-start;height:42px;padding:0 12px;border-radius:13px;border:1px solid rgba(255,200,140,.4);background:rgba(255,255,255,.06);color:#ffe3c0;font-weight:800;font-size:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}.ck2eat small{font-size:10px;color:#b8a898;font-weight:500}' +
+  '.ck2steam{position:absolute;inset:-6px 0 auto;height:40px;pointer-events:none;opacity:0}.ck2steam u{position:absolute;bottom:0;width:10px;height:10px;border-radius:50%;background:rgba(255,255,255,.7);filter:blur(3px)}' +
+  '.ck2steam u:nth-child(1){left:22%}.ck2steam u:nth-child(2){left:46%}.ck2steam u:nth-child(3){left:68%}' +
+  '.cking .ck2steam{opacity:1}.cking .ck2steam u{animation:ck2Pf .6s ease-out infinite}.cking .ck2steam u:nth-child(2){animation-delay:.2s}.cking .ck2steam u:nth-child(3){animation-delay:.4s}' +
+  '@keyframes ck2Pf{0%{transform:translateY(10px) scale(.6);opacity:0}30%{opacity:.9}100%{transform:translateY(-26px) scale(1.6);opacity:0}}' +
+  '.cking .ck2di>:first-child{animation:ck2Sz .12s linear infinite alternate}@keyframes ck2Sz{from{transform:translate(-1px,0) rotate(-2deg)}to{transform:translate(1px,-1px) rotate(2deg)}}' +
+  '.ck2pop{position:absolute;right:-6px;top:-4px;font-style:normal;font-weight:900;font-size:18px;color:#ffe27a;text-shadow:0 2px 6px #000;animation:ck2Up 1s ease-out forwards;pointer-events:none}@keyframes ck2Up{0%{transform:translateY(8px) scale(.6);opacity:0}25%{transform:none;opacity:1}100%{transform:translateY(-22px);opacity:0}}' +
+  '.ck2pan{padding:9px 10px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,190,120,.14)}.ck2ph{font-size:13px;font-weight:800;color:#ffcf8a;margin-bottom:6px}.ck2ph small{margin-left:8px;font-weight:500;font-size:11px;color:#b8a898}' +
+  '.ck2pl{display:flex;flex-wrap:wrap;gap:6px}.ck2pl button{position:relative;width:46px;height:46px;border-radius:11px;border:1px solid rgba(255,255,255,.1);background:rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;padding:0}' +
+  '.ck2pl button i>*{width:34px;height:34px}.ck2pl button em{position:absolute;right:2px;bottom:0;font-style:normal;font-size:11px;font-weight:900;color:#fff;text-shadow:0 1px 2px #000}.ck2pl button.z{opacity:.4}' +
+  '@media (orientation:landscape) and (max-height:560px){.ck2hd{padding:6px 12px}.ck2pot{width:38px;height:38px}.ck2ti b{font-size:17px}.ck2{gap:7px}.ck2tabs button{padding:5px 11px;font-size:12px}.ck2di{width:58px;height:58px}.ck2di>:first-child{width:48px;height:48px}.ck2dn b{font-size:16px}.ck2dn p{-webkit-line-clamp:1}.ck2fx{margin:6px 0}.ck2det{padding:10px}.ck2act{margin-top:7px}.ck2c{min-height:118px}}' +
+  '@media (orientation:landscape){.ck2body{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:start}.ck2det{position:sticky;top:6px;bottom:auto;box-shadow:0 8px 24px rgba(0,0,0,.45)}.ck2grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr))}}' +
+  '@media (max-width:420px){.ck2hd{flex-wrap:wrap}.ck2food{flex-basis:100%;order:3}.ck2pot{width:44px;height:44px}}';
+  document.head.appendChild(st); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -34359,4 +34496,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796019486').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796020144').catch(()=>{});</script></body></html>
