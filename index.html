@@ -13257,7 +13257,8 @@ function dnField(goal) { const W = DNAV.W, N = W * DNAV.H, d = new Int32Array(N)
 function dnFieldFor(key, x, z) { const g = dnOpen(dnCell(x, z)); if (g < 0) return null; let F = DNAV.fields.get(key);
   if (!F || F.g !== g) { if (DNAV.budget <= 0 && F) return F.d; DNAV.budget--; F = { g, d: dnField(g) }; DNAV.fields.set(key, F); } return F.d; }
 // is the straight line clear (for the last few metres)?
-function dnClear(ax, az, bx, bz) { const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / .4); for (let s = 1; s < n; s++) { const c = dnCell(ax + (bx - ax) * s / n, az + (bz - az) * s / n); if (c < 0 || DNAV.blk[c]) return false; } return true; }
+/* owner 30 Nov (怪物跑来跑去不攻击): the ends of the line are where the bodies stand — ignore the first / last metre, see z_znav.js */
+function dnClear(ax, az, bx, bz) { const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / .4); for (let s = 1; s < n; s++) { const f = s / n; if (f * L < 1 || (1 - f) * L < 1.1) continue; const c = dnCell(ax + (bx - ax) * f, az + (bz - az) * f); if (c < 0 || DNAV.blk[c]) return false; } return true; }
 function dnWay(z, tg) { const d = dnFieldFor(tg.peer || 'me', tg.x, tg.z); if (!d) return null; const W = DNAV.W, blk = DNAV.blk;
   let c = dnCell(z.pos.x, z.pos.z); if (c < 0) return null;
   if (blk[c] || d[c] < 0) { /* standing in a wall's margin: take the nearby open cell that is CLOSEST TO YOU (the first one found could be behind it, so it went back and forth) */
@@ -13271,10 +13272,10 @@ function dnWay(z, tg) { const d = dnFieldFor(tg.peer || 'me', tg.x, tg.z); if (!
     if (best === c) break; c = best; if (!dnClear(z.pos.x, z.pos.z, DNAV.x0 + c % W + .5, DNAV.z0 + ((c / W) | 0) + .5)) break; }
   let wx = DNAV.x0 + c % W + .5, wz = DNAV.z0 + ((c / W) | 0) + .5;
   // keep the waypoint a few metres out, so a zombie never "attacks" a doorway
-  const vx = wx - z.pos.x, vz = wz - z.pos.z, vl = Math.hypot(vx, vz); if (vl < .05) return null; if (vl < 3) { wx = z.pos.x + vx / vl * 3; wz = z.pos.z + vz / vl * 3; }
+  const vx = wx - z.pos.x, vz = wz - z.pos.z, vl = Math.hypot(vx, vz); if (vl < .05) return null; if (vl < 3 && Math.hypot(tg.x - z.pos.x, tg.z - z.pos.z) > 4) { wx = z.pos.x + vx / vl * 3; wz = z.pos.z + vz / vl * 3; }
   return [wx, wz]; }
 function dnNavTg(z, tg) { if (!S.dun || !DNAV.blk || z.boss || z.mirror || !tg || !(tg.d < 1e8)) return tg;
-  try { if (tg.d < 5 && dnClear(z.pos.x, z.pos.z, tg.x, tg.z)) return tg; const w = dnWay(z, tg); if (w) return { x: w[0], z: w[1], peer: tg.peer, d: tg.d }; } catch (e) { } return tg; }
+  try { if (Math.hypot(tg.x - z.pos.x, tg.z - z.pos.z) < 3.2) return tg; if (tg.d < 5 && dnClear(z.pos.x, z.pos.z, tg.x, tg.z)) return tg; const w = dnWay(z, tg); if (w) return { x: w[0], z: w[1], peer: tg.peer, d: tg.d }; } catch (e) { } return tg; }
 /* (the wrapper that uses it is in z_znav.js, after every other zTarget wrapper: z_deep2 replaces the dungeon target and skipped this) */
 // keep the map current: rebuilt when a door opens or a room is built, at most a couple of new step-maps a frame
 zSpecialTick = (o => function (dt) { o(dt); if (!S.dun || !DUN.st) { if (DNAV.blk) { DNAV.blk = null; DNAV.fields.clear(); DNAV.sig = ''; } return; }
@@ -26328,7 +26329,12 @@ function lnField(goal) { const N = LNAV.N, d = new Int16Array(N * N).fill(-1), q
   return d; }
 function lnFieldFor(key, x, z) { const g = lnOpen(lnCell(x, z)); if (g < 0) return null; let F = LNAV.fields.get(key);
   if (!F || F.g !== g) { if (LNAV.budget <= 0 && F) return F.d; if (LNAV.budget <= 0) return null; LNAV.budget--; F = { g, d: lnField(g) }; LNAV.fields.set(key, F); } return F.d; }
-function lnClear(ax, az, bx, bz) { const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / .4); for (let s = 1; s < n; s++) { const c = lnCell(ax + (bx - ax) * s / n, az + (bz - az) * s / n); if (c < 0 || LNAV.blk[c]) return false; } return true; }
+/* owner 30 Nov: 有的怪物跑来跑去就是不攻击你，还越跑越远 — the cells right next to you and next to the zombie count as blocked when
+   you stand against a wall / tree / crate (the grid adds a margin round every obstacle), so the straight line was never 'clear',
+   the zombie was sent to a detour point ≥ 3 m away and, being "not close", never bit. The first / last metre of the line is
+   now ignored (bodies stand there), and close in (< 3.2 m) a zombie always comes straight at you. */
+function lnClear(ax, az, bx, bz) { const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / .4); for (let s = 1; s < n; s++) { const f = s / n; if (f * L < 1 || (1 - f) * L < 1.1) continue;
+  const c = lnCell(ax + (bx - ax) * f, az + (bz - az) * f); if (c < 0 || LNAV.blk[c]) return false; } return true; }
 function lnWay(z, tg) { const d = lnFieldFor(tg.peer || 'me', tg.x, tg.z); if (!d) return null; const N = LNAV.N, blk = LNAV.blk;
   let c = lnCell(z.pos.x, z.pos.z); if (c < 0) return null;
   if (blk[c] || d[c] < 0) { const i0 = c % N, j0 = (c / N) | 0; let best = -1, bs = 1e9;
@@ -26341,10 +26347,10 @@ function lnWay(z, tg) { const d = lnFieldFor(tg.peer || 'me', tg.x, tg.z); if (!
       if (blk[k] || d[k] < 0 || d[k] >= bd) continue; if (di && dj && (blk[j * N + ii] || blk[jj * N + i])) continue; best = k; bd = d[k]; }
     if (best === c) break; c = best; if (!lnClear(z.pos.x, z.pos.z, LNAV.x0 + c % N + .5, LNAV.z0 + ((c / N) | 0) + .5)) break; }
   let wx = LNAV.x0 + c % N + .5, wz = LNAV.z0 + ((c / N) | 0) + .5;
-  const vx = wx - z.pos.x, vz = wz - z.pos.z, vl = Math.hypot(vx, vz); if (vl < .05) return null; if (vl < 3) { wx = z.pos.x + vx / vl * 3; wz = z.pos.z + vz / vl * 3; }
+  const vx = wx - z.pos.x, vz = wz - z.pos.z, vl = Math.hypot(vx, vz); if (vl < .05) return null; if (vl < 3 && Math.hypot(tg.x - z.pos.x, tg.z - z.pos.z) > 4) { wx = z.pos.x + vx / vl * 3; wz = z.pos.z + vz / vl * 3; }
   return [wx, wz]; }
 function lnNavTg(z, tg) {
-  if (!LNAV.blk || !tg || !(tg.d < 34) || tg.d < 1.8 || !(z.chasing || z.horde) || z.boss || z.mirror || z.pvp || z.animal || z.up || (z.sc || 1) > 1.5) return tg;
+  if (!LNAV.blk || !tg || !(tg.d < 34) || Math.hypot(tg.x - z.pos.x, tg.z - z.pos.z) < 3.2 || !(z.chasing || z.horde) || z.boss || z.mirror || z.pvp || z.animal || z.up || (z.sc || 1) > 1.5) return tg;
   if (!tg.peer && (S.up || (typeof playerY === 'function' && (playerY() || 0) > 1.4))) return tg;
   try { if (typeof houseAt === 'function' && (houseAt(tg.x, tg.z) || houseAt(z.pos.x, z.pos.z))) return tg;   /* village doors: b2_enemies' own door logic */
     if (lnClear(z.pos.x, z.pos.z, tg.x, tg.z)) return tg;
@@ -34647,4 +34653,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796025245').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796025439').catch(()=>{});</script></body></html>
