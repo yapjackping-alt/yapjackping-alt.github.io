@@ -12317,7 +12317,7 @@ function sigStart(b) {
   else if (k === 8) { G.dur = 2.6; G.waves = []; const nW = en ? 2 : 1; for (let i = 0; i < nW; i++) { const m = new THREE.Mesh(_tg.ring, _tm(0xff5a1a, .9)); m.rotation.x = -Math.PI / 2; m.position.set(b.pos.x, .12, b.pos.z); m.scale.setScalar(.1); scene.add(m); G.waves.push({ m, r: -i * 4.5, x: b.pos.x, z: b.pos.z, hit: false }); }
     feed('翻滚可以穿过火环', '#ffb27a'); }
   else if (k === 9) { G.dur = 2.2; b.g.visible = false; G.under = 1; burst(b.pos.x, 1.5, b.pos.z, 0xb08aff, 30, 7);
-    for (let i = 0; i < (en ? 3 : 2); i++) { const a = rand(0, 6.28), c = spawnZombie('shade', b.pos.x + Math.cos(a) * 3, b.pos.z + Math.sin(a) * 3, true); if (c) { c.clone = true; c.lifeT = 14; c.aggro = 80; c.chasing = true; c.hp = c.max = c.max * .5; } } }
+    for (let i = 0; i < (en ? 3 : 2); i++) { const a = rand(0, 6.28), c = spawnZombie('shade', b.pos.x + Math.cos(a) * 3, b.pos.z + Math.sin(a) * 3, true); if (c) { c.clone = true; c.lifeT = 14; c.aggro = 80; c.chasing = true; if (S.dun && typeof dsumFix === 'function' && !(typeof ABY !== 'undefined' && ABY.on)) try { dsumFix(c); } catch (e) { } c.hp = c.max = c.max * .5; } } }
   else if (k === 10) { G.dur = 3; const n = en ? 14 : 10; for (let i = 0; i < n; i++) setTimeout(() => { if (b.dead || S.isl) return; const a = rand(0, 6.28), r = i % 4 ? rand(1, 8) : 0, x = player.pos.x + Math.cos(a) * r, z = player.pos.z + Math.sin(a) * r;
       teleC(x, z, 2.4, 1.1, 0xff5a1a, () => { burst(x, 1.5, z, 0xff7a2a, 20, 8); burst(x, 3, z, 0xffe03a, 6, 4); if (AC) sfx.boom(); S.shake = Math.max(S.shake, .25); if (pIn(x, z, 2.4)) hurtP(D * 1.1, b); if (Math.random() < .5) hazard(x, z, 1.5, 3, D * .3, 0xff5a1a, 'fire'); }); }, i * 230); }
 }
@@ -21258,14 +21258,28 @@ dunCleanup = (o => function () { const G = DUN.on ? DUN.G : null; const r = o.ap
 const ABYSUM = { left: 0, b: null };
 const abySumMax = () => Math.min(10, 4 + Math.floor((ABY.floor || 0) / 10));
 /* owner 29 Nov: EVERY boss outside the abyss too (dungeon finals, lairs, places, 地洞): the boss that calls (the one standing at x,z)
-   gets a budget of `BOSS_SUM` 8 summons for the whole fight, ≤ 3 per call, ≤ 4 of its own alive (was: every 15 s up to 28 alive). */
-const BOSS_SUM = { max: 8, call: 3, alive: 4 };
+   gets a budget of `BOSS_SUM` summons for the whole fight (12 since 6 Dec), ≤ 3 per call, ≤ 5 of its own alive (was: every 15 s up to 28 alive). */
+const BOSS_SUM = { max: 12, call: 3, alive: 5 };   /* owner 6 Dec item 17: 12 a fight, 5 at once */
+/* owner 6 Dec item 17: inside a dungeon the summons came out Lv.40+ — every dungeon is built far off the map (x −19000…) and
+   spawnZombie rolled the level from the land under THAT spot. Now a summon inside any dungeon / 地洞 / ship room takes the level
+   of this dungeon's ordinary monsters (a level some dz() spawn of this run was given, else DUN_LV), with exactly the same life /
+   damage as an ordinary monster (dif()), and drops like one (owner's answers). 困难 / 噩梦 still add their levels on top through
+   dmodApply, as for every other monster. */
+const DSUM = { lv: [] };
+dz = (o => function (type, x, z, lv, chase) { const r = o.apply(this, arguments); try { if (r && lv > 0) setTimeout(() => { if (r.boss || r.elite || r.sumBy) return; DSUM.lv.push(lv | 0); if (DSUM.lv.length > 24) DSUM.lv.shift(); }, 0); } catch (e) { } return r; })(dz);
+dunCleanup = (o => function () { DSUM.lv.length = 0; return o.apply(this, arguments); })(dunCleanup);
+function dsumLv() { if (DSUM.lv.length) return DSUM.lv[Math.floor(Math.random() * DSUM.lv.length)]; try { return dLv(); } catch (e) { return Math.max(1, S.level | 0); } }
+function dsumFix(zb) {
+  const T = ZT[zb.type], D = dif(), lv = dsumLv(); if (!T) return;
+  zb.lv = lv; zb.hp = zb.max = T.hp * lvHp(lv) * D.hp; zb.dmg = T.dmg * lvDmg(lv) * D.dmg; zb.dun = 1;
+  try { const old = zb.g.children.find(c => c.isSprite && c.material && lvMats && Object.values(lvMats).includes(c.material)); if (old) { const tg = lvTag(lv); tg.position.copy(old.position); zb.g.remove(old); zb.g.add(tg); } } catch (e) { }
+}
 spawnAround = (o => function (x, z, n) {
   if (!(typeof abyOn === 'function' && abyOn())) { let b = null; for (const q of zombies) if (q.boss && !q.dead && Math.hypot(q.pos.x - x, q.pos.z - z) < 1.5) { b = q; break; }
     if (!b) return o(x, z, n);
     if (b.sumLeft == null) b.sumLeft = BOSS_SUM.max;
     const alive = zombies.filter(q => q.sumBy === b && !q.dead).length, k = Math.max(0, Math.min(n, BOSS_SUM.call, b.sumLeft, BOSS_SUM.alive - alive)); if (!k) return;
-    const before = new Set(zombies); o(x, z, k); b.sumLeft -= k; for (const q of zombies) if (!before.has(q)) q.sumBy = b; return; }
+    const before = new Set(zombies); o(x, z, k); b.sumLeft -= k; for (const q of zombies) if (!before.has(q)) { q.sumBy = b; if (S.dun) try { dsumFix(q); } catch (e) { } } return; }
   const b = ABY.boss; if (b !== ABYSUM.b) { ABYSUM.b = b; ABYSUM.left = abySumMax(); }
   const alive = zombies.filter(q => q.abySum && !q.dead).length;
   const k = Math.max(0, Math.min(n, 2, ABYSUM.left, 4 - alive)); if (!k) return;
@@ -35885,4 +35899,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796492893').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796512919').catch(()=>{});</script></body></html>
