@@ -8474,7 +8474,7 @@ function fixLoad(d) {
 const GUIDE = [
   ['战斗', [
     ['stick', '移动', '左下角按住拖动就能走，拖得越远走得越快'],
-    ['bFire', '射击 / 挥砍', '按住会自动瞄准最近的敌人。拿近战武器时变成「挥砍」'],
+    ['bFire', '射击 / 挥砍', '点一下或按住：自动瞄准最近的敌人。按住拖动：手动瞄准（地上有一条线），松手朝那个方向打一下；拖回中间再松手 = 取消。拿近战武器时变成「挥砍」'],
     ['bRoll', '翻滚', '往移动方向翻一下，翻的时候不会受伤（电脑：空格或 F）。攻击快打到你的一瞬间才翻 = 完美闪避：时间变慢，3 秒内伤害 +40%'],
     ['bSkill', '武器技能', '每把武器有自己的技能，冷却好了就能放。首领出大招前地上会出现红色的圈或路线，红色填满就是打下来的时候'],
     ['bReload', '换弹', '点一下换弹。快速连点两下，切换手上的武器和备用武器'],
@@ -15805,7 +15805,7 @@ function stPct(st) { return !st ? .08 : st.k === 'boss' ? .25 : st.k === 'dun' ?
     { k: 'have', item: 'flesh', n: 2, d: T2('捡起丧尸掉的腐肉块 ×2', 'Pick up 2 Rotten Flesh dropped by zombies'), say: T2('丧尸倒下会掉东西，走过去就会自动捡起来。腐肉块是武器升级要用的。', 'Zombies drop things when they fall: walk over them to pick them up. Rotten Flesh is used for weapon upgrades.') },
     { k: 'reload', n: 1, d: T2('点「换弹」换 1 次弹匣', 'Tap Reload once'), say: T2('子弹快打空的时候，点「换弹」换弹匣。别等到丧尸贴脸才换。', 'When the magazine is nearly empty, tap Reload. Don\'t wait until a zombie is in your face.') },
     { k: 'crate', n: 3, tier: 1, d: T2('打开 3 个箱子', 'Open 3 crates'), say: T2('街上的箱子里有石头、铁片、火药和医疗包，走近点「打开」。', 'Crates in the streets hold stone, iron, gunpowder and medkits. Walk up and tap Open.') },
-    { k: 'kill', n: 8, tier: 1, d: T2('再击败 8 只丧尸', 'Defeat 8 more zombies'), say: T2('不错。再清掉一些，顺便练练走位：边退边打。', 'Not bad. Clear a few more, and practise moving: back away while you shoot.') },
+    { k: 'kill', n: 8, tier: 1, d: T2('再击败 8 只丧尸', 'Defeat 8 more zombies'), say: T2('不错。再清掉一些，顺便练练走位：边退边打。想打别的方向？按住「射击」往那边拖，地上会出一条线，松手就朝那边打。', 'Not bad. Clear a few more, and practise moving: back away while you shoot. Want another direction? Hold Fire and drag that way: a line shows on the ground, let go to attack along it.') },
     { k: 'med', n: 1, d: T2('受伤时点医疗包回血', 'Use a medkit when you are hurt'), say: T2('受伤了就点右下的医疗包，马上回血（满血时点没用）。医疗包可以在岛上的商人那里买。', 'When you are hurt, tap the medkit at the bottom right to heal at once (it does nothing at full health). The merchant on the island sells them.'), gift: 'med' },
     { k: 'home', n: 1, d: T2('按「回岛」回家', 'Tap Recall to go home'), say: T2('干得好！现在回家：按屏幕上的「回岛」按钮（小房子图标），等 2 秒就会坐船回去。回岛时身上的东西都会带回去。', 'Well done! Now go home: tap the Recall button (the little house), wait 2 seconds and the boat takes you back. Everything you carry comes with you.') },
     { k: 'gear', n: 1, d: T2('在「背包 → 装备」穿上 1 件装备', 'Put on 1 piece of gear in Backpack → Gear'), say: T2('我给你留了一件装备。点「背包」→ 装备，点它穿上，生命和伤害都会涨。', 'I left you a piece of gear. Open Backpack → Gear and tap it to put it on: health and damage both go up.'), gift: 'gear' },
@@ -33829,6 +33829,64 @@ petsTick = (o => function (dt) { o(dt);
     for (const m of MLOD.list) { const M = m.userData.M, D = Math.hypot(M.x - c.x, M.z - c.z), far = D + MTN_REACH(M); m.visible = D < 9500;
       if (!m.visible) continue; const k = Math.min(1, 560 / far); m.scale.setScalar(k); m.position.set(c.x * (1 - k), c.y * (1 - k), c.z * (1 - k)); }
   } catch (e) { } })(petsTick);
+/* ============ manual aim (owner 5 Dec item 9): drag the fire button to aim, let go to attack that way ============
+   tap / hold without dragging = as before (auto-aims at the nearest enemy).
+   drag past AIM_DEAD px = aim mode: no auto-fire, a line on the ground shows where the attack goes, you turn that way;
+   let go = one attack (shot / blast / swing) in that direction; drag back to the middle before letting go = cancel. */
+const AIM_DEAD = 14, AIM_R = 52, AIM_WAIT = .18;   // held this long without dragging = auto-fire starts (so a drag never wastes a shot on the nearest enemy)
+const AIM = { id: null, sx: 0, sy: 0, on: false, dx: 0, dz: 1, keep: 0, pend: 0, cancel: false, line: null, knob: null };
+function aimOk() { return !S.dead && !S.paused && !(typeof fpOn === 'function' && fpOn()) && !(typeof buildOpen !== 'undefined' && buildOpen); }
+function aimKnob(show, ox, oy) {
+  let k = AIM.knob; const b = $('bFire'); if (!b) return;
+  if (!k) { k = AIM.knob = document.createElement('i'); k.id = 'aimKnob'; b.appendChild(k);
+    const st = document.createElement('style'); st.textContent = '#aimKnob{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:rgba(255,214,120,.9);box-shadow:0 0 0 3px rgba(255,255,255,.35),0 0 12px rgba(255,190,80,.8);pointer-events:none;display:none;z-index:3}#aimKnob.cx{background:rgba(255,255,255,.55);box-shadow:0 0 0 3px rgba(255,255,255,.2)}#bFire.aimOn{box-shadow:0 0 0 3px rgba(255,214,120,.55)}'; document.head.appendChild(st); }
+  k.style.display = show ? 'block' : 'none'; if (show) { k.style.transform = 'translate(' + ox + 'px,' + oy + 'px)'; k.classList.toggle('cx', AIM.cancel); }
+  b.classList.toggle('aimOn', !!show);
+}
+function aimLine() {
+  if (AIM.line) return AIM.line;
+  const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: .55, depthWrite: false, depthTest: false });
+  const bar = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m); bar.rotation.x = -Math.PI / 2; g.add(bar);
+  const end = new THREE.Mesh(new THREE.RingGeometry(.35, .55, 20), m); end.rotation.x = -Math.PI / 2; g.add(end);
+  g.userData = { bar, end, m }; g.visible = false; g.renderOrder = 5; scene.add(g); AIM.line = g; return g;
+}
+function aimDrawLine() {
+  const g = aimLine(); if (!AIM.on || AIM.cancel || !aimOk()) { g.visible = false; return; }
+  const mel = isMelee(), L = mel ? Math.max(2, (curW().rng || 2.5) + .6) : Math.min(40, rangeNow()), U = g.userData;
+  g.visible = true; g.position.set(player.pos.x, (typeof fxPY === 'function' ? fxPY() : 0) + .12, player.pos.z); g.rotation.y = Math.atan2(AIM.dx, AIM.dz);
+  U.bar.scale.set(mel ? 1.1 : .22, L, 1); U.bar.position.set(0, 0, L / 2); U.end.position.set(0, .01, L); U.end.visible = !mel;
+  U.m.color.setHex(mel ? 0xffb070 : 0xffd27a); U.m.opacity = .4 + Math.sin(performance.now() / 120) * .12;
+}
+function aimEnd(fire) {
+  const was = AIM.on && !AIM.cancel, tap = !AIM.on && AIM.wait > 0; AIM.id = null; AIM.on = false; AIM.cancel = false; AIM.wait = 0; aimKnob(false);
+  if (AIM.line) AIM.line.visible = false;
+  if (fire && was && aimOk()) { AIM.man = true; AIM.keep = .5; AIM.pend = .45; player.face = Math.atan2(AIM.dx, AIM.dz); }
+  else if (fire && tap && !S.dead) { AIM.man = false; AIM.pend = .45; }      // a quick tap: one attack at the nearest enemy, as before
+}
+// the aimed direction replaces the auto target while dragging and for a moment after letting go (so a swing lands that way)
+findTarget = (o => function () { if (AIM.on || AIM.keep > 0) return null; return o(); })(findTarget);
+aimDir = (o => function () { if ((AIM.on && !AIM.cancel) || AIM.keep > 0) return [AIM.dx, AIM.dz]; return o(); })(aimDir);
+try { const b = $('bFire'); if (b && b.addEventListener) {
+  b.addEventListener('pointerdown', e => { if (AIM.id != null) return; AIM.id = e.pointerId; AIM.sx = e.clientX; AIM.sy = e.clientY; AIM.on = false; AIM.cancel = false; AIM.wait = AIM_WAIT; AIM.t0 = performance.now(); input.fire = false; });
+  b.addEventListener('pointermove', e => {
+    if (e.pointerId !== AIM.id) return; const ox = e.clientX - AIM.sx, oy = e.clientY - AIM.sy, d = Math.hypot(ox, oy);
+    if (!AIM.on) { if (d < AIM_DEAD || !aimOk()) return; AIM.on = true; input.fire = false; }
+    AIM.cancel = d < AIM_DEAD * .7;
+    if (!AIM.cancel) { AIM.dx = ox / d; AIM.dz = oy / d; }      // the camera looks north: screen right = +x, screen down = +z
+    const k = Math.min(1, AIM_R / Math.max(d, 1)); aimKnob(true, ox * k, oy * k);
+  });
+  b.addEventListener('pointerup', e => { if (e.pointerId === AIM.id) aimEnd(true); });
+  ['pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, e => { if (e.pointerId === AIM.id) aimEnd(false); }));
+} } catch (e) { }
+// per frame: no auto-fire while aiming, turn toward the aim, fire the queued attack as soon as the weapon is ready
+zSpecialTick = (o => function (dt) {
+  o(dt);
+  if (AIM.id != null && !AIM.on && AIM.wait > 0) { input.fire = false; if (performance.now() - AIM.t0 >= AIM_WAIT * 1000) { AIM.wait = 0; if (!S.dead) input.fire = true; } }
+  if (AIM.on) { input.fire = false; if (!aimOk()) aimEnd(false); else if (!AIM.cancel) player.face = Math.atan2(AIM.dx, AIM.dz); }
+  if (AIM.pend > 0) { AIM.pend -= dt; if (S.dead) AIM.pend = 0; else if ((S.fireCd || 0) <= 0 && !(S.reload > 0 && !isMelee())) { AIM.pend = 0; if (AIM.man) AIM.keep = Math.max(AIM.keep, isMelee() ? .6 : .15); try { shoot(); } catch (e) { } } }
+  if (AIM.keep > 0) { AIM.keep -= dt; if (AIM.man && AIM.pend <= 0 && !AIM.on) player.face = Math.atan2(AIM.dx, AIM.dz); }
+  try { aimDrawLine(); } catch (e) { }
+})(zSpecialTick);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -34908,4 +34966,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796463504').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796464328').catch(()=>{});</script></body></html>
