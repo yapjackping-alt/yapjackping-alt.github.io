@@ -16204,6 +16204,9 @@ function sarcRender(box) { box.innerHTML = '';
   for (const g of Object.keys(S.sarc).filter(k => k[0] === 'd').sort((a, b) => (+a.slice(1)) - (+b.slice(1)))) { const L = S.sarc[g]; if (!L || !L.length) continue;
     let nm = ''; try { nm = dunD(+g.slice(1)).nm || ''; } catch (e) { } card(T2('副本 · ', 'Dungeon · ') + (nm || g), L.length + T2(' 句', ' lines'), L, false); }
   if (S.sarc.o && S.sarc.o.length) card(T2('其他对话', 'Other talks'), S.sarc.o.length + T2(' 句', ' lines'), S.sarc.o, false);
+  try { const CV = [['q', '老钱的商船到来'], ['a', '深渊号浮出水面']].filter(c => S.shipA && S.shipA[c[0]]);
+    if (CV.length) { const d = card(T2('过场动画', 'Cutscenes'), CV.length + T2(' 段', ''), [], false, '<div class="str sarcv">' + CV.map(c => '<button class="sbtn" data-cv="' + c[0] + '">重看「' + c[1] + '」</button>').join(' ') + '</div>');
+      d.querySelectorAll('[data-cv]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); cineReplay(b.dataset.cv); })); } } catch (e) { }
 }
 renderStory = (o => function () { if (!SARC_ON) return o.apply(this, arguments);
   const arc = ST2.book === 'arc'; if (arc) ST2.book = 'story'; let r; try { r = o.apply(this, arguments); } finally { if (arc) ST2.book = 'arc'; }
@@ -29727,11 +29730,12 @@ function shipVis() { try {
     if (!QS.here) { const b = $('bQship'); if (b) b.style.display = 'none'; }
   } catch (e) { } }
 // may a cutscene start now?
-function cineCan() { return S.started && S.isl && !S.dead && !S.paused && !S.boat && !S.dun && !(typeof GV !== 'undefined' && GV.on) && !(typeof ID !== 'undefined' && ID.on) && !document.querySelector('.overlay.show') && !($('storyDlg') && $('storyDlg').classList.contains('show')); }
+function cineCan() { return S.started && !S.dead && !S.paused && !S.boat && !S.dun && !(typeof pvpIn === 'function' && pvpIn()) && !(typeof TELE !== 'undefined' && TELE.going) && !(typeof GV !== 'undefined' && GV.on) && !(typeof ID !== 'undefined' && ID.on) && !document.querySelector('.overlay.show') && !($('storyDlg') && $('storyDlg').classList.contains('show')); }
 petsTick = (o => function (dt) { const r = o(dt); try { shipVis(); if (CINE.on || !S.started) return r; const A = S.shipA;
-    for (const k of ['q', 'a']) { if (A[k] || S.level < SHIP_LV[k]) continue;
-      if (S.isl) { if (cineCan()) { cineStart(k); break; } }
-      else if (!A[k + 'h']) { A[k + 'h'] = 1; try { storyTalk([['老陈', k === 'q' ? '喂，码头那边好像开来了一艘大帆船，挂着金币旗……有空回海岛看看。' : '码头西边的海面在冒泡，好像有什么东西要浮上来。回海岛看看吧。']]); } catch (e) { } } }
+    /* owner 6 Dec: wherever you are when you reach the level, the cutscene plays (not only after going home); it waits until
+       nothing else is on screen for 1.5 s so a tap meant for a popup can't rush through it */
+    let want = ''; for (const k of ['q', 'a']) { if (!A[k] && S.level >= SHIP_LV[k]) { want = k; break; } }
+    if (want && cineCan()) { CINE.ok = (CINE.ok || 0) + dt; if (CINE.ok > 1.5) { CINE.ok = 0; cineStart(want); } } else CINE.ok = 0;
   } catch (e) { } return r; })(petsTick);
 shopSave = (o => function () { const r = o.apply(this, arguments); try { r.shipA = S.shipA; } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o.apply(this, arguments); try { const v = d && d.sh && d.sh.shipA;
@@ -29766,16 +29770,19 @@ function jettyAnim(J, Tb) { if (!J) return; jettyPrep(J); const L = J.userData.j
     c.visible = p > 0; c.position.y = o.y + (1 - e) * (post ? -2.4 : 1.1); c.scale.set(o.sx, o.sy * (.3 + .7 * e), o.sz); }); }
 function jettyDone(J) { if (!J || !J.userData.jb) return; for (const [, c] of J.userData.jb) { const o = c.userData.j0; c.visible = true; c.position.y = o.y; c.scale.set(o.sx, o.sy, o.sz); c.userData.jk = 0; } }
 function cineStart(k) { CINE.on = true; CINE.k = k; CINE.t0 = performance.now(); CINE.ln = -1; CINE.lt = 0; S.paused = true; S._cinePause = true;
+  CINE.away = !S.isl; if (CINE.away) try { islandG.visible = true; groundMesh.visible = false; if (typeof mountains !== 'undefined') mountains.visible = false; if (typeof embers !== 'undefined') embers.p.visible = false; DN.tSky = 0; } catch (e) { }
   try { audioInit(); } catch (e) { }
   try { if (typeof fx28Reset === 'function') fx28Reset(); } catch (e) { }
   if (k === 'a' && !ABS.g) try { abyShipBuild(); } catch (e) { }
   const el = cineUi(); el.querySelector('.cln').classList.remove('on'); el.classList.add('on'); document.body.classList.add('cineOn');
   CINE.snd = [2, 6]; }
-function cineNext() { if (!CINE.on) return; const T = (performance.now() - CINE.t0) / 1000; if (T < CINE_SAIL) { CINE.t0 -= (CINE_SAIL - T) * 1000; return; }   /* a tap during the sailing jumps to the talk */
+function cineNext(auto) { if (!CINE.on) return; const T = (performance.now() - CINE.t0) / 1000; if (T < CINE_SAIL) return;   /* owner 6 Dec: let the arrival play — only 跳过 skips it */
+  if (!auto && performance.now() - CINE.lt < 450) return;
   const L = CINE_TXT[CINE.k]; CINE.ln++; if (CINE.ln >= L.length) { cineEnd(false); return; }
   const el = cineUi(), c = el.querySelector('.cln'); c.classList.remove('on'); void c.offsetWidth; c.querySelector('b').textContent = L[CINE.ln][0]; c.querySelector('span').textContent = L[CINE.ln][1]; c.classList.add('on'); CINE.lt = performance.now();
   try { sfxTone(900, 1200, .08, .05, 'square'); } catch (e) { } }
-function cineEnd(skip) { if (!CINE.on) return; const k = CINE.k; CINE.on = false; S.shipA[k] = 1; S.shipA[k + 'h'] = 1;
+function cineEnd(skip) { if (!CINE.on) return; const k = CINE.k, re = CINE.re; CINE.on = false; CINE.re = false; S.shipA[k] = 1; S.shipA[k + 'h'] = 1;
+  if (CINE.away) { CINE.away = false; try { islandG.visible = S.isl; groundMesh.visible = !S.isl; if (typeof mountains !== 'undefined') mountains.visible = !S.isl; if (typeof embers !== 'undefined') embers.p.visible = !S.isl; DN.tSky = 0; } catch (e) { } }
   const el = $('cineBox'); if (el) el.classList.remove('on'); document.body.classList.remove('cineOn');
   if (S._cinePause) { S._cinePause = false; S.paused = false; }
   // ships back to where they live (the island tick moves only their bobbing)
@@ -29783,7 +29790,7 @@ function cineEnd(skip) { if (!CINE.on) return; const k = CINE.k; CINE.on = false
   try { if (ABS.g && ABS.g.position) { ABS.g.position.set(ABS.rx, -.25, ABS.rz); ABS.g.rotation.y = 0; } } catch (e) { }
   try { jettyDone(QS.jetty); jettyDone(ABS.jetty); } catch (e) { }
   shipVis();
-  banner(k === 'q' ? '老钱的商船到了' : '深渊号到了', k === 'q' ? '码头东边的小码头 · 收藏品换遗物币' : '码头西边的小码头 · 无尽深渊', 3);
+  if (!re) banner(k === 'q' ? '老钱的商船到了' : '深渊号到了', k === 'q' ? '海岛码头东边的小码头 · 收藏品换遗物币' : '海岛码头西边的小码头 · 无尽深渊', 3);
   try { saveGame(); } catch (e) { } }
 // path of the ship / sub for a time T (seconds), in island-local coordinates
 function cinePose(k, T) {
@@ -29810,7 +29817,7 @@ try { const R0 = renderer.render.bind(renderer);
       if (k === 'a') { if (ABS.jetty) jettyAnim(ABS.jetty, T - CINE_JB); if (ABS.buoy) ABS.buoy.visible = T > 10; if (p.up > 0 && p.up < 1 && Math.random() < .5) try { burst(HOME.x + ABS.rx + (Math.random() - .5) * 3, -.1, HOME.z + ABS.rz + (Math.random() - .5) * 12, 0xdff6ff, 3, 2); } catch (e) { } }
       // sounds: a ship's horn / deep bubbling
       if (CINE.snd.length && T > CINE.snd[0]) { CINE.snd.shift(); try { if (k === 'q') { sfxTone(196, 180, 1.4, .09, 'sawtooth'); sfxTone(147, 140, 1.4, .07, 'sawtooth'); } else sfxNoise(1.6, .08, 380, { type: 'lowpass' }); } catch (e) { } }
-      if (T > CINE_SAIL && CINE.ln < 0) cineNext();
+      if (T > CINE_SAIL && CINE.ln < 0) cineNext(true);
       const C = cineCam(k, T); if (!_cpos) _cpos = { p: C.pos.slice(), l: C.look.slice() };
       const s = Math.min(1, .04 + (T > CINE_SAIL && T < CINE_SAIL + 2 ? .03 : .06)); for (let i = 0; i < 3; i++) { _cpos.p[i] += (C.pos[i] - _cpos.p[i]) * s; _cpos.l[i] += (C.look[i] - _cpos.l[i]) * s; }
       const sp = camera.position.clone ? camera.position.clone() : null, sq = camera.quaternion && camera.quaternion.clone ? camera.quaternion.clone() : null;
@@ -29820,6 +29827,14 @@ try { const R0 = renderer.render.bind(renderer);
 // the first frame of a new cutscene starts the camera at the right spot
 const _cineStart0 = cineStart; cineStart = function (k) { _cpos = null; return _cineStart0(k); };
 try { const st = document.createElement('style'); st.textContent = 'body.cineOn #hud,body.cineOn #storyTrk,body.cineOn #feed,body.cineOn #staRing,body.cineOn #banner{visibility:hidden}'; document.head.appendChild(st); } catch (e) { }
+
+/* the clock stops while the game is in the background (phone locked / app switched): you come back to the same moment */
+document.addEventListener('visibilitychange', () => { try { if (!CINE.on) return; if (document.hidden) CINE.hid = performance.now(); else if (CINE.hid) { CINE.t0 += performance.now() - CINE.hid; CINE.lt += performance.now() - CINE.hid; CINE.hid = 0; } } catch (e) { } });
+/* 剧情档案 → 重看 (owner 6 Dec) */
+function cineReplay(k) { if (!S.shipA || !S.shipA[k] || CINE.on) return;
+  if (S.dun || S.boat || S.dead || (typeof pvpIn === 'function' && pvpIn())) { feed('副本里 / 船上不能重看，出来再看吧', '#ff9b8a'); return; }
+  document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show')); S.paused = false;
+  setTimeout(() => { CINE.re = true; cineStart(k); }, 120); }
 /* ============ 合成 2.0 at the island workbench (owner 28 Nov item 8, second round) ============
    Owner: like other games — two or three DIFFERENT things make one new thing, no coins; the things you can craft are NEW items
    that never drop; 2nd-grade items combine with others into 3rd / 4th grade; only 首领印记 may be merged low → high (5 → 1).
@@ -35840,4 +35855,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796491413').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796492154').catch(()=>{});</script></body></html>
