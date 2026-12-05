@@ -2546,12 +2546,12 @@ const TREE = [
   { id: 'sv_hp', b: 1, lv: 1, c: 40, n: '强健体魄', g: 'hp', max: 5, st: { hp: 20 }, d: r => '最大生命 +' + 20 * r },
   { id: 'sv_sta', b: 1, lv: 1, c: 40, n: '耐力训练', g: 'sta', max: 4, st: { sta: 12, staReg: 1.5 }, d: r => '最大体力 +' + 12 * r + '，体力回复 +' + (1.5 * r).toFixed(1) + '/秒' },
   { id: 'sv_spd', b: 1, lv: 3, c: 60, n: '疾行', g: 'spd', max: 4, st: { spd: .03 }, d: r => '移动速度 +' + pct(.03 * r) },
-  { id: 'sv_reg', b: 1, lv: 5, c: 80, n: '再生', g: 'regen', max: 3, st: { regen: .5 }, d: r => '战斗中也会每秒回复 ' + (.5 * r).toFixed(1) + ' 生命' },
+  { id: 'sv_reg', b: 1, lv: 5, c: 80, n: '再生', g: 'regen', max: 3, st: { regen: .5 }, d: r => '战斗中也会每秒回复 ' + (.5 * r).toFixed(1) + ' 生命（战斗中所有回血加起来每秒最多 3.5% 生命）' },
   { id: 'sv_dodge', b: 1, lv: 8, c: 120, n: '闪避', g: 'spd', max: 3, st: { dodge: .025 }, d: r => '受到攻击时有 ' + pct(.025 * r) + ' 几率完全躲开' },
   { id: 'sv_arm', b: 1, lv: 10, c: 150, n: '防弹衣', g: 'armor', max: 4, st: { armor: .05 }, d: r => '受到的伤害 -' + pct(.05 * r) },
   { id: 'sv_med', b: 1, lv: 12, c: 120, n: '急救专家', g: 'med', max: 3, st: { medHeal: 20 }, d: r => '医疗包回复 +' + 20 * r + '（基础 50）' },
   { id: 'sv_hpp', b: 1, lv: 16, c: 200, n: '钢铁之躯', g: 'hp', max: 4, st: { hpPct: .05 }, d: r => '最大生命 +' + pct(.05 * r) },
-  { id: 'sv_lch', b: 1, lv: 20, c: 260, n: '嗜血', g: 'leech', max: 3, st: { leech: 1 }, d: r => '每次击杀回复 ' + 2 * r + '% 最大生命' },
+  { id: 'sv_lch', b: 1, lv: 20, c: 260, n: '嗜血', g: 'leech', max: 3, st: { leech: 1 }, d: r => '每次击杀回复 ' + 2 * r + '% 最大生命（战斗中所有回血加起来每秒最多 3.5% 生命）' },
   { id: 'sv_low', b: 1, lv: 24, c: 300, n: '背水一战', g: 'low', max: 2, st: { lowArmor: .1 }, d: r => '生命低于 30% 时受到伤害再 -' + pct(.1 * r) },
   { id: 'sv_und', b: 1, lv: 32, c: 1000, n: '不死之身', g: 'undying', max: 1, st: { undying: 1 }, d: () => '受到致命伤时保留 1 生命并无敌 3 秒（90 秒冷却）' },
   { id: 'sv_ps', b: 1, lv: 42, c: 1300, n: '余烬护盾', g: 'undying', max: 1, st: { shield: 1 }, d: () => '每 25 秒完全挡下一次伤害' },
@@ -34309,6 +34309,49 @@ renderSettings = (o => function () {
   return r;
 })(renderSettings);
 try { applyQuality(gq); } catch (e) { }
+/* ============ 回血 / 吸血 balance (owner 5 Dec item 12: 回血和吸血要平衡，参考别的游戏 — Claude decides) ============
+   What other action games do: healing DURING a fight has a ceiling, flat regen fades as your life grows, out of the fight you
+   recover fully. Before this, sources stacked with no limit: per-hit lifesteal (katana, 嗜血 trait), 2% max life per KILL per
+   talent rank (6% a kill — a crowd healed you to full), flat regen from talents + gear + titles + food + pets (several per
+   second at Lv.1 = more than a zombie's bite), abyss cards. Now:
+   - IN A FIGHT (hit in the last 5 s, or you attacked in the last 3 s) all healing that is not a medkit / food you ate goes through
+     one budget: HEAL_RATE 3.5% of max life per second, saved up to HEAL_BURST 7% (one big kill heal still lands). Anything over
+     it is simply not added. Lifesteal, kill heals, regen, pets, cards — all of it, wherever it comes from (also timers).
+   - OUT OF A FIGHT: no limit (the normal 3%/s recovery after 5 s, island, regen).
+   - Medkits, eating, reviving, levelling up, changing gear (max life changes) are never cut.
+   The 属性 page shows the ceiling. Every source keeps its own numbers. */
+const HEAL_RATE = .035, HEAL_BURST = .07;
+const HEAL = { b: HEAL_BURST, last: null, mx: 0, dmg: 0, ex: 0, atk: -99, skip: 0 };
+function healFight() { return S.t - (S.lastHit || -99) < 5 || S.t - HEAL.atk < 3; }
+takeDamage = (o => function () { const h0 = S.hp, r = o.apply(this, arguments); if (S.hp < h0) HEAL.dmg += h0 - S.hp; return r; })(takeDamage);
+// what YOU chose to heal with is never cut
+useMed = (o => function () { const h0 = S.hp, r = o.apply(this, arguments); if (S.hp > h0) HEAL.ex += S.hp - h0; return r; })(useMed);
+eatFood = (o => function () { const h0 = S.hp, r = o.apply(this, arguments); if (S.hp > h0) HEAL.ex += S.hp - h0; return r; })(eatFood);
+respawn = (o => function () { const r = o.apply(this, arguments); HEAL.skip = 2; HEAL.b = HEAL_BURST; return r; })(respawn);
+shoot = (o => function () { HEAL.atk = S.t; return o.apply(this, arguments); })(shoot);
+swing = (o => function () { HEAL.atk = S.t; return o.apply(this, arguments); })(swing);
+update = (o => function (dt) {
+  const r = o.apply(this, arguments);
+  try {
+    const mx = S.maxHp || 1;
+    if (HEAL.last == null || HEAL.skip > 0 || S.dead || mx !== HEAL.mx) { if (HEAL.skip > 0) HEAL.skip--; }
+    else {
+      const gain = S.hp - HEAL.last + HEAL.dmg - HEAL.ex;
+      if (!healFight()) HEAL.b = HEAL_BURST;
+      else {
+        HEAL.b = Math.min(HEAL_BURST, HEAL.b + HEAL_RATE * dt);
+        if (gain > 0 && gain < mx * .3) {          // > 30% in one frame = something scripted (a story heal, a room restore): leave it
+          const ok = Math.min(gain, HEAL.b * mx); HEAL.b -= ok / mx;
+          if (gain > ok) S.hp = Math.max(1, S.hp - (gain - ok));
+        }
+      }
+    }
+    HEAL.mx = mx; HEAL.last = S.hp; HEAL.dmg = 0; HEAL.ex = 0;
+  } catch (e) { }
+  return r;
+})(update);
+// 属性 page: show the ceiling under 生存
+try { g3StatGroups = (o => function () { const G = o.apply(this, arguments); try { const sv = G.find(g => g[0] === '生存'); if (sv) sv[1].push(['战斗中回血上限', '每秒 ' + (HEAL_RATE * 100).toFixed(1) + '% 生命']); } catch (e) { } return G; })(g3StatGroups); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -35389,4 +35432,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796487152').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796487436').catch(()=>{});</script></body></html>
