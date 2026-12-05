@@ -34679,6 +34679,87 @@ combatPower.self = cpOwn;
 renderTalents = (o => function () { const r = o.apply(this, arguments);
   try { const h = $('talHead'), f = Math.round(cpFollowers()); if (h && f > 0) { const b = [...h.querySelectorAll('span')].find(s => s.textContent.indexOf('战力') === 0); if (b) b.innerHTML = '战力 <b>' + combatPower() + '</b> <small style="opacity:.7">（自己 ' + combatPower.self() + ' + 跟随 ' + f + '）</small>'; } } catch (e) { }
   return r; })(renderTalents);
+/* ============ 丧尸发现你 (owner 6 Dec item 15: 「空地上就是不过来也不攻击你，一直跑来跑去」) ============
+   Measured in open ground (灰港, 12 zombies 10-28 m round a standing player, 30 s): only the ones that happened to FACE you
+   ever came — the rest wandered back and forth for good, some just 10 m away. Cause: updateZombie notices you only inside a
+   ~140° cone in front (or within 2.2 m, or after a gunshot); a melee player or one who stands still is never seen by a
+   zombie walking the other way. Other games: monsters close to you always sense you; one that spots you calls its pack.
+   - AW_NEAR: within 9 m (×1.4 at night) with nothing solid in between a zombie senses you whichever way it faces: it turns
+     to you, so the normal check sees you next frame (stealth from behind still works further out).
+   - pack call: a zombie that starts chasing alerts the wandering ones within 12 m (each turns to you after a short beat).
+   - melee hits are noise too, a little (8 m), like gunfire is (that was 4 m: swinging an axe next to a crowd woke nobody).
+   - a zombie that gave up at deep water (giveT) senses you again once you are within 6 m. */
+const AW_NEAR = 9, AW_PACK = 12;
+const AW = { t: 0 };
+function awSee(z) { const dx = player.pos.x - z.pos.x, dz = player.pos.z - z.pos.z, d = Math.hypot(dx, dz) || 1;
+  try { if (typeof rayLen === 'function' && rayLen(z.pos.x, z.pos.z, dx / d, dz / d, d) < d - .6) return false; } catch (e) { }
+  return true; }
+function awTurn(z) { z.face = Math.atan2(player.pos.x - z.pos.x, player.pos.z - z.pos.z); if (z.giveT > S.t) z.giveT = 0; }
+function awTick(dt) {
+  AW.t -= dt; if (AW.t > 0) return; AW.t = .25;
+  if (!S.started || S.dead || S.isl && !(typeof ID !== 'undefined' && ID.on)) return;
+  if (typeof pvpIn === 'function' && pvpIn()) return;
+  const near = AW_NEAR * (typeof nightAggro === 'function' ? nightAggro() : 1), up = typeof playerY === 'function' ? playerY() : null;
+  for (const z of zombies) {
+    if (z.dead || z.animal || z.mirror || z.boss || z.pvp || z.idef) continue;
+    const d = Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z);
+    if (z.chasing) { if (!z._awC) { z._awC = 1; awPack(z); } continue; }
+    z._awC = 0;
+    if (z.giveT > S.t && d > 6) continue;
+    if (d < near && !!z.up === (up != null && up > 1) && awSee(z)) awTurn(z);
+  }
+}
+function awPack(src) {
+  for (const z of zombies) {
+    if (z === src || z.dead || z.animal || z.mirror || z.boss || z.chasing || z.pvp || z.idef) continue;
+    if (Math.hypot(z.pos.x - src.pos.x, z.pos.z - src.pos.z) > AW_PACK) continue;
+    if (Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z) > 40) continue;
+    const zz = z; setTimeout(() => { if (!zz.dead && !zz.chasing) { awTurn(zz); zz.chasing = true; zz.lost = -8; try { zNotice(zz); } catch (e) { } } }, 200 + Math.random() * 500);
+  }
+}
+zSpecialTick = (o => function (dt) { const r = o.apply(this, arguments); try { awTick(dt); } catch (e) { } return r; })(zSpecialTick);
+swingLand = (o => function () { const r = o.apply(this, arguments); try { if (!(S.noiseT > .4)) { S.noiseT = .4; S.noiseR = 8; } } catch (e) { } return r; })(swingLand);
+/* ============ 副本地板不再闪 (owner 6 Dec item 15: 地板「两种颜色来回跳（像斑马纹）」, 不记得哪个副本 → 全部检查) ============
+   Zebra stripes = z-fighting: two opaque surfaces at the SAME height on top of each other, the GPU can't decide which is in
+   front, so the winner changes pixel by pixel as the camera moves. A scan of every dungeon room found them: 圣心医院 has
+   floors laid over each other (≈ 80 m² at y .02), 老钱的收藏馆 planks / rugs / stage at y .052, small ones in other rooms.
+   Fix for every room built with the dungeon engine (story dungeons, abyss, ship rooms, 地洞, arena — and any new one):
+   right after a room is built, every upward-facing face of every opaque mesh is put on a .5 m grid by its height; a mesh
+   whose face lands on a spot an EARLIER mesh already covers at the same height is lifted a few millimetres (5 mm per
+   layer) — the later one (the rug, the inner floor) wins, nothing flickers. Too small to see; runs once at entry. */
+const ZFX = { step: .005, ms: 0, n: 0 };
+function zfixRoom(root) {
+  if (!root || !root.traverse) return; const t0 = Date.now();
+  root.updateMatrixWorld(true);
+  const occ = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
+  let moved = 0;
+  root.traverse(o => {
+    if (!o.isMesh || !o.geometry || !o.geometry.attributes || !o.geometry.attributes.position) return;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (!m || (m.transparent && m.opacity < .5) || m.depthWrite === false || m.depthTest === false || m.polygonOffset) return;
+    const g = o.geometry, P = g.attributes.position, I = g.index, cnt = I ? I.count : P.count; if (cnt > 60000) return;
+    const keys = [], dif = [];
+    const tri = (i0, i1, i2) => {
+      a.fromBufferAttribute(P, i0).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(P, i1).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(P, i2).applyMatrix4(o.matrixWorld);
+      e1.subVectors(b, a); e2.subVectors(c, a); n.crossVectors(e1, e2); const L = n.length(); if (L < .04) return; if (n.y / L < .98) return;
+      const y = (a.y + b.y + c.y) / 3, x0 = Math.min(a.x, b.x, c.x), x1 = Math.max(a.x, b.x, c.x), z0 = Math.min(a.z, b.z, c.z), z1 = Math.max(a.z, b.z, c.z);
+      if (x1 - x0 > 90 || z1 - z0 > 90) return;   /* the dark ground under a room / the sea: nothing lies on them */
+      for (let x = Math.floor(x0 * 2) / 2 + .25; x < x1; x += .5) for (let z = Math.floor(z0 * 2) / 2 + .25; z < z1; z += .5) {
+        const d1 = (x - b.x) * (a.z - b.z) - (a.x - b.x) * (z - b.z), d2 = (x - c.x) * (b.z - c.z) - (b.x - c.x) * (z - c.z), d3 = (x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z);
+        if (!((d1 > 0 && d2 > 0 && d3 > 0) || (d1 < 0 && d2 < 0 && d3 < 0))) continue;
+        const k = Math.round(x * 2) + ',' + Math.round(z * 2); keys.push(k, y);
+        const L2 = occ.get(k); if (L2) for (let j = 0; j < L2.length; j += 2) { const d = L2[j] - y; if (L2[j + 1] !== o && d > -.0035 && d < .04) dif.push(d); }
+      } };
+    for (let i = 0; i + 2 < cnt; i += 3) { if (I) tri(I.getX(i), I.getX(i + 1), I.getX(i + 2)); else tri(i, i + 1, i + 2); }
+    if (!keys.length) return;
+    let dy = 0;
+    if (dif.length) { let k = 0; while (k < 7 && dif.some(d => Math.abs(d - k * ZFX.step) < .0035)) k++;
+      if (k > 0) { dy = k * ZFX.step; const w = new THREE.Vector3(); o.getWorldPosition(w); w.y += dy; if (o.parent) o.parent.worldToLocal(w); o.position.copy(w); o.updateMatrixWorld(true); moved++; } }
+    for (let i = 0; i < keys.length; i += 2) { let L2 = occ.get(keys[i]); if (!L2) occ.set(keys[i], L2 = []); L2.push(keys[i + 1] + dy, o); }
+  });
+  ZFX.ms = Date.now() - t0; ZFX.n = moved;
+}
+dunEnter = (o => function () { const r = o.apply(this, arguments); try { if (S.dun && DUN.G) zfixRoom(DUN.G); } catch (e) { console.warn('zfix', e); } return r; })(dunEnter);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -35759,4 +35840,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796489874').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796491413').catch(()=>{});</script></body></html>
