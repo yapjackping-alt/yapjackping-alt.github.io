@@ -34224,17 +34224,47 @@ try { renderer.render = (o => function (sc, cam) {
   cam.position.x += sx; cam.position.y += sy; cam.position.z += sz; if (cam.updateMatrixWorld) cam.updateMatrixWorld(); if (F && F.far) { F.near += zo; F.far += zo; }
   try { return o.apply(this, arguments); } finally { cam.position.x -= sx; cam.position.y -= sy; cam.position.z -= sz; if (cam.updateMatrixWorld) cam.updateMatrixWorld(); if (F && F.far) { F.near -= zo; F.far -= zo; } }
 })(renderer.render); } catch (e) { }
+/* ---- the aim never sticks (owner 6 Dec: 「按太快直接一条线卡住了」) ----
+   With the stick held, iPhone can drop a second finger's pointerdown / pointerup and z_mtouch.js then sends its own synthetic
+   pointer events: a pointerup with a DIFFERENT pointer id never matched AIM.id, so AIM.id stayed set — every later press was
+   ignored, the line stayed on the ground and you kept facing that way (and the fire flag could stay on). Now the fire button's
+   finger is followed by its TOUCH identifier (touch events are reliable on iOS): when that finger lifts the aim ends and the
+   fire flag clears, whatever the pointer events did; a stale aim is reset by the next press, and a touch aim with no finger on
+   the button any more is ended within .3 s. */
+const AIMT = { tid: null, lost: 0 };
+function aimMove(cx, cy) {
+  const ox = cx - AIM.sx, oy = cy - AIM.sy, d = Math.hypot(ox, oy);
+  if (!AIM.on) { if (d < AIM_DEAD || !aimOk()) return; AIM.on = true; if (aimSnp()) { AIM.sc = true; AIM.st0 = aimNow(); } }
+  AIM.cancel = AIM.sc && d < AIM_DEAD * .7;
+  if (d >= AIM_DEAD * .7) { AIM.dx = ox / d; AIM.dz = oy / d; }
+  const k = Math.min(1, AIM_R / Math.max(d, 1)); aimKnob(true, ox * k, oy * k);
+}
+function aimFireOff() { try { if (typeof FIREP !== 'undefined') FIREP.clear(); } catch (e) { } if (!keys.Space) input.fire = false; try { $('bFire').classList.remove('on'); } catch (e) { } }
+try { const b = $('bFire'); if (b && b.addEventListener) {
+  // a new press on the button while an old aim is still recorded = the old one is stale
+  window.addEventListener('pointerdown', e => { if (AIM.id != null && e.target && e.target.closest && e.target.closest('#bFire')) { aimEnd(false); } if (e.target && e.target.closest && e.target.closest('#bFire')) AIM.pt = e.pointerType; }, true);
+  b.addEventListener('touchstart', e => { const t = e.changedTouches && e.changedTouches[0]; if (t) { AIMT.tid = t.identifier; AIMT.lost = 0; if (AIM.id == null) { AIM.sx = t.clientX; AIM.sy = t.clientY; } } }, { passive: true });
+  window.addEventListener('touchmove', e => { if (AIMT.tid == null || AIM.id == null) return; for (const t of e.changedTouches) if (t.identifier === AIMT.tid) aimMove(t.clientX, t.clientY); }, { passive: true, capture: true });
+  const tEnd = e => { if (AIMT.tid == null) return; for (const t of e.changedTouches) if (t.identifier === AIMT.tid) { AIMT.tid = null; if (AIM.id != null) aimEnd(e.type === 'touchend' && !AIM.cancel); aimFireOff(); } };
+  window.addEventListener('touchend', tEnd, true); window.addEventListener('touchcancel', tEnd, true);
+  window.addEventListener('pointerup', e => { if (AIM.id != null && e.pointerId === AIM.id) aimEnd(true); }, true);
+  window.addEventListener('pointercancel', e => { if (AIM.id != null && e.pointerId === AIM.id) { aimEnd(false); aimFireOff(); } }, true);
+} } catch (e) { }
+zSpecialTick = (o => function (dt) { o(dt);
+  if (AIM.id != null && AIM.pt !== 'mouse' && AIMT.tid == null) { AIMT.lost += dt; if (AIMT.lost > .3) { aimEnd(false); aimFireOff(); AIMT.lost = 0; } } else AIMT.lost = 0;
+  if (AIM.line && AIM.line.visible && !aimShowing()) AIM.line.visible = false;
+})(zSpecialTick);
 /* ============ 画质 高 / 中 / 低 that really differ (owner 5 Dec item 10, his OK on the plan from other games) ============
                       高                          中                         低
    ① 清晰度          the phone's own (≤ 3×)       1.5×                       1×
    ② 阴影            2048, soft, 55 m round you,  1024, hard edges, 30 m,     none
                      redrawn every frame          every 2nd frame
-   ③ 视距            7×7 chunks + fog ×1.35       5×5 chunks (as before)      5×5, fog ×.85
+   ③ 视距            9×9 chunks + fog ×1.65       5×5 chunks (as before)      5×5, fog ×.85   (高 widened 6 Dec, owner: 放大屏幕 / 电脑 / 狙击要看得远)
    ④ 草和细节         dense swaying grass / pebbles a light layer               none
    ⑤ 特效            particles ×1.25              ×.6                         ×.35
    ⑥ 发光            glow on glowing things (z_gfx0.js, right after a_world.js)  none   none
    + Settings 帧率 30 / 60 (separate, like other games).  Dungeons keep their own fog and are not made wider. */
-Object.assign(QUALITY.high, { pr: 3, sh: 2048, soft: 1, area: 55, every: 1, lr: 3, fog: 1.35, grass: 1, fx: 1.25, glow: 1 });
+Object.assign(QUALITY.high, { pr: 3, sh: 2048, soft: 1, area: 55, every: 1, lr: 4, fog: 1.65, grass: 1, fx: 1.25, glow: 1 });
 Object.assign(QUALITY.mid, { pr: 1.5, sh: 1024, soft: 0, area: 30, every: 0, lr: 2, fog: 1, grass: 1, fx: .6, glow: 0 });
 Object.assign(QUALITY.low, { pr: 1, sh: 0, soft: 0, area: 30, every: 0, lr: 2, fog: .85, grass: 0, fx: .35, glow: 0 });
 function gfxQ() { return QUALITY[gq] || QUALITY.mid; }
@@ -35855,4 +35885,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796492154').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796492893').catch(()=>{});</script></body></html>
