@@ -6784,7 +6784,7 @@ function foodTick(dt) {
 let _fdKey = '';
 function foodHud(force) {
   const row = $('foodRow'); if (!row) return;
-  const f = Math.round(S.food), bs = Object.keys(S.fbuf).map(k => k + Math.ceil(S.fbuf[k].t / 10)).join(','), key = f + '|' + bs;
+  const f = Math.round(S.food), bs = Object.keys(S.fbuf).map(k => k + Math.ceil(S.fbuf[k].t)).join(',')   /* owner 1 Dec: the buff seconds must count down every second (was every 10 s) */, key = f + '|' + bs;
   if (!force && key === _fdKey) return; _fdKey = key;
   $('fdBar').style.width = f + '%'; $('fdTxt').textContent = f; const fb = $('fdBox'); if (fb) { fb.classList.toggle('low', f < 30); fb.classList.toggle('crit', f <= 10); fb.title = '饱食度 ' + f + ' / 100'; }
   row.style.display = Object.keys(S.fbuf).length ? '' : 'none';   // the row now only carries food buffs; the hunger bar sits under the XP bar
@@ -29767,7 +29767,12 @@ setInterval(() => { try { if (!S.started) return; for (const q of S.craft) { con
     if ($('bench') && $('bench').classList.contains('show') && benchTab === 'mix') crfPaintSlots(); } catch (e) { } }, 1000);
 /* ---- the page ---- */
 const crfIc = k => { try { return svgIcon(k); } catch (e) { return ''; } };
-function crfPaintSlots() { const box = $('crfSlots'); if (!box) return; box.innerHTML = '';
+function crfPaintSlots() { const box = $('crfSlots'); if (!box) return;
+  /* rebuilt every second it replaced the 领取 / 取消 buttons under the finger (taps got lost) — now only bar / text update until something changes */
+  const sig = S.craft.map(q => q.r + ':' + crfDoneN(q) + ':' + (crfLeft(q) > 0 ? 1 : 0)).join(',') + '|' + CRF_SLOTS;
+  if (box.dataset.sig === sig && box.children.length) { S.craft.forEach((q, i) => { const d = box.children[i]; if (!d) return; const left = crfLeft(q), p = Math.min(1, 1 - left / (q.d * 1000 || 1));
+      const u = d.querySelector('.crfbar u'), sm = d.querySelector('small'); if (u) u.style.width = (p * 100).toFixed(1) + '%'; if (sm) sm.textContent = left > 0 ? '还要 ' + crfTime(left / 1000) + ' · 已做好 ' + crfDoneN(q) : '全部做好了'; }); return; }
+  box.dataset.sig = sig; box.innerHTML = '';
   for (let i = 0; i < CRF_SLOTS; i++) { const q = S.craft[i], d = document.createElement('div'); d.className = 'crfslot' + (q ? '' : ' empty');
     if (!q) { d.innerHTML = '<span class="crfe">空闲的合成位</span>'; box.appendChild(d); continue; }
     const R = crfR(q.r), k = crfDoneN(q), left = crfLeft(q), p = Math.min(1, 1 - left / (q.d * 1000 || 1));
@@ -33034,7 +33039,9 @@ const ptHatchMs = k => (3 + PTK[k].t * 1.5) * 60000;
 function ptHatchPut(k) { if (!S.isl) { feed('回海岛才能放进宠物窝', '#ff9b8a'); return; } if (S.phatch.length >= PT_CAP_HATCH) { feed('宠物窝两个位置都在用', '#ff9b8a'); return; }
   if (matHave('cub_' + k) < 1) return; matAdd('cub_' + k, -1); S.phatch.push({ k, t0: Date.now(), d: ptHatchMs(k) }); try { sfx.build(); } catch (e) { }
   feed(ITEMS['cub_' + k].n + ' 放进宠物窝了，' + Math.round(ptHatchMs(k) / 60000) + ' 分钟后' + (PTK[k].egg ? '孵出来' : '养好'), '#ffd27a'); saveGame(); }
-function ptHatchTake(i) { const h = S.phatch[i]; if (!h || Date.now() < h.t0 + h.d) return; if (S.pets.length >= pcap()) { feed('宠物窝满了（' + pcap() + ' 只），先扩建或放生一只', '#ff9b8a'); return; }
+function ptHatchTake(i) { const h = S.phatch[i]; if (!h || Date.now() < h.t0 + h.d) return;
+  if (!S.isl) { try { oddsPop('领不了', '回到海岛才能从宠物窝领取。'); } catch (e) { } return; }
+  if (S.pets.length >= pcap()) { try { oddsPop('宠物窝满了', '宠物窝最多住 ' + pcap() + ' 只。先在上面点「宠物窝」扩建，或者放生一只，再来领取。'); } catch (e) { } return; }
   S.phatch.splice(i, 1); const p = { id: 'p' + Date.now().toString(36), n: ptName(h.k) + (S.pets.filter(q => q.k === h.k).length + 1), k: h.k, lv: 1, xp: 0, stg: 0, eq: {}, pup: 0, age: 0, hp: 1, mode: 'home', col: SPEC[h.k].col };
   ptFix(p); p.hp = petMax(p); S.pets.push(p); try { sfx.build(); burst(KENNEL.x, 1.2, KENNEL.z, 0xffd27a, 16, 4); } catch (e) { }
   banner('欢迎新伙伴：' + p.n, '幼年' + ptName(h.k) + ' · 在「宠物」里叫它跟你走，一起打怪升级', 3.6); petHud(true); saveGame(); }
@@ -33043,8 +33050,8 @@ setInterval(() => { try { if (!S.started) return; for (const h of S.phatch) if (
 
 /* ---- XP, level, evolution ---- */
 function ptFollowP() { for (const p of S.pets) if (p.mode === 'follow') { const P = PETS.get(p.id); if (P && !P.fake) return P; } return null; }
-function ptGainXp(p, n) { if (!p || !(n > 0)) return; ptFix(p); n *= 1 + pgV(p, 's') * 1.5; if (p.lv >= PT_MAXLV || p.lv >= S.level) { p.xp = Math.min(p.xp + n, ptNeed(p.lv)); return; }
-  p.xp += n; let up = 0; while (p.xp >= ptNeed(p.lv) && p.lv < Math.min(PT_MAXLV, S.level)) { p.xp -= ptNeed(p.lv); p.lv++; up++; }
+function ptGainXp(p, n) { if (!p || !(n > 0)) return; ptFix(p); n *= 1 + pgV(p, 's') * 1.5; if (p.lv >= PT_MAXLV) { p.xp = Math.min(p.xp + n, ptNeed(p.lv)); return; }   /* owner 1 Dec: a pet levels on its own, it does not wait for your level */
+  p.xp += n; let up = 0; while (p.xp >= ptNeed(p.lv) && p.lv < PT_MAXLV) { p.xp -= ptNeed(p.lv); p.lv++; up++; }
   if (up) { const mx = petMax(p); p.hp = mx; feed(p.n + ' 升到 Lv.' + p.lv + (ptEvoReady(p) ? ' · 可以进化了！' : ''), '#ffd27a'); const P = PETS.get(p.id); if (P) burst(P.pos.x, 1.2, P.pos.z, 0xffd27a, 10, 3); P && (P.relabel = 1); petHud(true); } }
 killZombie = (o => function (z) { const was = z && !z.dead; o.apply(this, arguments);
   try { if (!was || !z.dead || z.pet || z.pvp || z.mirror || (typeof ABY !== 'undefined' && ABY.on) || (typeof pvpIn === 'function' && pvpIn())) return; const P = ptFollowP(); if (!P) return;
@@ -33183,12 +33190,18 @@ function ptBeastIcon(k) { const key = 'beast_' + k; if (ICON_URL[key]) return tr
     const cam = new THREE.PerspectiveCamera(30, 1, .1, 100), r = Math.max(sz.x, sz.y) * .6 / Math.tan(15 * Math.PI / 180) + sz.z * .5; cam.position.set(ctr.x, ctr.y + sz.y * .1, ctr.z + r); cam.lookAt(ctr); R.render(sc, cam);
     ICON_URL[key] = c.toDataURL('image/png'); m.g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); return true; } catch (e) { return false; } }
 /* ---- the 宠物 window ---- */
-function ptPaintHatch() { const box = $('ptHatch'); if (!box) return; box.innerHTML = '';
+function ptPaintHatch() { const box = $('ptHatch'); if (!box) return;
+  /* owner 1 Dec: 孵化好的宠物领不出来 — this ran every second and rebuilt the slots, so the 领取 button was replaced under the finger
+     and the tap never became a click. Now it is rebuilt only when a slot changes state; otherwise just the bar and the time move. */
+  const sig = PT_CAP_HATCH + '|' + (S.isl ? 1 : 0) + '|' + S.phatch.map(h => h.k + (Date.now() >= h.t0 + h.d ? 'R' : 'W')).join(',');
+  if (box.dataset.sig === sig && box.children.length) { S.phatch.forEach((h, i) => { const d = box.children[i]; if (!d) return; const left = Math.max(0, h.t0 + h.d - Date.now()), pr = Math.min(1, 1 - left / h.d);
+      const u = d.querySelector('.ptbar u'), sm = d.querySelector('small'); if (u) u.style.width = (pr * 100).toFixed(1) + '%'; if (sm && left > 0) sm.textContent = '还要 ' + crfTime(left / 1000); }); return; }
+  box.dataset.sig = sig; box.innerHTML = '';
   for (let i = 0; i < PT_CAP_HATCH; i++) { const h = S.phatch[i], d = document.createElement('div'); d.className = 'pthslot' + (h ? '' : ' empty');
     if (!h) { d.innerHTML = '<span class="pthe">空位</span>'; box.appendChild(d); continue; }
     const left = Math.max(0, h.t0 + h.d - Date.now()), pr = Math.min(1, 1 - left / h.d);
     d.innerHTML = '<span class="pti">' + ptIc('cub_' + h.k) + '</span><div class="ptm"><b>' + ITEMS['cub_' + h.k].n + '</b><i class="ptbar"><u style="width:' + (pr * 100).toFixed(1) + '%"></u></i><small>' + (left > 0 ? '还要 ' + crfTime(left / 1000) : (PTK[h.k].egg ? '孵出来了！' : '养好了！')) + '</small></div>';
-    if (!left) { const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '领取'; b.disabled = !S.isl; b.addEventListener('click', () => { ptHatchTake(i); renderPets(); }); d.appendChild(b); }
+    if (!left) { const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '领取'; b.addEventListener('click', () => { ptHatchTake(i); renderPets(); }); d.appendChild(b); }
     box.appendChild(d); } }
 function ptCost(c) { return Object.keys(c).map(k => k === 'coin' ? '<span class="' + (S.coin >= c[k] ? '' : 'no') + '">' + c[k] + ' 币</span>' : '<span class="' + (matHave(k) >= c[k] ? '' : 'no') + '">' + mkName(k) + ' ' + matHave(k) + '/' + c[k] + '</span>').join(''); }
 /* renderPets (the 宠物 window) lives in z_pets3.js */
@@ -33229,7 +33242,7 @@ const PT3_STC = ['#9fd88a', '#6ab8ff', '#ffc94a', '#ff7ad8'];
 const PT3_PAW = '<svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="16" cy="21" rx="7" ry="6" fill="currentColor"/><ellipse cx="7.5" cy="13" rx="3" ry="3.8" fill="currentColor"/><ellipse cx="13" cy="8" rx="3" ry="3.8" fill="currentColor"/><ellipse cx="19" cy="8" rx="3" ry="3.8" fill="currentColor"/><ellipse cx="24.5" cy="13" rx="3" ry="3.8" fill="currentColor"/></svg>';
 function pt3Help() {
   const tame = Object.keys(PTK).filter(k => k !== 'dog').map(k => ptName(k) + (PTK[k].egg ? '（蛋）' : '') + '·' + regionLabel(PTK[k].t)).join('、');
-  return '· 同一时间带 1 只宠物出门，它跟你一起打怪，还给你加成（跟随加成）。<br>· 打怪就涨经验，宠物的等级不会超过你的等级。<br>' +
+  return '· 同一时间带 1 只宠物出门，它跟你一起打怪，还给你加成（跟随加成）。<br>· 带着它打怪就涨经验，宠物自己升级，不用等你的等级。<br>' +
     '· 到 Lv.10 / Lv.25 / Lv.40 用材料进化：幼年 → 成年 → 王者 → 神兽。王者和神兽可以骑，会飞的宠物骑上去能飞过水面。<br>' +
     '· 野外能驯服的动物被打倒时偶尔掉幼崽或蛋（约 5%，成群的 3.5%）。带回海岛，在「孵化」里放进宠物窝，等一会儿就能领。<br>' +
     '· 能驯服的：' + tame + '。狗还是在野外从狗妈妈身边带小狗回家。<br>· 宠物装备在海岛工作台「合成 → 宠物装备」里做。<br>· 宠物窝满了可以点上面的「扩建」。'; }
@@ -33285,13 +33298,13 @@ function pt3PetsTab(main) {
 function pt3Detail(body, p) {
   const k = ptKind(p), K = PTK[k], s = ptStg(p), mx = petMax(p), L = ptLv(p), sc = PT3_STC[s];
   const d = document.createElement('div'); d.className = 'pt3det'; d.style.setProperty('--sc', sc); body.appendChild(d);
-  const capL = Math.min(PT_MAXLV, S.level), xpw = L >= capL ? 100 : Math.min(100, p.xp / ptNeed(L) * 100);
+  const capL = PT_MAXLV, xpw = L >= capL ? 100 : Math.min(100, p.xp / ptNeed(L) * 100);
   const hpw = Math.max(0, Math.min(100, p.hp / mx * 100));
   d.innerHTML = '<div class="pt3top"><span class="pt3pic">' + pt3Pic(p) + '</span><div class="pt3nm"><div><b>' + p.n + '</b><button class="pt3ren" aria-label="改名">✎</button></div>' +
     '<div class="pt3chips"><em class="pt3st">' + ptTitle(p) + '</em><em>Lv.' + L + '</em><em class="pt3stt">' + pt3State(p) + '</em></div>' +
     '<div class="pt3num"><span>攻击 <b>' + Math.round(petDmg(p)) + '</b></span><span>生命 <b>' + mx + '</b></span><span>种类 <b>' + ptName(k) + '</b></span></div></div></div>' +
     '<div class="pt3bars"><div class="pt3bar hp"><span>生命</span><i><u style="width:' + hpw.toFixed(1) + '%"></u></i><b>' + Math.ceil(p.hp) + '/' + mx + '</b><button class="pt3feed"' + (!anyMeat() || p.hp >= mx ? ' disabled' : '') + '>喂肉</button></div>' +
-    '<div class="pt3bar xp"><span>经验</span><i><u style="width:' + xpw.toFixed(1) + '%"></u></i><b>' + (L >= PT_MAXLV ? '满级' : L >= S.level ? '等你升级' : Math.floor(p.xp) + '/' + ptNeed(L)) + '</b></div></div>' +
+    '<div class="pt3bar xp"><span>经验</span><i><u style="width:' + xpw.toFixed(1) + '%"></u></i><b>' + (L >= PT_MAXLV ? '满级' : Math.floor(p.xp) + '/' + ptNeed(L)) + '</b></div></div>' +
     '<div class="pt3sk"><div><i class="pt3ic sk">技</i><p><b>' + K.sk[0] + '</b>' + K.sk[1] + '</p></div><div><i class="pt3ic ps">加</i><p><b>跟随加成</b>' + ptPsTxt(K, s) + (s < 3 ? '<small>神兽时：' + ptPsTxt(K, 3) + '</small>' : '') + '</p></div></div>';
   d.querySelector('.pt3ren').addEventListener('click', () => petRename(p));
   const fb = d.querySelector('.pt3feed'); fb.addEventListener('click', () => { const kk = anyMeat(); if (!kk || p.hp >= petMax(p)) return; matAdd(kk, -1); p.hp = Math.min(petMax(p), p.hp + petMax(p) * .5); try { eatSfx(); } catch (e) { } feed(p.n + ' 吃得很开心', '#9fe8ff'); pt3Done(); });
@@ -34653,4 +34666,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796025439').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796457855').catch(()=>{});</script></body></html>
