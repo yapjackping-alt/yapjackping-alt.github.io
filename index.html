@@ -26183,7 +26183,10 @@ function abyDpsRef(wp) { let d = 0; try { d = weaponDps(wp) || 0; const W = WEAP
 /* per weapon, from the bot test (21 Nov: a bot cleared abyss floors 1-15 three times with every weapon, Lv.40, weapon Lv.40, no gear,
    no attachments, random cards): monster life is scaled so every weapon clears the 15 floors in about the same time
    (before this: sniper 325 s, pistol 381, shotgun 492, katana 505, pick 512, axe 739, rifle 778). Melee also takes 30% + 30% less damage down here (MELEE_ROLE). */
-const ABY_WK = { pistol: 1.25, rifle: .62, sniper: 2.3, shotgun: 1.05, axe: .42, pick: .62, blade: .66 };
+/* 5 Dec (owner: guns lost auto-aim, 深渊确实要改): the same bot aiming by hand (aim updated every .25 s, ≈ 6° error) took longer than
+   aiming perfectly: rifle +28%, sniper (scoped) +15%, pistol / shotgun ≈ same (card luck swings more) — gun monster life lowered:
+   pistol ×.85, rifle ×.78, sniper ×.87, shotgun ×.92 (a real thumb is worse than the bot). Melee unchanged (keeps auto-aim). */
+const ABY_WK = { pistol: 1.06, rifle: .48, sniper: 2.0, shotgun: .97, axe: .42, pick: .62, blade: .66 };
 abyHpFloor = function (z) { const d = abyDpsRef(ABY.wp), n = ABY.floor; return z.boss ? d * (10 + .5 * n) : d * (.6 + .05 * n) * (z.abyE ? 2.5 : 1); };
 const ABYF = { w: () => { try { const W = WEAP[ABY.wp || S.wp]; if (!W || W.cls === 'melee') return 1; return Math.max(.2, Math.min(1, fireInterval(ABY.wp || S.wp) / .28)); } catch (e) { return 1; } } };
 abyOnHit = (o => function (z, D) { if (!z) return o.apply(this, arguments); const w = ABYF.w();
@@ -33839,11 +33842,12 @@ petsTick = (o => function (dt) { o(dt);
    MELEE: auto-aim stays (nearest enemy); dragging swings the way you drag.
    PC: guns aim at the mouse cursor while the left button is held; sniper: hold left = scope toward the cursor, release = fire. */
 const AIM_DEAD = 14, AIM_R = 52, AIM_AS = .09, AIM_STEADY = .35, AIM_CS = 18, AIM_ZO = 7;   // AIM_ZO: the scope also pulls the camera back this far (sees further)
+function aimNow() { return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(); }
 const AIM = { id: null, sx: 0, sy: 0, on: false, dx: 0, dz: 1, cancel: false, pend: 0, keep: 0, man: false, line: null, knob: null,
   sc: false, st0: 0, cs: { x: 0, z: 0 }, zo: 0, mx: -1, my: -1, pc: false };
 function aimOk() { return !S.dead && !S.paused && !(typeof fpOn === 'function' && fpOn()) && !(typeof buildOpen !== 'undefined' && buildOpen); }
 function aimSnp() { return !isMelee() && S.wp === 'sniper'; }
-function aimSteady() { return AIM.sc && performance.now() - AIM.st0 >= AIM_STEADY * 1000; }
+function aimSteady() { return AIM.sc && aimNow() - AIM.st0 >= AIM_STEADY * 1000; }
 function aimPcDown() { return typeof PCM !== 'undefined' && PCM.down; }
 function aimKnob(show, ox, oy) {
   let k = AIM.knob; const b = $('bFire'); if (!b) return;
@@ -33866,7 +33870,7 @@ function aimDrawLine() {
   g.visible = true; g.position.set(player.pos.x, (typeof fxPY === 'function' ? fxPY() : 0) + .12, player.pos.z); g.rotation.y = Math.atan2(dx, dz);
   U.bar.scale.set(mel ? 1.1 : AIM.sc ? .3 : .22, L, 1); U.bar.position.set(0, 0, L / 2); U.end.position.set(0, .01, L); U.end.visible = !mel;
   const st = aimSteady(); U.m.color.setHex(mel ? 0xffb070 : AIM.sc ? (st ? 0xff4a3a : 0xff9a6a) : 0xffd27a);
-  U.m.opacity = AIM.sc && st ? .8 : .4 + Math.sin(performance.now() / 120) * .12;
+  U.m.opacity = AIM.sc && st ? .8 : .4 + Math.sin(aimNow() / 120) * .12;
 }
 // a shot that is almost on a monster bends onto it (≈ 5°): no lock-on, just forgiving
 function aimAssist(dx, dz) {
@@ -33897,7 +33901,7 @@ try { const b = $('bFire'); if (b && b.addEventListener) {
     if (aimSnp()) input.fire = false; });
   b.addEventListener('pointermove', e => {
     if (e.pointerId !== AIM.id) return; const ox = e.clientX - AIM.sx, oy = e.clientY - AIM.sy, d = Math.hypot(ox, oy);
-    if (!AIM.on) { if (d < AIM_DEAD || !aimOk()) return; AIM.on = true; if (aimSnp()) { AIM.sc = true; AIM.st0 = performance.now(); } }
+    if (!AIM.on) { if (d < AIM_DEAD || !aimOk()) return; AIM.on = true; if (aimSnp()) { AIM.sc = true; AIM.st0 = aimNow(); } }
     AIM.cancel = AIM.sc && d < AIM_DEAD * .7;
     if (d >= AIM_DEAD * .7) { AIM.dx = ox / d; AIM.dz = oy / d; }      // the camera looks north: screen right = +x, screen down = +z
     const k = Math.min(1, AIM_R / Math.max(d, 1)); aimKnob(true, ox * k, oy * k);
@@ -33909,7 +33913,7 @@ try { const b = $('bFire'); if (b && b.addEventListener) {
 shoot = (o => function () { if (!AIM.go && aimSnp() && (AIM.id != null || AIM.sc || aimPcDown()) && !(typeof fpOn === 'function' && fpOn())) return; return o.apply(this, arguments); })(shoot);
 // PC: the mouse cursor is the aim
 window.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { AIM.mx = e.clientX; AIM.my = e.clientY; } }, true);
-window.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { AIM.mx = e.clientX; AIM.my = e.clientY; if (aimPcDown() && aimOk() && !isMelee()) { AIM.pc = true; try { aimMouse(); } catch (er) { } } if (aimPcDown() && aimSnp() && aimOk()) { keys.Space = false; input.fire = false; AIM.sc = true; AIM.st0 = performance.now(); } } }, true);   // after z_pcmouse's listener: the sniper scopes instead of firing at once
+window.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { AIM.mx = e.clientX; AIM.my = e.clientY; if (aimPcDown() && aimOk() && !isMelee()) { AIM.pc = true; try { aimMouse(); } catch (er) { } } if (aimPcDown() && aimSnp() && aimOk()) { keys.Space = false; input.fire = false; AIM.sc = true; AIM.st0 = aimNow(); } } }, true);   // after z_pcmouse's listener: the sniper scopes instead of firing at once
 function aimMouse() {
   if (AIM.mx < 0 || typeof groundAt !== 'function') return false; const p = groundAt(AIM.mx, AIM.my); if (!p) return false;
   // the view may be slid forward (scope): the drawn picture is shifted by AIM.cs, take that back out
@@ -33929,7 +33933,7 @@ zSpecialTick = (o => function (dt) {
   o(dt);
   const pcOn = aimPcDown() && !isMelee() && aimOk();
   if (pcOn) { AIM.pc = true; aimMouse();
-    if (aimSnp()) { keys.Space = false; if (!AIM.sc) { AIM.sc = true; AIM.st0 = performance.now(); } } }
+    if (aimSnp()) { keys.Space = false; if (!AIM.sc) { AIM.sc = true; AIM.st0 = aimNow(); } } }
   else if (AIM.pc) { AIM.pc = false; if (AIM.sc && !AIM.on && aimSnp() && aimOk()) { AIM.pend = .45; AIM.man = true; AIM.keep = .25; } else if (!(AIM.pend > 0)) AIM.sc = false; }
   if (AIM.on || pcOn) { if (!aimOk()) { aimEnd(false); AIM.sc = false; } else {
     if (aimSnp()) input.fire = false;
@@ -34394,7 +34398,8 @@ function shoot() {
   for (let p = 0; p < W.pel; p++) {
     const sp = rand(-1, 1) * (W.spr + (W.pel > 1 ? 0 : .01) + (typeof snpSpread === 'function' ? snpSpread(W) : 0)) * (AS && W.pel <= 1 ? .35 : 1), c = Math.cos(sp), s = Math.sin(sp), ndx = dirx * c - dirz * s, ndz = dirx * s + dirz * c;
     const len = Math.min(gnd, PY > 1.4 ? upRayLen(ox, oz, ndx, ndz, W.rng, Math.round(PY / UPY)) : rayLen(ox, oz, ndx, ndz, W.rng)), hits = [];
-    for (const z of zombies) { if (z.dead) continue; const d = segHit({ t: 0, x: z.pos.x, z: z.pos.z, r: z.r * 1.15 }, ox, oz, ndx, ndz, len); if (d >= 0 && d < len) { if (FPS && z !== AS) { const y = yAt(d); if (y < -.1 || y > 2.3 * (z.sc || 1)) continue; } hits.push([d, z]); } }
+    for (const z of zombies) { if (z.dead) continue; const d = segHit({ t: 0, x: z.pos.x, z: z.pos.z, r: z.r * 1.15 }, ox, oz, ndx, ndz, len); if (d >= 0 && d < len) { if (FPS && z !== AS) { const y = yAt(d); if (y < -.1 || y > 2.3 * (z.sc || 1)) continue; } hits.push([d, z]); }
+      else if (!FPS && d < 0) { const ex = z.pos.x - player.pos.x, ez = z.pos.z - player.pos.z; if (Math.hypot(ex, ez) < z.r * 1.15 + mz && ex * ndx + ez * ndz > -.2) hits.push([0, z]); } }   /* point blank: a monster standing between you and the muzzle is hit too (the shot starts at the muzzle) */
     hits.sort((a, b) => a[0] - b[0]);
     const n = Math.min(hits.length, W.pierce || 1), end = n && !W.pierce ? hits[0][0] : len;
     { const MK = typeof wsMyth === 'function' ? wsMyth() : null, fm = (typeof fpMuzzle === 'function' ? fpMuzzle() : null) || (typeof tpMuzzle === 'function' ? tpMuzzle() : null);   // first person: the shot leaves your own gun
@@ -35028,4 +35033,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796465786').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796466925').catch(()=>{});</script></body></html>
