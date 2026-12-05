@@ -6810,7 +6810,7 @@ $('bRecall').addEventListener('click', () => { audioInit(); startRecall(); });
 function recCP(t) {
   const keep = { lv: S.level, ws: S.ws, tal: S.tal }, lv = 10 * t - 9;
   S.level = lv; S.ws = { rifle: { l: Math.max(1, Math.round(lv / 4)), k: 0, m: null } }; S.tal = {}; recalcTree();
-  const cp = combatPower(); S.level = keep.lv; S.ws = keep.ws; S.tal = keep.tal; recalcTree();
+  const cp = (combatPower.self || combatPower)(); S.level = keep.lv; S.ws = keep.ws; S.tal = keep.tal; recalcTree();
   return Math.round(cp * .9 / 10) * 10;
 }
 function renderPort() {
@@ -10128,7 +10128,7 @@ function renderComps() {
   const rd = compReady();
   if (rd.length) { const r = shopRow('今天的收获', rd.map(c => c.n).join('、') + ' 带回了东西', '#bff7c8'); const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = S.isl ? '领取' : '回海岛领取'; b.disabled = !S.isl; b.addEventListener('click', compCollect); r.appendChild(b); box.appendChild(r); }
   S.comps.forEach(c => { const R = COMP_ROLES[c.role], mx = compMax(c);
-    const row = shopRow(c.role + ' ' + c.n + ' · Lv.' + c.lv, '生命 ' + Math.ceil(c.hp) + '/' + mx + ' · 伤害 ' + Math.round(compDmg(c)) + ' · ' + R.d + ' · 留守时：' + R.job, c.mode === 'follow' ? '#bff7c8' : '#c1a597');
+    const row = shopRow(c.role + ' ' + c.n + ' · Lv.' + c.lv + (typeof compCP === 'function' ? ' · 战力 ' + compCP(c) : ''), '生命 ' + Math.ceil(c.hp) + '/' + mx + ' · 伤害 ' + Math.round(compDmg(c)) + ' · ' + R.d + ' · 留守时：' + R.job, c.mode === 'follow' ? '#bff7c8' : '#c1a597');
     const btn = (t, cls, fn, dis) => { const b = document.createElement('button'); b.className = 'sbtn ' + (cls || ''); b.textContent = t; b.disabled = !!dis; b.addEventListener('click', fn); row.appendChild(b); };
     btn('跟我走', '', () => { if (S.comps.filter(q => q.mode === 'follow').length >= 2) { feed('最多 2 个同伴同时跟着你', '#ff9b8a'); return; } c.mode = 'follow'; compHud(true); renderComps(); saveGame(); }, c.mode === 'follow');
     btn('留守海岛', 'ghostb', () => { c.mode = 'home'; compDespawn(c.id); compHud(true); renderComps(); saveGame(); }, c.mode === 'home');
@@ -11544,7 +11544,7 @@ async function n2MailTick() { if (NET2.mailBusy || S.t - NET2.mailAt < 3) return
 /* ---- 4. the PvP queue ---- */
 function n2QueueSet(mode) { const old = NET2.qSelf; NET2.qSelf = mode || null;
   if (old && old !== mode) n2Req('rooms/zq/' + old + '/' + MP.me, 'DELETE').catch(() => { });
-  if (mode) { let cp = 0; try { cp = combatPower() | 0; } catch (e) { } NET2.qBody = { n: S.name || '幸存者', cp, u: FB.uid || '', lv: S.level | 0 };
+  if (mode) { let cp = 0; try { cp = (combatPower.self || combatPower)() | 0; } catch (e) { } NET2.qBody = { n: S.name || '幸存者', cp, u: FB.uid || '', lv: S.level | 0 };
     n2Req('rooms/zq/' + mode + '/' + MP.me, 'PUT', Object.assign({ t: SVT, hb: SVT }, NET2.qBody)).catch(() => { }); NET2.qHb = S.t; NET2.qAt = -99; } }
 async function n2QueuePoll(force) { if (!NET2.rest) return; if (!force && S.t - NET2.qAt < 2.5) return; NET2.qAt = S.t;
   if (NET2.qSelf && S.t - (NET2.qHb || 0) > 15) { NET2.qHb = S.t; n2Req('rooms/zq/' + NET2.qSelf + '/' + MP.me + '/hb', 'PUT', SVT).catch(() => { }); }
@@ -16786,7 +16786,7 @@ renderComps = (o => function () {
     box.insertBefore(tip, box.firstChild);
     const rows = [...box.querySelectorAll('.srow, .shoprow, .row')].filter(r => r.querySelector('button'));
     S.comps.forEach((c, i) => { const row = rows.find(r => r.textContent.includes(c.n)); if (!row) return;
-      const t = row.querySelector('b, .rt, span'); if (t && !t._r) { t._r = 1; t.textContent = compRaceOf(c).n + '·' + c.role + ' ' + c.n + ' · Lv.' + c.lv; }
+      const t = row.querySelector('b, .rt, span'); if (t && !t._r) { t._r = 1; t.textContent = compRaceOf(c).n + '·' + c.role + ' ' + c.n + ' · Lv.' + c.lv + (typeof compCP === 'function' ? ' · 战力 ' + compCP(c) : ''); }
       const sub = document.createElement('div'); sub.className = 'cpsub'; sub.innerHTML = '<span class="cpxp"><i style="width:' + (c.lv >= S.level ? 100 : Math.min(100, (c.xp || 0) / xpNeed(c.lv) * 100)) + '%"></i></span><small>' + (c.lv >= S.level ? T2('已经和你同级，你升级后它才能继续升', 'Same level as you: levels again after you do') : T2('经验 ', 'XP ') + (c.xp | 0) + ' / ' + xpNeed(c.lv)) + ' · ' + T2('减伤 ', 'Def ') + Math.round(compDef(c) * 100) + '%</small>';
       const b1 = document.createElement('button'); b1.className = 'sbtn ghostb'; b1.textContent = T2('换职业', 'Class'); b1.addEventListener('click', () => { COMP_OPEN.id = COMP_OPEN.id === c.id && COMP_OPEN.tab === 'role' ? null : c.id; COMP_OPEN.tab = 'role'; renderComps(); });
       const b2 = document.createElement('button'); b2.className = 'sbtn ghostb'; b2.textContent = T2('装备', 'Gear'); b2.addEventListener('click', () => compGearOpen(c));
@@ -16884,7 +16884,7 @@ function cgRender() { const c = CG.c, ov = $('compGear'), box = $('cgBox'); if (
   if (cgInit()) { cgBuild(); F.appendChild(CG.R.domElement); if (!CG.raf) CG.raf = requestAnimationFrame(cgLoop); }
   GEAR.slice(0, 3).forEach(g => L.appendChild(gs(g))); GEAR.slice(3).forEach(g => R.appendChild(gs(g)));
   db.appendChild(L); db.appendChild(F); db.appendChild(R); box.appendChild(db);
-  const sm = document.createElement('div'); sm.className = 'snote'; sm.textContent = T2('生命 ', 'Life ') + compMax(c) + ' · ' + T2('伤害 ', 'Damage ') + Math.round(compDmg(c)) + ' · ' + T2('减伤 ', 'Def ') + Math.round(compDef(c) * 100) + '%'; box.appendChild(sm);
+  const sm = document.createElement('div'); sm.className = 'snote'; sm.textContent = (typeof compCP === 'function' ? T2('战力 ', 'Power ') + compCP(c) + ' · ' : '') + T2('生命 ', 'Life ') + compMax(c) + ' · ' + T2('伤害 ', 'Damage ') + Math.round(compDmg(c)) + ' · ' + T2('减伤 ', 'Def ') + Math.round(compDef(c) * 100) + '%'; box.appendChild(sm);
   // the selected slot: what's on, and the pieces in your bag that fit
   const slot = CG.sel, cur = c.gear[slot], stat = it => { const o = gStats(it, 'base'); return Object.keys(o).map(k => '<span class="gst">' + GSTAT_N[k][0] + ' <b>' + GSTAT_N[k][1](o[k]) + '</b></span>').join(''); };
   const card = (it, tag) => { const Q = GQ[it[1]]; return '<div class="gcard" style="--qc:' + Q.c + '"><div class="gtop"><b style="color:' + Q.c + '">' + Q.n + ' · ' + gName(it) + '</b><span>Lv.' + it[2] + ' · ' + T2('评分 ', 'Score ') + gScore(it) + (tag || '') + '</span></div><div class="gsts">' + stat(it) + '</div></div>'; };
@@ -25954,7 +25954,7 @@ function pvpQueueTick(dt) { if (!PVP.q || PVP.m || !MP.on) return; const C = PVP
   const tm = {}, nm = {}; if (C.teams) { const byCp = grp.slice().sort((a, b) => pvpCp(b) - pvpCp(a)); byCp.forEach((p, i) => { tm[p] = [0, 1, 1, 0][i % 4]; }); } else grp.forEach(p => { tm[p] = -1; });
   grp.forEach(p => { nm[p] = pvpName(p); }); const mid = dsepId(), mode = PVP.q;
   pvpSend('pvgo', { m: mid, mode, ps: grp, tm, nm }); if (!PVP.m) pvpGo(mid, mode, grp, tm, nm); }
-const pvpCp = p => { if (p === MP.me) return typeof combatPower === 'function' ? combatPower() : 0; const o = MP.others.get(p); if (o && o.cp) return o.cp; try { const e = (NET2.qInfo || {})[p] || (NET2.board || {})[p]; if (e) return +e.cp || 0; } catch (er) { } return 0; };
+const pvpCp = p => { if (p === MP.me) return typeof combatPower === 'function' ? (combatPower.self || combatPower)() : 0; const o = MP.others.get(p); if (o && o.cp) return o.cp; try { const e = (NET2.qInfo || {})[p] || (NET2.board || {})[p]; if (e) return +e.cp || 0; } catch (er) { } return 0; };
 
 /* ---------- 邀请好友 / 组队 ---------- */
 function pvpInvite(peer) { if (!MP.on || !PVP_OPEN.includes(PVP.sel)) return; const mode = PVP.sel, C = PVP_MODES[mode];
@@ -33579,7 +33579,7 @@ function pt3Detail(body, p) {
   const hpw = Math.max(0, Math.min(100, p.hp / mx * 100));
   d.innerHTML = '<div class="pt3top"><span class="pt3pic">' + pt3Pic(p) + '</span><div class="pt3nm"><div><b>' + p.n + '</b><button class="pt3ren" aria-label="改名">✎</button></div>' +
     '<div class="pt3chips"><em class="pt3st">' + ptTitle(p) + '</em><em>Lv.' + L + '</em><em class="pt3stt">' + pt3State(p) + '</em></div>' +
-    '<div class="pt3num"><span>攻击 <b>' + Math.round(petDmg(p)) + '</b></span><span>生命 <b>' + mx + '</b></span><span>种类 <b>' + ptName(k) + '</b></span></div></div></div>' +
+    '<div class="pt3num"><span>战力 <b>' + (typeof petCP === 'function' ? petCP(p) : '—') + '</b></span><span>攻击 <b>' + Math.round(petDmg(p)) + '</b></span><span>生命 <b>' + mx + '</b></span><span>种类 <b>' + ptName(k) + '</b></span></div></div></div>' +
     '<div class="pt3bars"><div class="pt3bar hp"><span>生命</span><i><u style="width:' + hpw.toFixed(1) + '%"></u></i><b>' + Math.ceil(p.hp) + '/' + mx + '</b><button class="pt3feed"' + (!anyMeat() || p.hp >= mx ? ' disabled' : '') + '>喂肉</button></div>' +
     '<div class="pt3bar xp"><span>经验</span><i><u style="width:' + xpw.toFixed(1) + '%"></u></i><b>' + (L >= PT_MAXLV ? '满级' : Math.floor(p.xp) + '/' + ptNeed(L)) + '</b></div></div>' +
     '<div class="pt3sk"><div><i class="pt3ic sk">技</i><p><b>' + K.sk[0] + '</b>' + K.sk[1] + '</p></div><div><i class="pt3ic ps">加</i><p><b>跟随加成</b>' + ptPsTxt(K, s) + (s < 3 ? '<small>神兽时：' + ptPsTxt(K, 3) + '</small>' : '') + '</p></div></div>';
@@ -33639,7 +33639,7 @@ try { const st = document.createElement('style'); st.textContent =
   '.pt3pic>*{width:72px;height:72px;object-fit:contain}.pt3nm{flex:1;min-width:0}.pt3nm>div:first-child{display:flex;align-items:center;gap:6px}.pt3nm b{font-size:19px;font-weight:900;color:#f2fbff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
   '.pt3ren{width:26px;height:26px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#cfe;font-size:13px;padding:0}' +
   '.pt3chips{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}.pt3chips em{font-style:normal;font-size:11px;padding:2px 8px;border-radius:9px;background:rgba(255,255,255,.08);color:#d8e6ec}.pt3chips .pt3st{background:var(--sc);color:#101418;font-weight:900}.pt3chips .pt3stt{color:#9fe8ff;box-shadow:inset 0 0 0 1px rgba(159,232,255,.4);background:none}' +
-  '.pt3num{display:flex;gap:12px;font-size:11.5px;color:#9fb0b8}.pt3num b{color:#fff;font-size:13px}' +
+  '.pt3num{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:#9fb0b8}.pt3num b{color:#fff;font-size:13px}' +
   '.pt3bars{display:flex;flex-direction:column;gap:6px;margin-top:10px}.pt3bar{display:flex;align-items:center;gap:8px;font-size:11.5px;color:#a8b8c0}.pt3bar>span{width:28px}.pt3bar i{flex:1;height:9px;border-radius:6px;background:rgba(0,0,0,.5);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.6)}' +
   '.pt3bar u{display:block;height:100%;border-radius:6px}.pt3bar.hp u{background:linear-gradient(90deg,#e0403a,#ff8a6a)}.pt3bar.xp u{background:linear-gradient(90deg,#3a9ae0,#9fe8ff)}.pt3bar b{min-width:58px;text-align:right;color:#eef;font-size:12px}' +
   '.pt3feed{padding:4px 10px;border-radius:9px;border:1px solid rgba(255,140,120,.5);background:rgba(255,100,80,.12);color:#ffc0b0;font-size:11.5px;font-weight:800}.pt3feed[disabled]{opacity:.35}' +
@@ -34643,6 +34643,42 @@ eatFood = (o => function (k) { const r = o.apply(this, arguments);
   try { const F = FOODS[k]; if (r && F && F.buff && ts('cookDur') && S.fbuf[F.buff[0]]) S.fbuf[F.buff[0]].t *= 1 + ts('cookDur'); } catch (e) { } return r; })(eatFood);
 pet2Dmg = (o => function (p) { return o.apply(this, arguments) * (1 + ts('petDmg')); })(pet2Dmg);
 pet2Max = (o => function (p) { return Math.round(o.apply(this, arguments) * (1 + ts('petHp'))); })(pet2Max);
+/* ============ 宠物 / 伙伴战力 (owner 6 Dec item 14: 看不到它们的战力，我的战力没算它们 — answers: own 战力 on every card,
+   only the ones FOLLOWING you count into your total, at the same level one pet / one companion hits for about 35% of you) ============
+   - `cpRefDps(L)` = what a player of level L does per second with an average weapon at the weapon level most players have
+     then (≈ .6 L), no gear — measured from weaponDps of all seven weapons (L1 ≈ 135, L30 ≈ 650, L60 ≈ 1540, L99 ≈ 3200).
+   - pets: bite damage now = 35% of cpRefDps(pet level) per second (kind ×dm, stage 幼年 .6 / 成年 1 / 王者 1.4 / 神兽 1.8, collar);
+     companions: hit = 35% of cpRefDps(companion level) per second (race, 猎户 ×1.3, gear dmg/crit). Before: pets 5-10%,
+     companions 12-17% of you — they barely mattered. Life is unchanged.
+   - own 战力 = dps × 2.2 + life × .5 (same weight as yours for damage); total 战力 = yours + every pet / companion following you
+     (pets at home no longer count — owner's pick). Talents now count in your own 战力 too (weapon mastery, keystones). */
+const CP_SHARE = .35;
+const cpRefDps = L => 140 * wLvMul(Math.max(1, Math.round(.6 * Math.max(1, L)))) * (1 + .015 * (Math.max(1, L) - 1));
+pet2Dmg = function (p) { const K = PTK[ptKind(p)], L = ptLv(p); return CP_SHARE * cpRefDps(L) * (K.cd || .95) / 1.1 * K.dm * PT_STM[ptStg(p)] * (1 + pgV(p, 'c')) * (1 + ts('petDmg')); };
+compDmg2 = (o => function (c) { const base = (10 + 5.2 * c.lv), r = o.apply(this, arguments) / base; return CP_SHARE * cpRefDps(c.lv) * .9 / 1.1 * r; })(compDmg2);
+const petDps = p => petDmg(p) / ((PTK[ptKind(p)] || {}).cd || .95) * 1.1;
+const compDps = c => compDmg(c) / .9 * 1.1;
+function petCP(p) { try { return Math.round(petDps(p) * 2.2 + petMax(p) * .5); } catch (e) { return 0; } }
+function compCP(c) { try { return Math.round(compDps(c) * 2.2 + compMax(c) * .5 * (1 + compDef(c))); } catch (e) { return 0; } }
+// your followers
+const cpFollowers = () => (S.pets || []).filter(p => p.mode === 'follow').reduce((a, p) => a + petCP(p), 0) + (S.comps || []).filter(c => c.mode === 'follow').reduce((a, c) => a + compCP(c), 0);
+petPower = () => 0;   // pets are counted by cpFollowers now
+// talents inside your own 战力: weapon mastery + rough worth of the keystones (they work in fights, not in weaponDps)
+const CP_WK = { pistol: .33, rifle: .08, sniper: .2, shotgun: .2, axe: .25, pick: .15, blade: .25 };
+function cpTalExtra() {
+  let best = 0, bestT = 0; const wp = S.wp;
+  try { for (const id of W_ORDER) { if (wLv(id) <= 0) continue; S.wp = id; const sk = 1 + ((WSK[id] && WSK[id].pw) || 0) * .5 * (1 + wsRank(id) * .1), d = weaponDps(id) * sk;
+    const t = d * (1 + ts('wm_' + id)) * (1 + (ts('wk_' + id) ? CP_WK[id] : 0)) * (1 + (WEAP[id].cls !== 'melee' && ts('rico') ? .15 : 0)) * (1 + (ts('ghost') ? .1 : 0)) * (1 + (ts('berserk') ? .1 : 0));
+    S.wp = wp; const d0 = weaponDps(id) * sk; if (d0 > best) best = d0; if (t > bestT) bestT = t; } } finally { S.wp = wp; }
+  return Math.max(0, bestT - best) * 2.2;
+}
+const cpOwn = (o => function () { let x = 0; try { x = cpTalExtra(); } catch (e) { } return Math.round(o.apply(this, arguments) + x); })(combatPower);
+combatPower = function () { return cpOwn.apply(this, arguments) + Math.round(cpFollowers()); };
+combatPower.self = cpOwn;
+// show it: character page splits yours / followers, pet card + companion rows / gear page show their own
+renderTalents = (o => function () { const r = o.apply(this, arguments);
+  try { const h = $('talHead'), f = Math.round(cpFollowers()); if (h && f > 0) { const b = [...h.querySelectorAll('span')].find(s => s.textContent.indexOf('战力') === 0); if (b) b.innerHTML = '战力 <b>' + combatPower() + '</b> <small style="opacity:.7">（自己 ' + combatPower.self() + ' + 跟随 ' + f + '）</small>'; } } catch (e) { }
+  return r; })(renderTalents);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -35723,4 +35759,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796489357').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796489874').catch(()=>{});</script></body></html>
