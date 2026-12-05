@@ -3952,7 +3952,7 @@ function updateZombie(z, dt) {
   if (tg.d < 1e8 && dist < sight && (sees || tg.peer) && !(z.giveT > S.t && dist > 3)) { if (!z.chasing && !z.horde) zNotice(z); z.chasing = true; z.lost = 0; } else if (z.chasing) { z.lost = (z.lost || 0) + dt; if (z.lost > 3.5 || dist > sight * 2) z.chasing = false; }
   if (z.horde) { z.hordeT = (z.hordeT || 0) + dt; if (z.hordeT > 35 && dist > 12) z.horde = false; }
   // locked in a fight with an animal: it ignores you unless you hit it
-  const busy = !z.boss && z.prey && !z.prey.dead && !z.prey.removed && !((z.pHitT || 0) > S.t) && Math.hypot(z.prey.pos.x - z.pos.x, z.prey.pos.z - z.pos.z) < 10;
+  const busy = !z.boss && z.prey && !z.prey.dead && !z.prey.removed && !((z.pHitT || 0) > S.t) && dist > 4.5 && Math.hypot(z.prey.pos.x - z.pos.x, z.prey.pos.z - z.pos.z) < Math.min(10, dist);
   const chase = tg.d < 1e8 && (z.chasing || z.horde) && !busy;
   let mx = 0, mz = 0, speed = z.spd;
   if (chase) {
@@ -3974,7 +3974,7 @@ function updateZombie(z, dt) {
     z.chkT = (z.chkT || 0) - dt;
     // (it keeps the same side while it's still stuck, slides longer each time, picks the side that is open, and gives up on a side after a few tries)
     if (z.chkT <= 0) { const mv = z.chkX != null ? Math.hypot(z.pos.x - z.chkX, z.pos.z - z.chkZ) : 9;
-      if (mv < .3 && dist > 1.6 * z.sc) { z.stuckN = (z.stuckN || 0) + 1;
+      if (mv < .3 && dist > 3.2 * z.sc && !zCrowdNear(z)) { z.stuckN = (z.stuckN || 0) + 1;
         if (z.stuckN === 1 || z.stuckN % 4 === 0 || !z.side) { const fr = sd => { const a = 1.45 * sd, c = Math.cos(a), s2 = Math.sin(a), p = { x: z.pos.x + (mx * c - mz * s2) * 1.6, z: z.pos.z + (mx * s2 + mz * c) * 1.6 }; return !collide(p, z.r); };
           const L = fr(1), R = fr(-1); z.side = L && !R ? 1 : R && !L ? -1 : z.stuckN % 4 === 0 ? -(z.side || 1) : (z.side || (Math.random() < .5 ? 1 : -1)); }
         z.sideT = Math.min(3.2, .7 + .55 * z.stuckN); }
@@ -4018,6 +4018,8 @@ function updateZombie(z, dt) {
   if (chase && dist > 90) z.horde = false;
 }
 
+// a zombie that can't move because other zombies stand between it and you is waiting its turn, not stuck on a wall: don't slide it sideways (it used to circle round the crowd)
+function zCrowdNear(z) { let n = 0; for (const o of zombies) { if (o === z || o.dead || o.animal) continue; if (Math.hypot(o.pos.x - z.pos.x, o.pos.z - z.pos.z) < (z.r + (o.r || .4)) * 1.35) { const ox = o.pos.x - z.pos.x, oz = o.pos.z - z.pos.z, px = player.pos.x - z.pos.x, pz = player.pos.z - z.pos.z; if (ox * px + oz * pz > 0) return true; } } return false; }
 /* ---- zombie attacks: a two-handed grab-and-bite lunge, or a raking claw swipe ---- */
 function zAttackStart(z, kind) { if (z.animal || z.boss || !z.h || !z.h.armR) return; z.atkK = kind || (Math.random() < .5 ? 'bite' : 'claw'); z.atkT = z.atkD = z.atkK === 'bite' ? .55 : .45; z.atkS = Math.random() < .5 ? 1 : -1; z.atkFx = false; }
 function zAttackPose(z, dt) {
@@ -32187,6 +32189,8 @@ const FAUNA2 = [{ rabbit: 3, dog: 3, boar: 1, gull: 3, crab: 2 }, { rabbit: 2, b
 FAUNA2.forEach((w, i) => { FAUNA[i] = w; });
 
 /* ---- bodies: low-poly like the old three (boxes / cones / spheres), legs on pivots so they walk ---- */
+// FAB = building a baby (pet stage 幼年): no antlers / horns / spikes / humps, fawn spots, big head (owner 5 Dec: 小时候要像现实里一样可爱)
+let FAB = 0;
 const AM2 = (() => { const M = c => mat(c), D = c => mat(lerpHex(c, 0, .35)), Lt = c => mat(lerpHex(c, 0xffffff, .3)), K = mat(0x111111);
   const mk = (geo, m, x, y, z, p, rx, ry, rz) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); if (rx || ry || rz) o.rotation.set(rx || 0, ry || 0, rz || 0); p.add(o); return o; };
   const cone = (r, h, n, m, x, y, z, p, rx, ry, rz) => mk(new THREE.ConeGeometry(r, h, n || 6), m, x, y, z, p, rx, ry, rz);
@@ -32216,17 +32220,18 @@ const AM2 = (() => { const M = c => mat(c), D = c => mat(lerpHex(c, 0, .35)), Lt
       return { g, b, legs }; },
     deer: (c, big) => { const q = quad({ c, bw: .5, bh: .5, bl: 1.15, by: 1.25, hy: 1.95, hz: .72, hs: .3, lh: 1.05, lw: .12, lx: .17, lz: .42 });
       box(.18, .55, .2, q.C, 0, 1.62, .5, q.b).rotation.x = -.45; box(.16, .16, .22, q.L, 0, -.06, .22, q.hd); eyes(q.hd, .12, .06, .16, .05);
-      for (const s of [-1, 1]) { box(.06, .16, .1, q.Dk, s * .16, .14, -.02, q.hd).rotation.z = s * .5;
+      if (FAB && !big) { const sw = mat(0xf6efe2); for (let i = 0; i < 9; i++) for (const s of [-1, 1]) ball(.05, sw, s * .255, 1.3 + (i % 3) * .07, .42 - i * .1, q.b, .3, 1, 1); for (let i = 0; i < 6; i++) ball(.045, sw, (i % 2 ? .1 : -.1), 1.505, .38 - i * .14, q.b, 1, .35, 1); }
+      for (const s of [-1, 1]) { box(.06, .16, .1, q.Dk, s * .16, .14, -.02, q.hd).rotation.z = s * .5; if (FAB) continue;
         const an = new THREE.Group(); an.position.set(s * .08, .2, -.05); q.hd.add(an); const ac = mat(0xd8c8a8), k = big ? 1.5 : 1;
         box(.04, .42 * k, .04, ac, 0, .21 * k, 0, an).rotation.z = s * .3; box(.04, .22 * k, .04, ac, s * .12 * k, .34 * k, .06, an).rotation.z = s * 1.1; box(.04, .2 * k, .04, ac, s * .06 * k, .42 * k, -.06, an).rotation.x = -.6;
         if (big) { box(.04, .2, .04, ac, s * .2, .5, .1, an).rotation.z = s * .7; box(.12, .03, .14, ac, s * .05, .12, .14, an); } }
       box(.12, .12, .12, mat(0xf4f0e8), 0, 1.38, -.6, q.b); if (big) box(.4, .3, .2, mat(0xe8e2d4), 0, 1.45, .46, q.b); return q; },
     wolf: (c) => { const q = quad({ c, bw: .5, bh: .48, bl: 1.15, by: .88, hy: 1.2, hz: .68, hs: .38, lh: .62, lw: .13, lx: .16, lz: .4 });
       box(.2, .18, .3, q.L, 0, -.08, .28, q.hd); box(.08, .07, .06, K, 0, -.02, .44, q.hd); eyes(q.hd, .1, .06, .21, .05, gm(0xffcf3a));
-      for (const s of [-1, 1]) cone(.07, .2, 4, q.Dk, s * .12, .26, -.04, q.hd); box(.5, .5, .32, q.C, 0, .95, .42, q.b);
+      for (const s of [-1, 1]) cone(.07, .2, 4, q.Dk, s * .12, .26, -.04, q.hd); if (!FAB) box(.5, .5, .32, q.C, 0, .95, .42, q.b);
       const t = tailG(q.b, 1.0, -.56, .7); ball(.11, q.C, 0, -.02, -.26, t, 1, 1, 3); q.g.userData.tail = t; return q; },
     bear: (c) => { const q = quad({ c, bw: 1.05, bh: .95, bl: 1.7, by: 1.15, hy: 1.4, hz: 1.0, hs: .6, lh: .75, lw: .3, lx: .34, lz: .6 });
-      box(.9, .4, .6, q.C, 0, 1.7, .5, q.b); box(.3, .24, .26, q.L, 0, -.12, .38, q.hd); box(.12, .08, .06, K, 0, -.06, .52, q.hd); eyes(q.hd, .16, .08, .33, .06);
+      if (!FAB) box(.9, .4, .6, q.C, 0, 1.7, .5, q.b); box(.3, .24, .26, q.L, 0, -.12, .38, q.hd); box(.12, .08, .06, K, 0, -.06, .52, q.hd); eyes(q.hd, .16, .08, .33, .06);
       for (const s of [-1, 1]) ball(.09, q.Dk, s * .24, .3, -.05, q.hd); for (const l of q.legs) box(.34, .08, .36, q.Dk, 0, -.76, .04, l); return q; },
     snake: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Dk = D(c), seg = [];
       for (let i = 0; i < 10; i++) { const sg = new THREE.Group(); sg.position.set(0, .18, -i * .3); b.add(sg); ball(.2 - i * .013, i % 2 ? Dk : C, 0, 0, 0, sg, 1, .7, 1.4); if (i % 2 === 0) box(.12, .02, .1, Dk, 0, .13, 0, sg); seg.push(sg); }
@@ -32239,7 +32244,7 @@ const AM2 = (() => { const M = c => mat(c), D = c => mat(lerpHex(c, 0, .35)), Lt
       const t = tailG(b, .45, -.5, 0); let prev = t; for (let i = 0; i < 5; i++) { const s = new THREE.Group(); s.position.set(0, i ? .18 : 0, i ? -.08 : 0); s.rotation.x = -.55; prev.add(s); ball(.1 - i * .008, C, 0, .09, 0, s, 1, 1.3, 1); prev = s; }
       cone(.06, .22, 5, mat(0xd8a020), 0, .2, .06, prev, .9); g.userData.tail = t; return { g, b, legs }; },
     camel: (c) => { const q = quad({ c, bw: .62, bh: .62, bl: 1.4, by: 1.75, hy: 2.45, hz: 1.1, hs: .32, lh: 1.45, lw: .14, lx: .2, lz: .5 });
-      ball(.32, q.C, 0, 2.18, .05, q.b, 1, .9, 1.1); box(.2, .2, .75, q.C, 0, 2.0, .8, q.b).rotation.x = -.9; box(.2, .2, .34, q.L, 0, -.08, .26, q.hd); eyes(q.hd, .12, .06, .16, .05);
+      ball(FAB ? .16 : .32, q.C, 0, FAB ? 2.06 : 2.18, .05, q.b, 1, .9, 1.1); box(.2, .2, .75, q.C, 0, 2.0, .8, q.b).rotation.x = -.9; box(.2, .2, .34, q.L, 0, -.08, .26, q.hd); eyes(q.hd, .12, .06, .16, .05);
       for (const s of [-1, 1]) box(.06, .1, .06, q.Dk, s * .12, .2, -.05, q.hd); box(.06, .06, .3, q.Dk, 0, 1.75, -.82, q.b).rotation.x = .6; return q; },
     croc: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c), Dk = D(c), legs = [], seg = [];
       box(.7, .34, 1.4, C, 0, .32, 0, b); for (let i = 0; i < 6; i++) box(.06, .08, .12, Dk, (i % 2 ? .12 : -.12), .52, .5 - i * .22, b);
@@ -32265,7 +32270,7 @@ const AM2 = (() => { const M = c => mat(c), D = c => mat(lerpHex(c, 0, .35)), Lt
       const t = tailG(q.b, .28, -.3, .2); box(.03, .03, .6, mat(0xd89aa0), 0, 0, -.3, t); q.g.userData.tail = t; return q; },
     goat: (c) => { const q = quad({ c, bw: .46, bh: .46, bl: .9, by: .95, hy: 1.4, hz: .55, hs: .28, lh: .74, lw: .11, lx: .15, lz: .32 });
       box(.16, .4, .18, q.C, 0, 1.2, .42, q.b).rotation.x = -.4; box(.06, .16, .06, mat(0xb8b0a0), 0, -.22, .16, q.hd); eyes(q.hd, .1, .05, .15, .045, gm(0xe8b82a));
-      for (const s of [-1, 1]) { const h = new THREE.Group(); h.position.set(s * .1, .14, -.06); q.hd.add(h); const hm = mat(0x6a5a48); box(.07, .24, .07, hm, s * .03, .1, -.04, h).rotation.x = -.9; box(.07, .2, .07, hm, s * .06, .12, -.24, h).rotation.x = -2.0; box(.06, .14, .06, hm, s * .08, -.02, -.3, h).rotation.x = -3.0; } return q; },
+      for (const s of [-1, 1]) { if (FAB) { cone(.035, .07, 5, mat(0x8a7a66), s * .08, .17, -.04, q.hd); continue; } const h = new THREE.Group(); h.position.set(s * .1, .14, -.06); q.hd.add(h); const hm = mat(0x6a5a48); box(.07, .24, .07, hm, s * .03, .1, -.04, h).rotation.x = -.9; box(.07, .2, .07, hm, s * .06, .12, -.24, h).rotation.x = -2.0; box(.06, .14, .06, hm, s * .08, -.02, -.3, h).rotation.x = -3.0; } return q; },
     vult: (c) => { const g = new THREE.Group(), b = new THREE.Group(); g.add(b); const C = M(c);
       ball(.24, C, 0, .3, 0, b, 1, .9, 1.6); box(.3, .1, .14, mat(0xe8e0d4), 0, .42, .3, b); ball(.11, mat(0xd88a8a), 0, .52, .42, b); cone(.04, .14, 4, mat(0xe8c84a), 0, .48, .56, b, 2.2);
       eyes(b, .06, .56, .5, .035); box(.24, .04, .3, D(c), 0, .3, -.46, b); wingsOn(g, b, 1.05, c, .38, 0); return { g, b, legs: [] }; },
@@ -32283,13 +32288,15 @@ const AM2 = (() => { const M = c => mat(c), D = c => mat(lerpHex(c, 0, .35)), Lt
       wingsOn(g, b, .7, 0x3a2a3e, .32, 0, 1); return { g, b, legs: [] }; },
     mutant: (c) => { const q = quad({ c, bw: .9, bh: .8, bl: 1.6, by: 1.15, hy: 1.35, hz: .98, hs: .56, lh: .78, lw: .24, lx: .3, lz: .55 });
       const bone = mat(0xd8ccb4), G = gm(0xff3a1a); box(.5, .3, .34, q.L, 0, -.16, .32, q.hd); eyes(q.hd, .14, .08, .3, .07, G); for (const s of [-1, 1]) cone(.05, .14, 4, bone, s * .1, -.3, .48, q.hd, Math.PI);
-      for (let i = 0; i < 7; i++) cone(.08, .4 + (i % 3) * .12, 4, bone, (i % 2 ? .18 : -.18), 1.62 + (i % 3) * .05, .6 - i * .2, q.b, -.4, 0, (i % 2 ? -.3 : .3));
-      for (let i = 0; i < 4; i++) ball(.12, G, (i % 2 ? .46 : -.46), 1.1, .4 - i * .3, q.b, .3, .6, .6); box(.95, .5, .5, q.C, 0, 1.3, .55, q.b);
+      if (!FAB) for (let i = 0; i < 7; i++) cone(.08, .4 + (i % 3) * .12, 4, bone, (i % 2 ? .18 : -.18), 1.62 + (i % 3) * .05, .6 - i * .2, q.b, -.4, 0, (i % 2 ? -.3 : .3));
+      for (let i = 0; i < 4; i++) ball(.12, G, (i % 2 ? .46 : -.46), 1.1, .4 - i * .3, q.b, .3, .6, .6); if (!FAB) box(.95, .5, .5, q.C, 0, 1.3, .55, q.b);
       const t = tailG(q.b, 1.2, -.8, .5); box(.16, .16, .7, q.Dk, 0, 0, -.35, t); cone(.06, .3, 4, bone, 0, 0, -.8, t, -Math.PI / 2); q.g.userData.tail = t; return q; }
   };
   return A; })();
-animalMesh = (o => function (kind, col, tame) { const f = AM2[kind]; if (!f) return o.apply(this, arguments);
-  try { const r = f(col); return { g: r.g, b: r.b, legs: r.legs || [], head: r.head || r.hd }; } catch (e) { console.warn('fauna', kind, e); return o('dog', col, tame); } })(animalMesh);
+animalMesh = (o => function (kind, col, tame, baby) { const f = AM2[kind]; if (!f) return o.apply(this, arguments);
+  try { FAB = baby ? 1 : 0; const r = f(baby ? lerpHex(col, 0xffffff, .12) : col); FAB = 0; const hd = r.head || r.hd;
+    if (baby) { if (hd) hd.scale.multiplyScalar(1.38); else if (r.b) r.b.scale.set(1.12, 1.12, .92); }
+    return { g: r.g, b: r.b, legs: r.legs || [], head: hd }; } catch (e) { FAB = 0; console.warn('fauna', kind, e); return o('dog', col, tame); } })(animalMesh);
 // wings flap, snakes / tails slither, flying bodies tilt
 animalAnim = (o => function (h, mv, dt, hop) { o(h, mv, dt, hop); try { const U = h.g.userData;
     if (U.wings) { h.wf = (h.wf || 0) + dt * (mv > .5 ? 11 : 7); const a = Math.sin(h.wf) * (mv > .5 ? .7 : .45); for (const w of U.wings) w.rotation.z = w.userData.s * a; h.b.position.y = Math.sin(h.wf) * .05; }
@@ -33020,7 +33027,7 @@ try { CRF_G.push('宠物装备');
     M['cub_' + k] = PTK[k].egg ? g => { const col = SPEC[k].col, e = new THREE.Mesh(new THREE.SphereGeometry(.4, 12, 10), L(lerpHex(col, 0xfff4e0, .55))); e.scale.set(1, 1.3, 1); g.add(e);
         for (let i = 0; i < 7; i++) { const a = i * 2.4, s = new THREE.Mesh(new THREE.SphereGeometry(.07 + (i % 3) * .02, 6, 5), L(col)); s.position.set(Math.cos(a) * .36, (i / 7 - .5) * .8, Math.sin(a) * .36); g.add(s); }
         const n = new THREE.Mesh(new THREE.TorusGeometry(.5, .07, 5, 14), L(0xc8a060)); n.rotation.x = Math.PI / 2; n.position.y = -.42; g.add(n); }
-      : g => { const m = animalMesh(k, SPEC[k].col); m.g.scale.setScalar(.6); g.add(m.g); };
+      : g => { const m = animalMesh(k, SPEC[k].col, 0, 1); m.g.scale.setScalar(.6); g.add(m.g); };
     M['pet_' + k] = g => { const m = animalMesh(k, SPEC[k].col); g.add(m.g); }; }
   Object.assign(IMODEL, M); if (typeof IMODEL2 !== 'undefined') Object.assign(IMODEL2, M);
   const c = document.createElement('canvas'); const R = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
@@ -33113,7 +33120,7 @@ petSpawn = (o => function (p) { let P = PETS.get(p.id); if (P) return P; ptFix(p
   else if (k === 'dog') { P = o(p); if (!P || P.fake) return P;
     for (let i = P.g.children.length - 1; i >= 0; i--) { const c = P.g.children[i]; if (c.isSprite) P.g.remove(c); } }
   else { if (S.dun && typeof PVP_ID !== 'undefined' && DUN.id === PVP_ID) return o(p);
-    const m = animalMesh(k, p.col || SPEC[k].col); blob(.5, m.g); scene.add(m.g);
+    const m = animalMesh(k, p.col || SPEC[k].col, 0, ptStg(p) === 0); blob(.5, m.g); scene.add(m.g);
     P = { p, h: m, g: m.g, pos: m.g.position, face: player.face, cd: 0, hurtCd: 0, barkT: 3 };
     const a = player.face + Math.PI + rand(-.6, .6); P.pos.set(player.pos.x + Math.sin(a) * 2.5, 0, player.pos.z + Math.cos(a) * 2.5); PETS.set(p.id, P); }
   try { const sc = ptScale(p); P.g.scale.setScalar(sc); P.g.updateMatrixWorld(true);
@@ -34677,4 +34684,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796458689').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796459352').catch(()=>{});</script></body></html>
