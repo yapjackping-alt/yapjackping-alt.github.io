@@ -1339,6 +1339,84 @@ function shadowTick(dt, px, pz) {
 }
 applyQuality(gq);
 
+/* ============ 画质 · 发光 (owner 5 Dec item 10, his pick ⑥: only things that really glow get a soft glow, never the whole picture) ============
+   高画质 only. After the normal picture is drawn to the screen, the scene is drawn once more into a small image (¼ size) where
+   everything that does not glow is black: additive effects, strongly emissive materials (lava, glowing skin parts, crystals,
+   lamps) and bright unlit parts keep their colour; ordinary see-through things (water, glass, smoke) are left out so they
+   don't block the glow. That image is blurred twice (¼ and ⅛ size) and laid ADDITIVELY over the picture — so grass, sand and
+   sky are never touched (the first try brightened the whole frame and washed it out).
+   This file sits right after a_world.js on purpose: its renderer.render wrapper is the INNERMOST, so camera moves made by
+   other wrappers (zoom, scope, inspect, cutscenes) are already in place when the glow is drawn. */
+const GLW = { ok: true, err: 0, sc: null, cam: null, q: null, m: {}, a: null, b: null, c: null, w: 0, h: 0, v2: null, blk: null, k: .55, hide: [], swap: [] };
+function glwMat(frag, uni, add) {
+  return new THREE.ShaderMaterial({ uniforms: uni, depthTest: false, depthWrite: false, transparent: !!add, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: frag });
+}
+function glwInit() {
+  if (GLW.sc) return true;
+  try {
+    GLW.sc = new THREE.Scene(); GLW.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    GLW.q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), null); GLW.q.frustumCulled = false; GLW.sc.add(GLW.q); GLW.v2 = new THREE.Vector2();
+    GLW.blk = new THREE.MeshBasicMaterial({ color: 0, fog: false });
+    const blur = 'uniform sampler2D t;uniform vec2 d;varying vec2 vUv;void main(){vec3 c=texture2D(t,vUv).rgb*.2270;c+=(texture2D(t,vUv+d*1.3846).rgb+texture2D(t,vUv-d*1.3846).rgb)*.3162;c+=(texture2D(t,vUv+d*3.2308).rgb+texture2D(t,vUv-d*3.2308).rgb)*.0703;gl_FragColor=vec4(c,1.);}';
+    GLW.m.blur = glwMat(blur, { t: { value: null }, d: { value: new THREE.Vector2() } });
+    GLW.m.add = glwMat('uniform sampler2D a;uniform sampler2D b;uniform float k;varying vec2 vUv;void main(){vec3 c=texture2D(a,vUv).rgb*.6+texture2D(b,vUv).rgb*.8;gl_FragColor=vec4(c*k,1.);}',
+      { a: { value: null }, b: { value: null }, k: { value: GLW.k } }, true);
+    return true;
+  } catch (e) { GLW.ok = false; return false; }
+}
+function glwRT(w, h) { return new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, depthBuffer: true, stencilBuffer: false }); }
+function glwFree() { try { [GLW.a, GLW.b, GLW.c, GLW.d].forEach(r => r && r.dispose()); } catch (e) { } GLW.a = GLW.b = GLW.c = GLW.d = null; GLW.w = GLW.h = 0; }
+function glwSize() {
+  renderer.getDrawingBufferSize(GLW.v2); const w = Math.max(8, (GLW.v2.x / 4) | 0), h = Math.max(8, (GLW.v2.y / 4) | 0);
+  if (w === GLW.w && h === GLW.h && GLW.a) return; glwFree(); GLW.w = w; GLW.h = h;
+  GLW.a = glwRT(w, h); GLW.b = glwRT(w, h); GLW.c = glwRT(Math.max(4, w >> 1), Math.max(4, h >> 1)); GLW.d = glwRT(Math.max(4, w >> 1), Math.max(4, h >> 1));
+}
+// does this material glow?
+function glwIs(o, m) {
+  if (!m || m.visible === false) return 0;
+  if (m.blending === THREE.AdditiveBlending) return 1;
+  if (m.emissive) { const e = m.emissive, k = (m.emissiveIntensity == null ? 1 : m.emissiveIntensity) * (e.r + e.g + e.b) + (m.emissiveMap ? .3 : 0); if (k > .55) return 1; }
+  if (m.type === 'MeshBasicMaterial' && m.color && !m.map) { const c = m.color, l = c.r * .2126 + c.g * .7152 + c.b * .0722; if (l > .62 && (!m.transparent || m.opacity > .35)) return 1; }
+  return 0;
+}
+function glwPrep(sc) {
+  const H = GLW.hide, W = GLW.swap; H.length = 0; W.length = 0;
+  sc.traverseVisible(o => {
+    if (o === sc) return; const m = o.material; if (!m) return;
+    if (o.isSprite || o.isPoints || o.isLine) { if (!glwIs(o, m)) { o.visible = false; H.push(o); } return; }
+    if (!o.isMesh) return;
+    if (Array.isArray(m)) { if (!m.some(x => glwIs(o, x))) { W.push(o, m); o.material = GLW.blk; } return; }
+    if (glwIs(o, m)) { const g = o.geometry; if (g && !g.boundingSphere && g.computeBoundingSphere) g.computeBoundingSphere(); if (g && g.boundingSphere && g.boundingSphere.radius * Math.max(o.scale.x, o.scale.y, o.scale.z) > 60) { W.push(o, m); o.material = GLW.blk; } return; }
+    if (m.transparent) { o.visible = false; H.push(o); return; }
+    W.push(o, m); o.material = GLW.blk;
+  });
+}
+function glwBack() { const H = GLW.hide, W = GLW.swap; for (const o of H) o.visible = true; for (let i = 0; i < W.length; i += 2) W[i].material = W[i + 1]; H.length = 0; W.length = 0; }
+function glwPass(draw, mat, out) { GLW.q.material = mat; renderer.setRenderTarget(out); draw.call(renderer, GLW.sc, GLW.cam); }
+function glwOn() { return GLW.ok && typeof gq !== 'undefined' && QUALITY[gq] && QUALITY[gq].glow && renderer.getRenderTarget() === null; }
+try { renderer.render = (o => function (sc, cam) {
+  const r = o.apply(this, arguments);
+  if (sc !== scene || !glwOn() || !glwInit()) return r;
+  const ac = renderer.autoClear, fog = sc.fog, bg = sc.background, cc = renderer.getClearColor ? renderer.getClearColor(new THREE.Color()) : null, ca = renderer.getClearAlpha ? renderer.getClearAlpha() : 1;
+  try {
+    glwSize(); glwPrep(sc); sc.fog = null; sc.background = null;
+    renderer.setClearColor(0x000000, 1); renderer.autoClear = true;
+    renderer.setRenderTarget(GLW.a); o.call(this, sc, cam);
+  } catch (e) { GLW.err++; } finally { glwBack(); sc.fog = fog; sc.background = bg; if (cc) renderer.setClearColor(cc, ca); }
+  try {
+    const M = GLW.m, B = M.blur.uniforms;
+    B.t.value = GLW.a.texture; B.d.value.set(1 / GLW.w, 0); glwPass(o, M.blur, GLW.b);
+    B.t.value = GLW.b.texture; B.d.value.set(0, 1 / GLW.h); glwPass(o, M.blur, GLW.a);
+    B.t.value = GLW.a.texture; B.d.value.set(2 / GLW.c.width, 0); glwPass(o, M.blur, GLW.d);
+    B.t.value = GLW.d.texture; B.d.value.set(0, 2 / GLW.c.height); glwPass(o, M.blur, GLW.c);
+    M.add.uniforms.a.value = GLW.a.texture; M.add.uniforms.b.value = GLW.c.texture; M.add.uniforms.k.value = GLW.k;
+    renderer.autoClear = false; glwPass(o, M.add, null);
+  } catch (e) { GLW.err++; }
+  renderer.autoClear = ac; renderer.setRenderTarget(null);
+  if (GLW.err > 3) { GLW.ok = false; glwFree(); }
+  return r;
+})(renderer.render); } catch (e) { }
 /* ============ water: shiny rippling surfaces, waterfalls with foam and mist ============
    One tileable normal map (rolling ripples) is shared by every pond and scrolled each frame, so the sun's
    highlight dances across the surface. Waterfalls are sheets with a scrolling streak texture. */
@@ -1784,7 +1862,7 @@ const flameMat = new THREE.SpriteMaterial({ map: glowTex('rgba(255,240,170,1)', 
 const flames = [];
 
 /* ============ chunks ============ */
-const CH = 48, LOAD_R = 2;
+const CH = 48; let LOAD_R = 2;   /* 画质 sets it (z_gfx.js): 高 3, others 2 */
 const chunks = new Map();
 const ckey = (cx, cz) => cx + ',' + cz;
 function hash2(a, b) { let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + 20261030) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; }
@@ -29505,7 +29583,7 @@ mp2Draw = (o => function () { o.apply(this, arguments);
 /* the sun's shadow picture is redrawn every second frame instead of every frame (moving shadows lag one frame, not visible;
    on PC 高 quality it is a 2048×2048 soft shadow map drawn every frame) */
 const SHF = { n: 0 };
-try { renderer.render = (o => function (sc, cam) { const M = renderer.shadowMap; if (M && M.enabled && sc === scene) { M.autoUpdate = false; M.needsUpdate = (++SHF.n & 1) === 0 || SHF.n < 3; } return o.apply(this, arguments); })(renderer.render); } catch (e) { }
+try { renderer.render = (o => function (sc, cam) { const M = renderer.shadowMap; if (M && M.enabled && sc === scene) { M.autoUpdate = false; M.needsUpdate = (++SHF.n & 1) === 0 || SHF.n < 3 || !!(QUALITY[gq] && QUALITY[gq].every);   /* 高画质: every frame (z_gfx.js) */ } return o.apply(this, arguments); })(renderer.render); } catch (e) { }
 /* ============ 按钮没反应 / 复活按不了 / 画面不能缩放 (owner 28 Nov item 6) ============
    Could not be reproduced in tests, so every way it can happen is closed off:
    1. a stuck input state (a finger-up / mouse-up the browser never delivered, a held fire flag, a hit-stop or slow motion that
@@ -33953,6 +34031,122 @@ try { renderer.render = (o => function (sc, cam) {
   cam.position.x += sx; cam.position.y += sy; cam.position.z += sz; if (cam.updateMatrixWorld) cam.updateMatrixWorld(); if (F && F.far) { F.near += zo; F.far += zo; }
   try { return o.apply(this, arguments); } finally { cam.position.x -= sx; cam.position.y -= sy; cam.position.z -= sz; if (cam.updateMatrixWorld) cam.updateMatrixWorld(); if (F && F.far) { F.near -= zo; F.far -= zo; } }
 })(renderer.render); } catch (e) { }
+/* ============ 画质 高 / 中 / 低 that really differ (owner 5 Dec item 10, his OK on the plan from other games) ============
+                      高                          中                         低
+   ① 清晰度          the phone's own (≤ 3×)       1.5×                       1×
+   ② 阴影            2048, soft, 55 m round you,  1024, hard edges, 30 m,     none
+                     redrawn every frame          every 2nd frame
+   ③ 视距            7×7 chunks + fog ×1.35       5×5 chunks (as before)      5×5, fog ×.85
+   ④ 草和细节         dense swaying grass / pebbles a light layer               none
+   ⑤ 特效            particles ×1.25              ×.6                         ×.35
+   ⑥ 发光            glow on glowing things (z_gfx0.js, right after a_world.js)  none   none
+   + Settings 帧率 30 / 60 (separate, like other games).  Dungeons keep their own fog and are not made wider. */
+Object.assign(QUALITY.high, { pr: 3, sh: 2048, soft: 1, area: 55, every: 1, lr: 3, fog: 1.35, grass: 800, fx: 1.25, glow: 1 });
+Object.assign(QUALITY.mid, { pr: 1.5, sh: 1024, soft: 0, area: 30, every: 0, lr: 2, fog: 1, grass: 220, fx: .6, glow: 0 });
+Object.assign(QUALITY.low, { pr: 1, sh: 0, soft: 0, area: 30, every: 0, lr: 2, fog: .85, grass: 0, fx: .35, glow: 0 });
+function gfxQ() { return QUALITY[gq] || QUALITY.mid; }
+applyQuality = (o => function (q) {
+  const r = o(q), Q = gfxQ();
+  try { if (renderer.shadowMap) renderer.shadowMap.type = Q.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap; } catch (e) { }
+  try { const sc = sunLight.shadow && sunLight.shadow.camera; if (sc) { sc.left = -Q.area; sc.right = Q.area; sc.top = Q.area; sc.bottom = -Q.area; sc.far = Q.area * 3 + 50; sc.updateProjectionMatrix && sc.updateProjectionMatrix(); }
+    if (sunLight.shadow) sunLight.shadow.radius = Q.soft ? 3 : 1; } catch (e) { }
+  if (LOAD_R !== Q.lr) { LOAD_R = Q.lr; try { lastCx = null; chunkPending = true; } catch (e) { } }
+  try { DN.tSky = 0; } catch (e) { }          // fog re-applied on the next frame with the new multiplier
+  try { if (!Q.glow && typeof glwFree === 'function') glwFree(); } catch (e) { }
+  try { grsAll(); } catch (e) { }
+  return r;
+})(applyQuality);
+// ③ fog: j_env sets it every .25 s; multiply right after (only outdoors)
+dayNightTick = (o => function (dt) {
+  const before = DN.tSky; const r = o.apply(this, arguments);
+  if (DN.tSky === .25 && before !== .25 && !S.dun && scene.fog) { const k = gfxQ().fog; if (k !== 1) { scene.fog.near *= k; scene.fog.far *= k; } }
+  return r;
+})(dayNightTick);
+/* ④ ground cover per chunk: one InstancedMesh of crossed blades (grass, dry grass, reeds) or pebbles (snow, ash), swaying in
+   the wind on 高. Kept off roads, water, houses, obstacles and steep rock; thin in towns. */
+const GRS = { m: new Map(), geo: null, peb: null, mat: null, pmat: null, u: { uT: { value: 0 } } };
+function grsGeo() {
+  if (GRS.geo) return;
+  // three crossed tapering blades, base at y 0, height 1 (scaled per instance); vertex colour dark root → light tip
+  const P = [], C = [], I = [];
+  for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3, cx = Math.cos(a) * .24, cz = Math.sin(a) * .24, b = P.length / 3;
+    P.push(-cx, 0, -cz, cx, 0, cz, -cx * .35, .55, -cz * .35, cx * .35, .55, cz * .35, 0, 1, 0);
+    C.push(.6, .6, .6, .6, .6, .6, .95, .95, .95, .95, .95, .95, 1.25, 1.25, 1.25);
+    I.push(b, b + 1, b + 3, b, b + 3, b + 2, b + 2, b + 3, b + 4, b + 1, b, b + 2, b + 1, b + 2, b + 3, b + 3, b + 2, b + 4); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setIndex(I); g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((v, i) => i % 3 === 1 ? 1 : 0), 3));   /* normals straight up: blades are lit like the ground (no dark backsides) */
+  GRS.geo = g; g.userData.keep = 1;
+  GRS.peb = new THREE.DodecahedronGeometry(.5, 0); GRS.peb.userData.keep = 1;
+  GRS.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  GRS.mat.onBeforeCompile = sh => { sh.uniforms.uT = GRS.u.uT;
+    sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_INSTANCING\nvec4 gp=instanceMatrix*vec4(0.,0.,0.,1.);\nfloat sw=sin(uT*1.7+gp.x*.31+gp.z*.27)*.18+sin(uT*3.1+gp.x*.9)*.05;\ntransformed.x+=sw*position.y*position.y;transformed.z+=sw*.6*position.y*position.y;\n#endif'); };
+  GRS.mat.customProgramCacheKey = () => 'grs1';
+  GRS.pmat = new THREE.MeshLambertMaterial({ flatShading: true });
+}
+function grsPal(B) {
+  if (B.snow) return [0xd8dde6, 0xb8c0cc, 1];
+  if (B.tree === 'cactus') return [0xa89058, 0x8a7448, 0];
+  if (B.tree === 'pine') return [0x5d7a3a, 0x8aa050, 0];
+  const g = new THREE.Color(B.g), h = g.getHSL({}); if (h.l < .14 || h.s < .12) return [0x6a6538, 0x8a8248, 0];
+  return [0x5a7034, 0x86964a, 0];
+}
+function grsMake(cx, cz) {
+  const Q = gfxQ(); if (!Q.grass || S.isl || S.dun) return;
+  const key = cx + ',' + cz; if (GRS.m.has(key)) return; grsGeo();
+  const x0 = cx * CH, z0 = cz * CH, B = biomeAt(x0 + CH / 2, z0 + CH / 2), pal = grsPal(B), peb = pal[2];
+  let n = Q.grass; try { if (townAt(x0 + CH / 2, z0 + CH / 2)) n = Math.round(n * .2); } catch (e) { }
+  const R = mulberry32(hash2(cx * 7 + 3, cz * 11 + 5)), P = (() => { try { return chunkPieces(cx, cz); } catch (e) { return []; } })(), ch = chunks.get(ckey(cx, cz)), hs = ch && ch.houses || [];
+  const mesh = new THREE.InstancedMesh(peb ? GRS.peb : GRS.geo, peb ? GRS.pmat : GRS.mat, n), M4 = new THREE.Matrix4(), Qn = new THREE.Quaternion(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), E = new THREE.Euler(), col = new THREE.Color(), c0 = new THREE.Color(pal[0]), c1 = new THREE.Color(pal[1]);
+  let k = 0;
+  for (let i = 0; i < n * 1.6 && k < n; i++) {
+    const x = x0 + R() * CH, z = z0 + R() * CH;
+    if (typeof waterAt === 'function' && waterAt(x, z) > -.6) continue;
+    let bad = false;
+    for (const p of P) { const dx = p.bx - p.ax, dz = p.bz - p.az, L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - p.ax) * dx + (z - p.az) * dz) / L2)), ex = p.ax + dx * t - x, ez = p.az + dz * t - z; if (ex * ex + ez * ez < (p.w / 2 + .5) ** 2) { bad = true; break; } }
+    if (bad) continue;
+    for (const h of hs) if (x > h.x0 - .4 && x < h.x1 + .4 && z > h.z0 - .4 && z < h.z1 + .4) { bad = true; break; }
+    if (bad) continue;
+    for (const o of queryObstacles(x, z, .5)) { if (o.t === 0 ? (o.x - x) ** 2 + (o.z - z) ** 2 < (o.r + .3) ** 2 : Math.abs(o.x - x) < o.hw + .3 && Math.abs(o.z - z) < o.hd + .3) { bad = true; break; } }
+    if (bad) continue;
+    if (typeof mtnRocky === 'function' && mtnRocky(x, z) && R() < .8) continue;
+    const y = typeof hillH === 'function' ? hillH(x, z) : 0, s = peb ? .14 + R() * .24 : .5 + R() * .55;
+    E.set(peb ? R() * 3 : (R() - .5) * .25, R() * 6.28, peb ? R() * 3 : (R() - .5) * .25); Qn.setFromEuler(E);
+    V.set(x, y + (peb ? .02 : -.02), z); Sc.set(peb ? s * 1.3 : s * (.8 + R() * .5), peb ? s * .6 : s, peb ? s : s * (.8 + R() * .5));
+    M4.compose(V, Qn, Sc); mesh.setMatrixAt(k, M4);
+    col.copy(c0).lerp(c1, R()); col.multiplyScalar(.85 + R() * .3); mesh.setColorAt(k, col); k++;
+  }
+  mesh.count = k; if (mesh.instanceMatrix) mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false;
+  scene.add(mesh); GRS.m.set(key, mesh);
+}
+function grsDrop(key) { const m = GRS.m.get(key); if (!m) return; scene.remove(m); try { m.dispose && m.dispose(); } catch (e) { } GRS.m.delete(key); }
+function grsAll() { for (const k of [...GRS.m.keys()]) grsDrop(k); if (!gfxQ().grass) return; try { for (const ch of chunks.values()) grsMake(ch.cx, ch.cz); } catch (e) { } }
+onChunkLoad.push((cx, cz) => { try { grsMake(cx, cz); } catch (e) { } });
+onChunkUnload.push((cx, cz) => grsDrop(cx + ',' + cz));
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); GRS.u.uT.value += dt;
+  // leave the mainland (island / dungeon): drop the cover; it comes back with the chunks
+  if ((S.isl || S.dun) && GRS.m.size) for (const k of [...GRS.m.keys()]) grsDrop(k);
+  return r; })(petsTick);
+// ⑤ particles
+burst = (o => function (x, y, z, color, n, sp) { const k = gfxQ().fx; if (n > 0) n = Math.max(1, Math.round(n * k)); return o.call(this, x, y, z, color, n, sp); })(burst);
+if (typeof fxSpark === 'function') fxSpark = (o => function () { const k = gfxQ().fx; if (k < 1 && Math.random() > k) return; return o.apply(this, arguments); })(fxSpark);
+try { if (typeof SKX !== 'undefined' && SKX.max) { const m0 = SKX.max; Object.defineProperty(SKX, 'max', { get: () => Math.round(m0 * Math.min(1.3, gfxQ().fx * 1.1)), configurable: true }); } } catch (e) { }
+// 帧率 30 / 60 (Settings), like other games: 30 saves battery and heat
+const FPSC = { cap: (() => { try { return +localStorage.getItem('ember_fps') || 60; } catch (e) { return 60; } })(), last: 0 };
+frame = (o => function () {
+  if (FPSC.cap < 60) { const now = performance.now(); if (now - FPSC.last < 1000 / FPSC.cap - 4) { requestAnimationFrame(frame); return; } FPSC.last = now; }
+  return o.apply(this, arguments);
+})(frame);
+renderSettings = (o => function () {
+  const r = o.apply(this, arguments);
+  try { const box = $('setBox'), rows = box.querySelectorAll('.setrow'), q = rows[0]; if (!q) return r;
+    const row = document.createElement('div'); row.className = 'setrow'; const s = document.createElement('span'); s.textContent = '帧率'; row.appendChild(s);
+    const op = document.createElement('div'); op.className = 'opts';
+    [[30, '30（省电）'], [60, '60（流畅）']].forEach(([v, n]) => { const b = document.createElement('button'); b.className = 'sbtn' + (FPSC.cap === v ? ' on' : ''); b.textContent = n;
+      b.addEventListener('click', () => { FPSC.cap = v; try { localStorage.setItem('ember_fps', String(v)); } catch (e) { } renderSettings(); }); op.appendChild(b); });
+    row.appendChild(op); q.after(row); } catch (e) { }
+  return r;
+})(renderSettings);
+try { applyQuality(gq); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -35033,4 +35227,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796466925').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796485378').catch(()=>{});</script></body></html>
