@@ -6898,12 +6898,17 @@ function zPrey(z, dt) {
 }
 function animalTakeHit(a, dmg, src) {
   if (a.dead) return; a.hp -= dmg; a.stagger = .15; burst(a.pos.x, .8, a.pos.z, 0x8a2a2a, 3, 2);
-  if (SPEC[a.animal].fights) a.foe = src; else { a.scared = 4; a.fleeFrom = src; }
+  const TH = SPEC[a.animal] || {};
+  if (animalFighter(a) && !TH.flee) a.foe = src; else { a.scared = 4; a.fleeFrom = src;
+    if (TH.kick && src && !src.dead && Math.hypot(src.pos.x - a.pos.x, src.pos.z - a.pos.z) < a.r + (src.r || .4) + .9 && (a.kickT || 0) < S.t) { a.kickT = S.t + 2; animalBiteZombie(a, src, TH.kick); } }
+  if (a.hp < a.max * .25 && a.hp > 0 && !TH.brave) { a.panicT = 5; a.foe = null; a.scared = 5; a.fleeFrom = src; }
   if (a.animal === 'pup' && a.mom && !a.mom.dead) a.mom.foe = src;
   if (a.hp <= 0) { a.dead = true; a.deadT = 0; if (a.tag) a.tag.visible = false; burst(a.pos.x, .8, a.pos.z, 0x8a2a2a, 7, 4); if (a.animal !== 'rabbit') spawnLoot('rmeat', a.pos.x, a.pos.z, 1); else spawnLoot('rbm', a.pos.x, a.pos.z, 1); }
 }
-function animalBiteZombie(a, z) {
-  if (z.dead) return; animalLunge(a.h); const T = SPEC[a.animal] || {}, big = a.animal === 'boar' || T.kb, dmg = a.dmg * (big ? 2.2 : 1.4); z.hp -= dmg; z.stagger = big ? .35 : .12;
+// who fights zombies: dogs, wolves, hunters (any hostile animal), territorial ones (only when a zombie comes close or bites)
+function animalFighter(a) { const T = SPEC[a.animal] || {}; return a.animal !== 'pup' && !T.flee && a.animal !== 'rabbit' && !!(T.fights || T.hostile || T.terr); }
+function animalBiteZombie(a, z, kick) {
+  if (z.dead) return; animalLunge(a.h); const T = SPEC[a.animal] || {}, big = a.animal === 'boar' || T.kb || kick, dmg = kick ? kick * (1 + .12 * ((a.lv || 1) - 1)) * 1.3 : a.dmg * (big ? 2.2 : 1.4); z.hp -= dmg; z.stagger = big ? .35 : .12;
   try { numPop(z.pos.x, 1.9 * (z.sc || 1) + .3, z.pos.z, dmg, 'turret'); } catch (e) { } burst(z.pos.x, 1.2 * z.sc, z.pos.z, 0x6a1a22, 3, 3); animalVoice(a, 'attack');
   if (!z.animal) { z.prey = a; }
   const ex = z.pos.x - a.pos.x, ez = z.pos.z - a.pos.z, e = Math.hypot(ex, ez) || 1; const kb = big ? Math.max(3, (T.kb || 5) * .6) : 1.5; z.knx = ex / e * kb; z.knz = ez / e * kb;
@@ -6915,7 +6920,7 @@ const SPEC = {
   rabbit: { n: '野兔', hp: 22, spd: 2.6, run: 9.6, dmg: 0, r: .3, xp: 5, hostile: false, col: 0xb89a7a },
   boar:   { n: '野猪', fights: 1, hp: 150, spd: 2.4, run: 9.2, dmg: 11, r: .6, xp: 22, hostile: false, sight: 5, col: 0x4a3428 },
   dog:    { n: '野狗', fights: 1, hp: 80, spd: 2.8, run: 8.4, dmg: 6, r: .42, xp: 12, hostile: true, sight: 13, col: 0x6a5a4a },
-  mom:    { n: '狗妈妈', fights: 1, hp: 230, spd: 2.8, run: 8.1, dmg: 11, r: .55, xp: 45, hostile: true, sight: 15, col: 0x8a6a4a },
+  mom:    { n: '狗妈妈', fights: 1, brave: 1, hp: 230, spd: 2.8, run: 8.1, dmg: 11, r: .55, xp: 45, hostile: true, sight: 15, col: 0x8a6a4a },
   pup:    { n: '小狗', hp: 28, spd: 2.4, run: 6, dmg: 0, r: .26, xp: 0, hostile: false, col: 0xc8a070 }
 };
 // which animals live where (region 1..10)
@@ -7034,6 +7039,8 @@ function animalHurt(a) {
   else if (a.animal === 'pup') { for (const m of zombies) if (m === a.mom && !m.dead) { m.angry = 15; } a.scared = 3; }
   else { a.angry = 15; }
   a.pHitT = S.t + 6;
+  // badly hurt: most animals lose heart and run (not the brave ones: mutant, dog mother)
+  if (!T0.brave && a.hp > 0 && a.hp < a.max * .25 && a.animal !== 'pup') { a.panicT = 5; a.scared = 5; a.fleeFrom = null; a.angry = 0; }
 }
 function animalDie(a) {
   a.dead = true; a.deadT = 0; burst(a.pos.x, .8, a.pos.z, 0x8a2a2a, 7, 4); if (a.tag) a.tag.visible = false;
@@ -7054,11 +7061,14 @@ function animalUpdate(a, dt) {
   if (a.dead) { a.deadT += dt; a.g.rotation.z = Math.min(1.5, a.deadT * 5); if (a.deadT > 2.5) a.g.position.y -= dt * .5; if (a.deadT > 4.2) { scene.remove(a.g); a.removed = true; } return; }
   const px = player.pos.x - a.pos.x, pz = player.pos.z - a.pos.z, d = Math.hypot(px, pz) || .01, alive = !S.dead && !S.isl;
   let mx = 0, mz = 0, speed = a.spd, chase = false;
-  a.angry = Math.max(0, a.angry - dt); a.scared = Math.max(0, a.scared - dt);
-  if (a.animal === 'rabbit' || SPEC[a.animal].flee || (a.animal === 'pup' && a.scared > 0)) {
+  a.angry = Math.max(0, a.angry - dt); a.scared = Math.max(0, a.scared - dt); a.panicT = Math.max(0, (a.panicT || 0) - dt);
+  // timid animals sense zombies close by and run before they are bitten (owner 5 Dec)
+  if ((a.animal === 'rabbit' || SPEC[a.animal].flee) && (a.snT = (a.snT || 0) - dt) <= 0) { a.snT = .5; const R0 = SPEC[a.animal].fly ? 6 : 9;
+    for (const z of zombies) { if (z.dead || z.animal || z.mirror || z.removed) continue; if (Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z) < R0) { a.fleeFrom = z; a.scared = Math.max(a.scared, 2.5); break; } } }
+  if (a.animal === 'rabbit' || SPEC[a.animal].flee || a.panicT > 0 || (a.animal === 'pup' && a.scared > 0)) {
     const fz = a.fleeFrom && !a.fleeFrom.dead && a.scared > 0 ? a.fleeFrom : null;
     if (fz) { const ex = a.pos.x - fz.pos.x, ez = a.pos.z - fz.pos.z, e = Math.hypot(ex, ez) || 1; mx = ex / e; mz = ez / e; speed = SPEC[a.animal].run; a.wt = 0; }
-    else if (alive && (d < 7 || a.scared > 0)) { mx = -px / d; mz = -pz / d; speed = SPEC[a.animal].run; a.wt = 0; }
+    else if (alive && (d < 7 || a.scared > 0 || a.panicT > 0)) { mx = -px / d; mz = -pz / d; speed = SPEC[a.animal].run; a.wt = 0; }
   } else if (a.animal === 'pup') {
     a.vT = (a.vT == null ? rand(3, 10) : a.vT) - dt; if (a.vT <= 0) { a.vT = rand(8, 18); if (d < 22) animalVoice(a, Math.random() < .7 ? 'whine' : 'idle'); }
     const m = a.mom && !a.mom.dead && !a.mom.removed ? a.mom : null;
@@ -7073,10 +7083,10 @@ function animalUpdate(a, dt) {
     if (chase) { a.barkT = (a.barkT || rand(.5, 2)) - dt; if (a.barkT <= 0) { a.barkT = rand(2, 4.5); animalVoice(a); } }
     if (chase && d < a.r + player.r + .55 && !S.up && !S.climbA) { a.cd -= dt; if (a.cd <= 0) { a.cd = T.cd || (a.animal === 'boar' ? 1.5 : 1.1); takeDamage(a.dmg, a); animalLunge(a.h); animalVoice(a, 'attack'); if (a.animal === 'boar' || T.kb) { const kb = T.kb || 6; a.knx = -px / d * kb; a.knz = -pz / d * kb; } if (T.onHit) try { T.onHit(a); } catch (e) { } } }
     // dogs go for zombies they see; boars only fight back. Zombies don't share the player's rewards
-    if (!chase && SPEC[a.animal].fights) {
+    if (!chase && animalFighter(a)) {
       a.foeT = (a.foeT || 0) - dt;
       if (a.foeT <= 0) { a.foeT = .6; if (!a.foe || a.foe.dead || a.foe.removed || Math.hypot(a.foe.pos.x - a.pos.x, a.foe.pos.z - a.pos.z) > 22) a.foe = null;
-        if (!a.foe && a.animal !== 'boar' && !SPEC[a.animal].terr) { let bd = 9; for (const z of zombies) { if (z.dead || z.animal || z.boss || z.elite || z.mirror) continue; const e = Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z); if (e < bd) { bd = e; a.foe = z; } } } }
+        if (!a.foe) { const TS = SPEC[a.animal], terr = a.animal === 'boar' || TS.terr; let bd = terr ? 4.5 : Math.min(14, Math.max(9, (TS.sight || 9) * .8)); for (const z of zombies) { if (z.dead || z.animal || z.boss || (z.elite && !TS.kb) || z.mirror || z.removed) continue; const e = Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z); if (e < bd) { bd = e; a.foe = z; } } } }
       const f = a.foe;
       if (f && !f.dead) { const ex = f.pos.x - a.pos.x, ez = f.pos.z - a.pos.z, e = Math.hypot(ex, ez) || 1; mx = ex / e; mz = ez / e; speed = SPEC[a.animal].run * .9; a.wt = 1;
         if (e < a.r + f.r + .55) { mx = mz = 0; { let df = Math.atan2(ex, ez) - a.face; df = Math.atan2(Math.sin(df), Math.cos(df)); a.face += df * Math.min(1, dt * 10); } a.cd -= dt; if (a.cd <= 0) { a.cd = SPEC[a.animal].cd ? SPEC[a.animal].cd * .8 : a.animal === 'boar' ? 1.5 : 1.1; animalBiteZombie(a, f); } } }
@@ -7090,7 +7100,7 @@ function animalUpdate(a, dt) {
   if ((deepAt(a.pos.x, a.pos.z) && !deepAt(ox, oz)) || (villageNear(a.pos.x, a.pos.z, 0) && !villageNear(ox, oz, 0)) || Math.hypot(a.pos.x - HOME.x, a.pos.z - HOME.z) < 90) { a.pos.x = ox; a.pos.z = oz; a.wt = 0; a.wx = -a.wx; a.wz = -a.wz; }
   collide(a.pos, a.r);
   { const wd = waterAt(a.pos.x, a.pos.z), TF = SPEC[a.animal]; a.pos.y = wd > 0 && !TF.fly ? -Math.min(wd, 1) * (TF.water ? .7 : .45) : 0;
-    if (TF.fly) { const lo = chase && d < 4.5; a.fy = (a.fy == null ? TF.fly : a.fy) + ((lo ? .85 : TF.fly + Math.sin(a.anim + S.t * .9) * .5) - (a.fy == null ? TF.fly : a.fy)) * Math.min(1, dt * 2.5); a.pos.y = a.fy; } }
+    if (TF.fly) { const lo = (chase && d < 4.5) || (a.foe && !a.foe.dead && Math.hypot(a.foe.pos.x - a.pos.x, a.foe.pos.z - a.pos.z) < 4.5); a.fy = (a.fy == null ? TF.fly : a.fy) + ((lo ? .85 : TF.fly + Math.sin(a.anim + S.t * .9) * .5) - (a.fy == null ? TF.fly : a.fy)) * Math.min(1, dt * 2.5); a.pos.y = a.fy; } }
   const mv = Math.hypot(a.pos.x - ox, a.pos.z - oz) / Math.max(dt, 1e-4);
   if (mx || mz) { const want = Math.atan2(mx, mz); let df = want - a.face; df = Math.atan2(Math.sin(df), Math.cos(df)); a.face += df * Math.min(1, dt * 9); }
   a.g.rotation.y = a.face; animalAnim(a.h, mv, dt, a.animal === 'rabbit' || !!SPEC[a.animal].hop);
@@ -32149,7 +32159,7 @@ rollTick = (o => function (dt) { const was = ROLL.t > 0; o(dt); try { if (was &&
 const FA2 = {
   gull:   { n: '海鸥', hp: 18, spd: 2.2, run: 9, dmg: 0, r: .3, xp: 5, flee: 1, fly: 3.2, col: 0xf2f2ee, th: 1.2, model: 1, d: '在海边盘旋的海鸥，一靠近就飞走。', drop: [['rbm', 1]] },
   crab:   { n: '沙蟹', hp: 40, spd: 1.4, run: 4, dmg: 5, r: .38, xp: 8, terr: 1, fights: 1, sight: 2.5, col: 0xc8402a, th: .9, model: 1, water: 1, d: '横着走的大沙蟹，不惹它就不咬人，夹子很痛。', drop: [['rmeat', 1]] },
-  deer:   { n: '鹿', hp: 70, spd: 2.4, run: 11, dmg: 0, r: .45, xp: 14, flee: 1, col: 0xa8743e, th: 2.3, model: 1, d: '林子里的鹿，跑得飞快，很难追上。', drop: [['rmeat', 2]] },
+  deer:   { n: '鹿', kick: 8,  hp: 70, spd: 2.4, run: 11, dmg: 0, r: .45, xp: 14, flee: 1, col: 0xa8743e, th: 2.3, model: 1, d: '林子里的鹿，跑得飞快，很难追上。', drop: [['rmeat', 2]] },
   wolf:   { n: '灰狼', hp: 110, spd: 3, run: 9.5, dmg: 9, r: .45, xp: 20, hostile: true, fights: 1, sight: 16, pack: [2, 3], col: 0x77736c, th: 1.75, model: 1, d: '成群出没，看到你就会围上来。', drop: [['rmeat', 1]], zs: .12 },
   bear:   { n: '棕熊', hp: 420, spd: 2.2, run: 8.2, dmg: 22, r: .85, xp: 60, terr: 1, fights: 1, sight: 7, cd: 1.8, kb: 7, col: 0x5a3a24, th: 2.4, model: 1, d: '离它远一点就没事，走近了会冲过来拍人，一掌能把人拍飞。', drop: [['rmeat', 4], ['coin', 4]], zs: .3 },
   snake:  { n: '沙蛇', hp: 60, spd: 1.8, run: 6.5, dmg: 10, r: .3, xp: 14, hostile: true, sight: 7, col: 0xc8a060, th: .8, model: 1, d: '藏在沙里，贴近了才突然咬人。', drop: [['rmeat', 1]], zs: .1 },
@@ -32158,7 +32168,7 @@ const FA2 = {
   croc:   { n: '鳄鱼', hp: 300, spd: 1.6, run: 7.5, dmg: 20, r: .75, xp: 45, hostile: true, sight: 6, cd: 1.6, col: 0x3e5a2e, th: 1.2, model: 1, water: 1, d: '在沼泽水里一动不动，靠近了就猛扑过来。', drop: [['rmeat', 3], ['coin', 3]], zs: .3 },
   frog:   { n: '毒蛙', hp: 24, spd: 2, run: 7, dmg: 0, r: .28, xp: 6, flee: 1, hop: 1, col: 0x4ea83a, th: .9, model: 1, water: 1, d: '颜色鲜艳的毒蛙，碰一下就跳走。', drop: [['rbm', 1]] },
   swolf:  { n: '雪狼', hp: 140, spd: 3, run: 10, dmg: 11, r: .48, xp: 26, hostile: true, fights: 1, sight: 17, pack: [2, 3], col: 0xe4eaee, th: 1.8, model: 1, d: '寒霜岭的白狼，比灰狼更凶。', drop: [['rmeat', 1]], zs: .15 },
-  rdeer:  { n: '驯鹿', hp: 120, spd: 2.2, run: 10, dmg: 0, r: .5, xp: 18, flee: 1, col: 0x8a7660, th: 2.6, model: 1, d: '长着大角的驯鹿，成群在雪地里走。', drop: [['rmeat', 2]] },
+  rdeer:  { n: '驯鹿', kick: 10,  hp: 120, spd: 2.2, run: 10, dmg: 0, r: .5, xp: 18, flee: 1, col: 0x8a7660, th: 2.6, model: 1, d: '长着大角的驯鹿，成群在雪地里走。', drop: [['rmeat', 2]] },
   sleop:  { n: '雪豹', hp: 180, spd: 3, run: 11, dmg: 16, r: .5, xp: 34, hostile: true, sight: 12, col: 0xe2ddd2, th: 1.6, model: 1, d: '雪地里最快的猎手，独来独往。', drop: [['rmeat', 2], ['coin', 3]], zs: .25 },
   cat:    { n: '野猫', hp: 30, spd: 2.4, run: 10, dmg: 0, r: .3, xp: 6, flee: 1, col: 0x8a6a4a, th: 1, model: 1, d: '城里的流浪猫，胆子很小。', drop: [['rbm', 1]] },
   rat:    { n: '巨鼠', hp: 26, spd: 2.6, run: 8, dmg: 4, r: .3, xp: 6, hostile: true, sight: 8, pack: [2, 4], col: 0x6a6460, th: .8, model: 1, d: '废城里变大的老鼠，成群冲过来啃人。', drop: [['rbm', 1]] },
@@ -32167,7 +32177,7 @@ const FA2 = {
   salam:  { n: '火蜥蜴', hp: 200, spd: 2.2, run: 8, dmg: 16, r: .55, xp: 36, hostile: true, sight: 9, col: 0x2a1a14, th: 1.1, model: 1, d: '背上流着岩浆光的大蜥蜴，咬人带火。', drop: [['rmeat', 2], ['coin', 3]], zs: .3, onHit: (a) => { for (const t of [700, 1400]) setTimeout(() => { try { if (!S.dead && !a.dead) { takeDamage(a.dmg * .15, a); burst(player.pos.x, 1, player.pos.z, 0xff7a1a, 4, 2); } } catch (e) { } }, t); } },
   crow:   { n: '乌鸦', hp: 30, spd: 2.6, run: 9, dmg: 5, r: .3, xp: 8, hostile: true, sight: 12, fly: 3.4, pack: [2, 3], col: 0x1a1a22, th: 1, model: 1, d: '成群的乌鸦，会扑下来啄你的头。', drop: [['rbm', 1]] },
   bat:    { n: '吸血蝠', hp: 45, spd: 2.8, run: 9.5, dmg: 7, r: .35, xp: 10, hostile: true, sight: 14, fly: 2.6, pack: [2, 3], col: 0x2a2030, th: 1, model: 1, d: '暗影原的大蝙蝠，晚上更多。', drop: [['rbm', 1]] },
-  mutant: { n: '变异兽', hp: 520, spd: 2.6, run: 9, dmg: 26, r: .85, xp: 80, hostile: true, fights: 1, sight: 16, cd: 1.4, kb: 6, col: 0x5a2a2a, th: 2.4, model: 1, d: '被余烬感染的野兽，全身长满骨刺，见人就冲。', drop: [['rmeat', 3], ['coin', 6]], zs: .45 }
+  mutant: { n: '变异兽', brave: 1,  hp: 520, spd: 2.6, run: 9, dmg: 26, r: .85, xp: 80, hostile: true, fights: 1, sight: 16, cd: 1.4, kb: 6, col: 0x5a2a2a, th: 2.4, model: 1, d: '被余烬感染的野兽，全身长满骨刺，见人就冲。', drop: [['rmeat', 3], ['coin', 6]], zs: .45 }
 };
 Object.assign(SPEC, FA2);
 // who lives where (land 1..10); the old three stay where they fit
@@ -34667,4 +34677,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796458384').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796458689').catch(()=>{});</script></body></html>
