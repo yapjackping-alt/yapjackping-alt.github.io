@@ -31640,6 +31640,137 @@ try { const st = document.createElement('style'); st.textContent =
   '#bstM .bdsec{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.05)}#bstM .bdsec b{font-size:12.5px;color:#ffc98a}#bstM .bdsec span{font-size:12.5px;line-height:1.5;opacity:.9}#bstM .bdsec .bdtip:before{content:"▸ ";color:#ff9a5a}#bstM .bmap{align-self:flex-start;margin-top:2px}' +
   '@media (orientation:landscape){#bstM .bstg{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}}';
   document.head.appendChild(st); } catch (e) { }
+/* ============ 图鉴 = a survivor's field journal (owner 5 Dec item 11: 图鉴改成书本式的百科全书; he picked 探险手账) ============
+   Same data and rewards as z_bestiary.js (entries, seen / killed, first-kill pay, 4 chapter seals) — only the window changes:
+   - opening: the worn leather cover with its strap swings open (tap skips);
+   - landscape: a two-page spread — LEFT page = the chapter (title, 已记录 k/n, an ink progress line, four wax seals = the
+     25/50/75/100 % prizes, the entries as small taped photos), RIGHT page = the chosen entry (big taped photo, name in brush
+     script, red 已击败 stamp, kill count as 正 tally marks, first meeting date, where it lives + 在地图上看, handwritten notes,
+     weak points / how to dodge underlined in red ink, a paper slip with the first-kill reward);
+   - portrait: one page at a time — the chapter page, tap a photo → the page turns to the entry, 「‹ 目录」 turns back;
+   - chapters are cloth bookmarks sticking out of the book (right edge in landscape, top edge in portrait);
+   - swipe left / right on the entry page = next / previous entry, with a page-turn animation and a paper rustle. */
+const BKV = { cover: 0, flip: null, sx: null };
+const BK_COL = { z: '#8a2b1c', l: '#3d5a2a', p: '#2a4a6a', d: '#5a3a6a', a: '#6a2a3a', n: '#7a5a1a' };
+const bkTally = n => { if (!n) return ''; const T = ['', '一', '丅', '下', '止'], f = Math.min(8, Math.floor(n / 5)); return '正'.repeat(f) + (n < 45 ? T[n % 5] : '…'); };
+const bkTilt = i => (((i * 37) % 9) - 4) * .7;
+function bkLand() { return innerWidth > innerHeight; }
+function bkSnd() { try { sfxNoise(.16, .05, 2600); } catch (e) { } }
+function bkPic(e, big, i) { const s = BSTS(), seen = s.s[e.key], img = BSTI.img[e.key], n = s.k[e.key] | 0;
+  const st = 'style="--r:' + (big ? -2.2 : bkTilt(i || 0)) + 'deg"';
+  if (!seen) return '<div class="bkph none" ' + st + '><i class="tp"></i><b>?</b></div>';
+  return '<div class="bkph' + (n ? ' lit' : ' dim') + '" ' + st + '><i class="tp"></i>' + (img ? '<img src="' + img + '" alt="">' : '<span class="nop">还没拍到</span>') + '</div>'; }
+function bkTabs(c) { return '<div class="bktabs">' + BST_CAT.map(([k, n]) => '<button data-c="' + k + '" class="' + (k === c ? 'on' : '') + (bstClaimable(k) ? ' dot' : '') + '" style="--bc:' + (BK_COL[k] || '#6a4a2a') + '">' + n + '</button>').join('') + '</div>'; }
+function bkChapter(c, E) { const s = BSTS(), P = bstProg(c), ms = s.m[c] | 0, ci = BST_CAT.findIndex(x => x[0] === c), nm = BST_CAT[ci] ? BST_CAT[ci][1] : '';
+  let h = '<div class="bkhd"><small>第' + '一二三四五六七八'[ci] + '章</small><b>' + nm + '</b><span>已记录 <em>' + P.k + '</em> / ' + P.n + '　遇到 ' + P.sn + '</span></div>';
+  h += '<div class="bkline"><i style="width:' + (P.n ? P.k / P.n * 100 : 0) + '%"></i></div>';
+  h += '<div class="bkseals">' + BST_MS.map((f, i) => { const need = Math.ceil(P.n * f), R = BST_MSRW[c][i], got = i < ms, can = i === ms && P.k >= need;
+    return '<div class="bkseal' + (got ? ' got' : can ? ' can' : '') + '"' + (can ? ' data-ms="' + i + '"' : '') + '><b>' + Math.round(f * 100) + '%</b><small>' + (got ? '已领' : can ? '点我领取' : P.k + '/' + need) + '</small><span>' + bstRwTxt(R) + '</span></div>'; }).join('') + '</div>';
+  h += '<div class="bkgrid">' + E.map((e, i) => { const seen = s.s[e.key], n = s.k[e.key] | 0;
+    return '<button class="bkent' + (e.key === BSTV.sel ? ' sel' : '') + (n ? ' lit' : '') + '" data-k="' + e.key + '">' + bkPic(e, 0, i) + '<b>' + (seen ? e.n : '？？？') + '</b></button>'; }).join('') + '</div>';
+  return h; }
+function bkEntry(e, E) { if (!e) return '<div class="bkempty">这一章还没有记录。</div>';
+  const s = BSTS(), seen = s.s[e.key], n = s.k[e.key] | 0, R = bstFirstRw(e), i = E.indexOf(e);
+  let h = '<div class="bkehd">' + (bkLand() ? '' : '<button class="bkback">‹ 目录</button>') + '<span class="bkpn">' + (i + 1) + ' / ' + E.length + '</span></div>';
+  h += '<div class="bktop">' + bkPic(e, 1) + '<div class="bkid"><b>' + (seen ? e.n : '？？？') + '</b>' + (seen && e.sub ? '<i>' + e.sub + '</i>' : '') +
+    (n ? '<u class="stamp">已击败</u>' : '') +
+    (n ? '<p class="tally" title="击败 ' + n + ' 次">' + bkTally(n) + '<small>×' + n + '</small></p>' : '<p class="tally no">' + (seen ? '遇到过，还没打倒' : '还没遇到') + '</p>') +
+    (seen ? '<p class="met">初遇　' + bstFmt(seen) + '</p>' : '') + '</div></div>';
+  h += '<div class="bknote"><b>出没</b><p>' + e.where + (seen && e.x != null ? '　<button class="bmap">在地图上看 ›</button>' : '') + '</p></div>';
+  if (seen) { h += '<div class="bknote"><b>笔记</b><p>' + e.d + '</p></div>';
+    const tp = (e.tip || []).filter(Boolean); if (tp.length) h += '<div class="bknote tip"><b>' + (e.c === 'z' ? '弱点 · 怎么打' : '技能 · 怎么躲') + '</b>' + tp.map(x => '<p>' + x + '</p>').join('') + '</div>'; }
+  else h += '<div class="bknote blank"><p>这一页还是空白的……<br>遇到它之后，照片和笔记才会出现。</p></div>';
+  h += '<div class="bkslip"><b>第一次击败</b><span>' + bstRwTxt(Object.assign({}, R, { xp: undefined })).replace(/ · xp ×undefined/, '') + ' · 经验</span>' + (n ? '<em>已领</em>' : '') + '</div>';
+  return h; }
+bstOpen = function (c) { if (c) BSTV.c = c; BSTV.sel = null; let m = $('bstM'); if (!m) { m = document.createElement('div'); m.id = 'bstM'; document.body.appendChild(m);
+    m.addEventListener('click', e => { if (e.target === m) bstClose(); }); bkSwipe(m); }
+  if (!S.paused) { S.paused = true; BSTV.paused = true; } try { inputReset(); } catch (e) { }
+  BKV.cover = 1; bstRender(); m.classList.add('show'); bkSnd();
+  clearTimeout(BKV.ct); BKV.ct = setTimeout(() => { BKV.cover = 0; const cv = m.querySelector('.bkcover'); if (cv) cv.remove(); }, 820); };
+bstRender = function () { const m = $('bstM'); if (!m) return; const s = BSTS(), c = BSTV.c, E = bstEntries().filter(e => e.c === c), land = bkLand();
+  if (land && !BSTV.sel && E.length) BSTV.sel = (E.find(e => s.s[e.key]) || E[0]).key;
+  const sel = E.find(x => x.key === BSTV.sel) || null;
+  let h = '<div class="bkwrap ' + (land ? 'land' : 'port') + '">' + bkTabs(c) + '<div class="bkbook">';
+  if (land) h += '<div class="bkpg l">' + bkChapter(c, E) + '</div><div class="bkspine"></div><div class="bkpg r">' + bkEntry(sel, E) + '</div>';
+  else h += '<div class="bkpg r">' + (sel ? bkEntry(sel, E) : bkChapter(c, E)) + '</div>';
+  h += '<button class="bkx" aria-label="合上">✕</button>';
+  if (BKV.cover) h += '<div class="bkcover"><div class="bkcf"><b>烬土百科</b><small>幸存者手记</small><i class="strap"></i></div></div>';
+  m.innerHTML = h + '</div></div>';
+  if (BKV.flip) { const pg = m.querySelector('.bkpg.r'); if (pg) { pg.classList.add(BKV.flip === 'p' ? 'fp' : 'fn'); } BKV.flip = null; }
+  const on = (sel, f) => m.querySelectorAll(sel).forEach(b => b.addEventListener('click', ev => { ev.stopPropagation(); f(b, ev); }));
+  on('.bkx', () => bstClose());
+  on('.bkcover', b => { b.remove(); BKV.cover = 0; });
+  on('.bktabs button', b => { if (b.dataset.c === BSTV.c) return; BSTV.c = b.dataset.c; BSTV.sel = null; BKV.flip = 'n'; bkSnd(); bstRender(); });
+  on('.bkent', b => { if (b.dataset.k === BSTV.sel && land) return; BSTV.sel = b.dataset.k; BKV.flip = 'n'; bkSnd(); bstRender(); });
+  on('.bkback', () => { BSTV.sel = null; BKV.flip = 'p'; bkSnd(); bstRender(); });
+  on('[data-ms]', b => { const i = +b.dataset.ms; if (i !== (s.m[c] | 0) || !bstClaimable(c)) return; s.m[c] = i + 1;
+    const t = bstPay(BST_MSRW[c][i]); banner('图鉴奖励', BST_CAT.find(x => x[0] === c)[1] + ' ' + Math.round(BST_MS[i] * 100) + '% · ' + t, 3); try { sfx.build(); } catch (er) { } saveGame(); bstDot(); bstRender(); });
+  on('.bmap', () => { const en = bstEntries().find(x => x.key === BSTV.sel); bstClose(); if (en) try { showOnMap({ x: en.x, z: en.z }); } catch (er) { } });
+  const sl = m.querySelector('.bkent.sel'); if (sl && sl.scrollIntoView) try { sl.scrollIntoView({ block: 'nearest' }); } catch (e) { }
+};
+// swipe on the entry page = next / previous entry
+function bkSwipe(m) {
+  m.addEventListener('pointerdown', e => { const pg = e.target.closest && e.target.closest('.bkpg.r'); BKV.sx = pg && BSTV.sel ? [e.clientX, e.clientY] : null; });
+  m.addEventListener('pointerup', e => { const a = BKV.sx; BKV.sx = null; if (!a) return; const dx = e.clientX - a[0], dy = e.clientY - a[1]; if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    const E = bstEntries().filter(x => x.c === BSTV.c), i = E.findIndex(x => x.key === BSTV.sel); if (i < 0) return; const j = i + (dx < 0 ? 1 : -1); if (j < 0 || j >= E.length) return;
+    BSTV.sel = E[j].key; BKV.flip = dx < 0 ? 'n' : 'p'; bkSnd(); bstRender(); });
+}
+window.addEventListener('resize', () => { const m = $('bstM'); if (m && m.classList.contains('show')) bstRender(); });
+try { const st = document.createElement('style'); st.textContent =
+  '#bstM{background:rgba(8,5,3,.72)}#bstM .bkwrap{position:relative;display:flex;box-sizing:border-box;--ink:#3b2a1a;--red:#a3301c;--hand:"Kaiti SC","STKaiti","KaiTi","Songti SC","STSong",serif}' +
+  '#bstM .bkwrap.land{width:min(900px,100%);height:min(560px,100%);padding-right:46px}#bstM .bkwrap.port{width:100%;height:100%;flex-direction:column;padding-top:0}' +
+  '#bstM .bkbook{position:relative;flex:1;min-width:0;min-height:0;display:flex;border-radius:6px 14px 14px 6px;background:#4a2e1a;padding:9px;box-shadow:0 18px 40px rgba(0,0,0,.6),inset 0 0 0 2px #2e1a0e;perspective:1600px}' +
+  '#bstM .bkpg{position:relative;flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;padding:16px 16px 18px;box-sizing:border-box;color:var(--ink);scrollbar-width:none;' +
+  'background:radial-gradient(ellipse at 20% 15%,rgba(255,250,235,.55),transparent 55%),radial-gradient(circle at 78% 82%,rgba(140,90,40,.16) 0 9%,transparent 10% 100%),radial-gradient(ellipse at 50% 50%,#eee0c2,#e0cba3 78%,#c9ad7e);box-shadow:inset 0 0 26px rgba(110,70,30,.35)}' +
+  '#bstM .bkpg::-webkit-scrollbar{display:none}#bstM .bkpg.l{border-radius:4px 0 0 4px}#bstM .bkpg.r{border-radius:0 10px 10px 0;transform-origin:left center}' +
+  '#bstM .bkwrap.land .bkpg.r{background-image:repeating-linear-gradient(transparent 0 27px,rgba(90,70,120,.13) 27px 28px),radial-gradient(ellipse at 80% 10%,rgba(255,250,235,.5),transparent 55%),radial-gradient(ellipse at 50% 50%,#eee0c2,#e0cba3 78%,#c9ad7e)}' +
+  '#bstM .bkspine{width:14px;flex:0 0 14px;background:linear-gradient(90deg,#b8996c,#7a5a36 45%,#5a3e22 50%,#7a5a36 55%,#b8996c)}' +
+  '#bstM .bkwrap.port .bkpg.r{border-radius:4px 10px 10px 4px}' +
+  '#bstM .bkpg.fn{animation:bkFn .5s ease-out}#bstM .bkpg.fp{animation:bkFp .5s ease-out}' +
+  '@keyframes bkFn{0%{transform:rotateY(-78deg);filter:brightness(.6)}100%{transform:none;filter:none}}@keyframes bkFp{0%{transform:rotateY(70deg);transform-origin:right center;filter:brightness(.6)}100%{transform:none;transform-origin:right center;filter:none}}' +
+  /* cover */
+  '#bstM .bkcover{position:absolute;inset:0;z-index:5;perspective:1400px;cursor:pointer}#bstM .bkcf{position:absolute;inset:0;border-radius:6px 14px 14px 6px;transform-origin:left center;animation:bkCv .8s .12s cubic-bezier(.5,.1,.4,1) forwards;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;' +
+  'background:radial-gradient(ellipse at 40% 35%,#7a4a2a,#4a2a16 70%,#2e180c);box-shadow:inset 0 0 0 7px #3a2012,inset 0 0 0 9px rgba(220,170,110,.35),inset 0 0 50px rgba(0,0,0,.6);backface-visibility:hidden}' +
+  '#bstM .bkcf b{font:700 34px var(--hand);color:#e8c48a;letter-spacing:6px;text-shadow:0 2px 0 #2a1408}#bstM .bkcf small{font:15px var(--hand);color:#d8b07a;letter-spacing:4px;opacity:.85}' +
+  '#bstM .bkcf .strap{position:absolute;right:12%;top:-2%;bottom:-2%;width:26px;background:linear-gradient(90deg,#2a160a,#5a3420 40%,#2a160a);box-shadow:0 0 6px rgba(0,0,0,.6)}' +
+  '@keyframes bkCv{0%{transform:none}100%{transform:rotateY(-165deg);opacity:.2}}' +
+  /* bookmarks */
+  '#bstM .bktabs{display:flex;gap:4px;z-index:3}#bstM .bktabs button{position:relative;border:0;color:#f6e8cc;font:600 13px var(--hand);background:var(--bc);box-shadow:0 2px 5px rgba(0,0,0,.45);opacity:.82}' +
+  '#bstM .bktabs button.on{opacity:1}#bstM .bktabs button.dot:after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:#ffcf4a;box-shadow:0 0 5px #ffcf4a}' +
+  '#bstM .land .bktabs{position:absolute;right:0;top:16px;bottom:10px;flex-direction:column;overflow-y:auto;scrollbar-width:none}#bstM .land .bkehd{padding-right:44px}#bstM .land .bktabs button{flex:0 0 auto;width:40px;padding:7px 0 7px 6px;font-size:12px;letter-spacing:1px;writing-mode:vertical-rl;letter-spacing:2px;border-radius:0 8px 8px 0;transform:translateX(-6px)}#bstM .land .bktabs button.on{transform:translateX(0);width:46px}' +
+  '#bstM .port .bktabs{overflow-x:auto;scrollbar-width:none;padding:0 10px;flex:0 0 auto;margin-bottom:-4px}#bstM .port .bktabs{gap:3px;padding:0 6px}#bstM .port .bktabs button{flex:1 1 auto;padding:7px 5px 10px;font-size:12px;white-space:nowrap;border-radius:8px 8px 0 0;transform:translateY(5px)}#bstM .port .bktabs button.on{transform:none}' +
+  '#bstM .bkx{position:absolute;top:12px;right:14px;z-index:4;width:32px;height:32px;border-radius:50%;border:1.5px solid rgba(59,42,26,.55);background:rgba(240,226,196,.7);color:var(--ink);font-size:15px}#bstM .land .bkx{right:58px}' +
+  /* chapter page */
+  '#bstM .bkhd{display:flex;flex-direction:column;gap:2px;padding-right:36px}#bstM .bkhd small{font:13px var(--hand);color:var(--red);letter-spacing:2px}#bstM .bkhd b{font:700 26px var(--hand);letter-spacing:3px}#bstM .bkhd span{font:13px var(--hand);opacity:.8}#bstM .bkhd em{font-style:normal;color:var(--red);font-size:17px;font-weight:700}' +
+  '#bstM .bkline{height:6px;margin:8px 0 10px;border-radius:3px;background:rgba(59,42,26,.12)}#bstM .bkline i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#5a3a20,#a3301c)}' +
+  '#bstM .bkseals{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}#bstM .bkseal{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px}' +
+  '#bstM .bkseal b{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 13px var(--hand);color:rgba(59,42,26,.5);border:2px dashed rgba(59,42,26,.35)}' +
+  '#bstM .bkseal.got b,#bstM .bkseal.can b{border:0;color:#f4d7b0;background:radial-gradient(circle at 38% 34%,#d04a30,#8a2010 70%,#5a1008);box-shadow:0 2px 4px rgba(60,10,0,.5),inset 0 0 0 4px rgba(0,0,0,.15)}' +
+  '#bstM .bkseal.can b{animation:bkSeal 1.2s ease-in-out infinite;cursor:pointer}@keyframes bkSeal{50%{box-shadow:0 0 14px #ffcf4a,inset 0 0 0 4px rgba(0,0,0,.15)}}#bstM .bkseal.got{opacity:.6}' +
+  '#bstM .bkseal small{font:12px var(--hand);color:var(--red)}#bstM .bkseal span{font-size:10px;line-height:1.3;opacity:.75}' +
+  '#bstM .bkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:12px 8px}#bstM .bkent{border:0;background:none;padding:6px 2px 0;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--ink);min-width:0;position:relative}' +
+  '#bstM .bkent b{font:600 12.5px var(--hand);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#bstM .bkent.sel:after{content:"";position:absolute;inset:-2px -1px -4px;border:2.5px solid var(--red);border-radius:50% 45% 48% 52%;transform:rotate(-4deg);opacity:.75;pointer-events:none}' +
+  /* photos */
+  '#bstM .bkph{position:relative;width:100%;aspect-ratio:150/190;background:#f7f0e2;padding:5px 5px 12px;box-sizing:border-box;box-shadow:0 2px 5px rgba(60,40,20,.35);transform:rotate(var(--r))}' +
+  '#bstM .bkph img{width:100%;height:100%;object-fit:cover;display:block;background:#2a2420}#bstM .bkph.dim img{filter:sepia(.9) grayscale(.4) brightness(.8) contrast(.9)}' +
+  '#bstM .bkph .tp{position:absolute;top:-6px;left:50%;width:44%;height:13px;margin-left:-22%;background:rgba(235,220,170,.72);box-shadow:0 1px 2px rgba(0,0,0,.15);transform:rotate(-3deg);z-index:1}' +
+  '#bstM .bkph.none{background:rgba(255,255,255,.18);box-shadow:none;border:1.5px dashed rgba(59,42,26,.35)}#bstM .bkph.none b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 30px var(--hand);color:rgba(59,42,26,.28)}' +
+  '#bstM .bkph .nop{position:absolute;inset:5px 5px 12px;display:flex;align-items:center;justify-content:center;font:12px var(--hand);opacity:.55;background:#e6d8bc}' +
+  /* entry page */
+  '#bstM .bkehd{display:flex;align-items:center;gap:8px;min-height:26px;padding-right:40px}#bstM .bkback{border:0;background:none;color:var(--red);font:600 15px var(--hand);padding:2px 4px}#bstM .bkpn{margin-left:auto;margin-right:8px;font:12px var(--hand);opacity:.6}' +
+  '#bstM .bktop{display:flex;gap:14px;align-items:flex-start;margin:6px 0 10px}#bstM .bktop .bkph{width:130px;flex:0 0 130px}#bstM .bkid{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;position:relative}' +
+  '#bstM .bkid b{font:700 24px var(--hand);line-height:1.15}#bstM .bkid i{font:normal 13px var(--hand);color:var(--red)}#bstM .bkid p{margin:0;font:13px var(--hand)}' +
+  '#bstM .bkid .stamp{position:absolute;right:-2px;top:28px;text-decoration:none;padding:4px 7px;border:2.5px solid var(--red);border-radius:6px;color:var(--red);font:700 16px var(--hand);letter-spacing:2px;transform:rotate(-14deg);opacity:.8;mix-blend-mode:multiply}' +
+  '#bstM .bkid .tally{font:700 20px var(--hand);color:var(--red);letter-spacing:1px;word-break:break-all}#bstM .bkid .tally small{font-size:12px;margin-left:6px;color:var(--ink);opacity:.6}#bstM .bkid .tally.no{font:13px var(--hand);color:var(--ink);opacity:.7}#bstM .bkid .met{opacity:.7}' +
+  '#bstM .bknote{margin:0 0 10px}#bstM .bknote b{display:inline-block;font:700 15px var(--hand);color:var(--red);border-bottom:1.5px solid rgba(163,48,28,.5);margin-bottom:3px}#bstM .bknote p{margin:2px 0;font:14px/1.75 var(--hand)}' +
+  '#bstM .bknote.tip p{padding-left:16px;position:relative;text-decoration:underline;text-decoration-color:rgba(163,48,28,.45);text-underline-offset:4px}#bstM .bknote.tip p:before{content:"✗";position:absolute;left:0;color:var(--red);font-weight:700}' +
+  '#bstM .bknote.blank p{opacity:.55;font-style:italic;text-align:center;margin-top:20px}#bstM .bmap{border:0;background:none;color:#2a4a8a;font:600 13px var(--hand);text-decoration:underline;padding:0}' +
+  '#bstM .bkslip{position:relative;margin:14px 6px 4px;padding:9px 12px;background:#f6eedb;box-shadow:0 2px 5px rgba(60,40,20,.3);transform:rotate(.8deg);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}' +
+  '#bstM .bkslip:before{content:"";position:absolute;top:-8px;left:18px;width:10px;height:24px;border:2px solid #8a8a90;border-radius:6px;border-bottom-color:transparent}' +
+  '#bstM .bkslip b{font:700 13px var(--hand);color:var(--red)}#bstM .bkslip span{font:12.5px var(--hand)}#bstM .bkslip em{margin-left:auto;font:700 13px var(--hand);font-style:normal;color:var(--red);border:2px solid var(--red);border-radius:50%;padding:2px 6px;transform:rotate(-10deg)}' +
+  '#bstM .bkempty{font:14px var(--hand);opacity:.6;text-align:center;margin-top:40px}' +
+  '@media (max-width:420px){#bstM .bktop .bkph{width:112px;flex-basis:112px}#bstM .bkid b{font-size:21px}}';
+  document.head.appendChild(st); } catch (e) { }
 /* ============ 僵直槽 (owner 29 Nov item 20: a poise bar; his worry 「只要攻击就会导致玩家根本不能死」 → it must NOT lock monsters down;
    look = 踉跄 / 跪下; everywhere, abyss and PvP too) ============
    - Every monster (not animals / co-op mirrors) has a poise bar `z.pz` that fills with the damage it takes (melee ×1.3, axe / pick ×1.6,
@@ -35227,4 +35358,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796485378').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796486405').catch(()=>{});</script></body></html>
