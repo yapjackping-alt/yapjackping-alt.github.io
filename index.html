@@ -30452,7 +30452,7 @@ petsTick = (o => function (dt) { const r = o.apply(this, arguments);
 const HLD = new Map();
 onChunkLoad.push((cx, cz) => { try { if (S.isl) return; const x0 = cx * CH, z0 = cz * CH; if (!hillNear(x0 + CH / 2, z0 + CH / 2, CH)) return;
   const B = new Batch(), r = mulberry32(hash2(cx * 17 + 3, cz * 29 + 5)); let n = 0;
-  for (let k = 0; k < 70; k++) { const x = x0 + r() * CH, z = z0 + r() * CH, h = hillH(x, z); if (h < .6) continue; const g = groundCol(x, z), u = r();
+  for (let k = 0; k < 70; k++) { const x = x0 + r() * CH, z = z0 + r() * CH, h = hillH(x, z); if (h < .6) continue; if (typeof mtnRocky === 'function' && mtnRocky(x, z) && r() < .85) continue; const g = groundCol(x, z), u = r();
     if (u < .55) { const s = .4 + r() * .5; B.box(x, h + s * .3, z, s * 1.4, s * .6, s * 1.2, (Math.round(g[0] * 180) << 16) | (Math.round(g[1] * 235) << 8) | Math.round(g[2] * 170), 0, r() * 3, 0); }
     else if (u < .85) { const s = .5 + r() * .9; B.box(x, h + s * .25, z, s, s * .55, s * .8, [0x6a665e, 0x7a746a, 0x5a564e][k % 3], r() * .3, r() * 3, r() * .3); }
     else { const s = .25 + r() * .2; for (let q = 0; q < 3; q++) B.box(x + (q - 1) * .18, h + s, z + (q % 2) * .15, .06, s * 2, .06, 0x6a8a3a); }
@@ -33636,6 +33636,199 @@ petsTick = (o => function (dt) { o(dt);
       sp.getWorldPosition(_tlV); const d = _tlV.distanceTo(camera.position), k = Math.max(.55, Math.min(1.9, d / 14)), s0 = sp.userData.s0;
       sp.scale.set(s0[0] * k, s0[1] * k, 1); sp.material.opacity = d > 60 ? Math.max(0, (80 - d) / 20) : 1; sp.visible = sp.material.opacity > .02 && sp.parent.visible !== false; }
   } catch (e) { } })(petsTick);
+/* ============ 高山 · 湖泊 · 瀑布 (owner 5 Dec item 8: 地图有山丘但没有湖泊、瀑布、高山) ============
+   Owner's answers: 太陡的地方上不去 (cliffs block, gentle ramps lead up) · lakes where they fit each land · far mountains
+   seen from afar · waterfalls: cliff → lake, streams stepping down a mountainside, named scenic spots.
+   - MTN: 13 FIXED mountains (positions found by a clearance search against towns / villages / lairs / fixed places /
+     waystones / capitals / water / coast — scratchpad qa/mtsearch.py + ramps.py; hard-coded so the world is the same for all).
+     Height `mtnOne` = plateau + cosine flank (steep, ≈1.2-1.5) except along 2 ramps per mountain (the flank stretched ×2.5
+     → slope ≈ .5) — the only ways up. Added into hillH (so ground, player, monsters, loot, pets all follow it), hillNear keeps
+     houses / trees / crates / random landmarks off, hillCol paints rock / snow / lava, roads are cut where it rises > 1.5 m.
+   - Cliffs: a collide() wrapper remembers each moving thing's last spot (WeakMap MTP); a step that climbs where the slope
+     is over MTN_STEEP slides along the contour or is undone — for you, monsters and animals alike. Going DOWN is always free.
+   - LAKES: 14 lakes pushed into a2_world's LAKES (4 at the foot of a mountain, 3 small pools under the stepped streams).
+   - Waterfalls `MTN_WF`: a falling-water strip that hugs the cliff from high up down into the foot lake (named, map pin,
+     discovery toast, a waystone when the land still has room under TELE_MAX), and 3 stepped streams down a ramp into a pool;
+     mist sprites, foam, and the island waterfall sound (z_audio2 WFS) fed with their points.
+   - Far view: a coarse mesh per mountain (MLOD), its own haze, scaled toward the eye past 600 m, cut away where chunks are loaded. */
+const MTN_ON = true, MTN_STEEP = .8;
+const MTN_ST = {   /* rock colour, top colour, snow line (share of the height, 0 = none) */
+  grass: { r: [.46, .45, .4], t: [.52, .52, .46], s: 0 }, forest: { r: [.35, .37, .31], t: [.47, .47, .42], s: .82 },
+  desert: { r: [.66, .47, .31], t: [.74, .56, .38], s: 0 }, snow: { r: [.46, .49, .54], t: [.62, .65, .7], s: .48 },
+  canyon: { r: [.62, .3, .2], t: [.7, .4, .27], s: 0 }, volcano: { r: [.22, .2, .2], t: [.3, .17, .13], s: 0, lava: 1 },
+  shadow: { r: [.24, .21, .3], t: [.32, .27, .4], s: 0 }, ember: { r: [.3, .22, .2], t: [.42, .24, .18], s: 0, lava: 1 } };
+const MTN = [
+  { n: '灰岩山', t: 1, x: -275, z: 5394, R: 170, H: 90, ram: [3.14, 4.71], st: 'grass', a: .14, lk: { n: '镜湖', x: 5, z: 5394, R: 70 }, wf: '灰岩瀑布' },
+  { n: '苍木岭', t: 2, x: -3782, z: 4011, R: 210, H: 115, ram: [5.24, 0], st: 'forest', a: .14, lk: { n: '银练潭', x: -3912, z: 4325, R: 90 }, wf: '银练瀑布' },
+  { n: '鹰嘴峰', t: 2, x: -3202, z: 3794, R: 190, H: 105, ram: [3.14, 1.05], st: 'forest', a: .14, cs: { a: 1.05, n: '鹰嘴叠瀑' } },
+  { n: '赤沙岩山', t: 3, x: 3565, z: 3773, R: 190, H: 80, ram: [4.71, 1.57], st: 'desert', a: .45 },
+  { n: '霜脊峰', t: 5, x: -4101, z: -2931, R: 240, H: 160, ram: [3.14, 1.57], st: 'snow', a: .1, lk: { n: '寒潭', x: -3711, z: -2931, R: 110 }, wf: '寒霜冰瀑' },
+  { n: '冰冠山', t: 5, x: -4782, z: -4189, R: 220, H: 150, ram: [4.45, 2.09], st: 'snow', a: .1, cs: { a: 2.09, n: '冰阶瀑' } },
+  { n: '白狼岭', t: 5, x: -5031, z: -3441, R: 200, H: 140, ram: [3.93, 1.31], st: 'snow', a: .3 },
+  { n: '赤崖山', t: 7, x: 5625, z: 977, R: 220, H: 125, ram: [3.14, 1.57], st: 'canyon', a: .3, lk: { n: '赤崖潭', x: 5975, z: 977, R: 90 }, wf: '赤崖飞瀑' },
+  { n: '断刃峰', t: 7, x: 6033, z: -209, R: 190, H: 110, ram: [3.14, .52], st: 'canyon', a: .3, cs: { a: .52, n: '断刃叠泉' } },
+  { n: '焚天火山', t: 8, x: 4994, z: -3865, R: 240, H: 150, ram: [3.93, 1.57], st: 'volcano', a: .22, crater: 1 },
+  { n: '黑曜峰', t: 9, x: -6, z: -3465, R: 210, H: 135, ram: [3.14, 4.71], st: 'shadow', a: .1, lk: { n: '幽潭', x: 334, z: -3465, R: 90 }, wf: '幽影瀑布' },
+  { n: '鬼哭岭', t: 9, x: -835, z: -4127, R: 190, H: 120, ram: [1.57, 4.45], st: 'shadow', a: .3 },
+  { n: '烬骨峰', t: 10, x: 659, z: -5973, R: 230, H: 140, ram: [3.14, 1.05], st: 'ember', a: .3 }];
+const MTN_LAKES = [['渔歌湖', -84, 7162, 90, 2.2], ['鹿饮湖', -3822, 4768, 110, 2.4], ['月牙泉', 4058, 4795, 70, 1.8], ['苇荡', -3815, 792, 140, 1.2], ['黑水塘', -6306, 1946, 100, 1.3],
+  ['冰镜湖', -3216, -3975, 120, 2.4], ['公园湖', 1540, 2347, 120, 2], ['红石湖', 5060, 250, 80, 2], ['硫磺池', 3760, -3950, 90, 1.6], ['无声湖', -267, -4009, 100, 2.4], ['灰烬湖', 1312, -6188, 90, 1.8]];
+const MTN_RF = 2.5;   // a ramp stretches the flank this many times (cliff slope ÷ 2.5)
+const MTN_REACH = M => M.R * 1.12 * (1 + (MTN_RF - 1));
+function mtnOne(M, x, z) { const dx = x - M.x, dz = z - M.z, RR = MTN_REACH(M); if (dx > RR || dx < -RR || dz > RR || dz < -RR) return 0;
+  const d = Math.hypot(dx, dz); if (d >= RR) return 0; const a = Math.atan2(dz, dx);
+  let rk = 0; for (const ra of M.ram) { let q = Math.abs(a - ra); if (q > Math.PI) q = 2 * Math.PI - q; if (q < .55) { const w = Math.cos(q / .55 * Math.PI / 2); if (w * w > rk) rk = w * w; } }
+  const wob = 1 + .2 * (_vn(Math.cos(a) * 1.7 + M.x * .001 + 40, Math.sin(a) * 1.7 + M.z * .001 + 40) - .5);
+  const Re = M.R * wob * (1 + (MTN_RF - 1) * rk), u = d / Re; if (u >= 1) return 0;
+  let p = u < M.a ? 1 + .3 * Math.pow(1 - u / M.a, 1.6) : .5 * (1 + Math.cos(Math.PI * (u - M.a) / (1 - M.a)));
+  if (M.crater && u < .2) p -= .3 * (1 - u / .2);
+  /* the waterfall side: a sheer cliff band — the ground drops a third of the height at once (the water falls down it) */
+  if (M.wfa != null && u > .46) { let q = Math.abs(a - M.wfa); if (q > Math.PI) q = 2 * Math.PI - q; if (q < .5) { const w = Math.cos(q / .5 * Math.PI / 2) ** 2, c = Math.min(1, Math.max(0, (u - .5) / .045)); p *= 1 - .4 * w * c; } }
+  /* rugged: ridges and gullies down the flanks (none on the ramps: those stay a smooth way up) */
+  const rug = (_vn(x / 46 + M.x * .01, z / 46) - .5) * .55 + (Math.abs(_vn(x / 19 + 5, z / 19 + M.z * .01) - .5) - .25) * .35;
+  return M.H * p * (1 + rug * 4 * u * (1 - u) * (1 - rk)); }
+function mtnH(x, z) { if (!MTN_ON) return 0; let h = 0; for (const M of MTN) { const v = mtnOne(M, x, z); if (v > h) h = v; } return h; }
+function mtnAt(x, z) { let b = null, bh = 0; for (const M of MTN) { const v = mtnOne(M, x, z); if (v > bh) { bh = v; b = M; } } return b; }
+function mtnAny(x, z, r) { r = r || 0; for (const M of MTN) { const RR = MTN_REACH(M) + r; if (Math.abs(x - M.x) < RR && Math.abs(z - M.z) < RR) return true; } return false; }
+function mtnRocky(x, z) { if (!mtnAny(x, z)) return false; const M = mtnAt(x, z); if (!M) return false; const h = mtnOne(M, x, z); return h > M.H * .55 || mtnGrad(x, z).s > .65; }
+function mtnGrad(x, z) { const e = 1.2, gx = (mtnH(x + e, z) - mtnH(x - e, z)) / (2 * e), gz = (mtnH(x, z + e) - mtnH(x, z - e)) / (2 * e); return { x: gx, z: gz, s: Math.hypot(gx, gz) }; }
+
+for (const M of MTN) if (M.wf && M.lk) M.wfa = Math.atan2(M.lk.z - M.z, M.lk.x - M.x);
+/* ---- lakes ---- */
+try { for (const M of MTN) if (M.lk) LAKES.push({ n: M.lk.n, x: M.lk.x, z: M.lk.z, a: M.lk.R * 1.05, b: M.lk.R * .86, r: .4, d: 2.6 });
+  for (const L of MTN_LAKES) LAKES.push({ n: L[0], x: L[1], z: L[2], a: L[3] * 1.08, b: L[3] * .82, r: (L[1] % 7) * .45, d: L[4] });
+  for (const M of MTN) if (M.cs) { const d = M.R * MTN_RF * 1.06 + 20; M.cs.px = Math.round(M.x + Math.cos(M.cs.a) * d); M.cs.pz = Math.round(M.z + Math.sin(M.cs.a) * d); LAKES.push({ n: M.cs.n + '池', x: M.cs.px, z: M.cs.pz, a: 26, b: 22, d: 1.4 }); }
+  if (typeof _wc !== 'undefined') _wc.clear(); } catch (e) { console.warn('mtn lakes', e); }
+
+/* ---- the ground ---- */
+hillH = (o => function (x, z) { const a = o(x, z); if (S.isl || S.dun) return a; const b = mtnAny(x, z) ? mtnH(x, z) : 0; return b > a ? b : a; })(hillH);
+hillNear = (o => function (x, z, r) { if (!S.isl && mtnAny(x, z, r || 0)) { for (const M of MTN) if (Math.hypot(x - M.x, z - M.z) < MTN_REACH(M) * .85 + (r || 0)) return true; } return o(x, z, r); })(hillNear);
+hillCol = (o => function (c, x, z, h) { const r = o(c, x, z, h); try { if (S.isl) return r; const M = mtnAt(x, z); if (!M) return r; const mh = mtnOne(M, x, z); if (mh < 1) return r;
+    const T = MTN_ST[M.st], g = mtnGrad(x, z), hk = mh / M.H, rock = Math.min(1, Math.max(0, (g.s - .3) / .55) * .9 + Math.max(0, hk - .25) * .7);
+    const sh = .82 + .3 * Math.max(-.6, Math.min(.6, -(g.x + g.z) * .5));   /* light from the north-west */
+    const base = [T.r[0] + (T.t[0] - T.r[0]) * hk, T.r[1] + (T.t[1] - T.r[1]) * hk, T.r[2] + (T.t[2] - T.r[2]) * hk];
+    /* rock is not one flat grey: blotches, light / dark layers (strata) running round the mountain */
+    const bl = .82 + .36 * _vn(x / 7 + M.x * .01, z / 7), sta = 1 + .1 * Math.sin(mh * .55 + 3 * _vn(x / 40, z / 40)), vk = bl * sta;
+    let out = [0, 1, 2].map(i => (r[i] * (1 - rock) + base[i] * vk * rock) * sh);
+    if (T.s && hk > T.s) { const k = Math.min(1, (hk - T.s) / .14) * (1 - Math.min(.55, Math.max(0, g.s - 1.1) * .8)); out = out.map(v => v * (1 - k) + .93 * k); }
+    if (T.lava && hk > .82) { const k = Math.min(1, (hk - .82) / .1); out = [out[0] * (1 - k) + .85 * k, out[1] * (1 - k) + .28 * k, out[2] * (1 - k) + .08 * k]; }
+    return out; } catch (e) { return r; } })(hillCol);
+/* roads stop where a mountain rises */
+try { chunkPieces = (o => function (cx, cz) { const P = o.apply(this, arguments); if (!P || !P.length || !mtnAny(cx * CH + CH / 2, cz * CH + CH / 2, CH * 2)) return P;
+  return P.filter(q => mtnH((q.ax + q.bx) / 2, (q.az + q.bz) / 2) < 1.5); })(chunkPieces); } catch (e) { }
+/* random landmarks keep off (fixed ones were checked when the mountains were placed) */
+try { lmAt = (o => function (i, j) { const L = o.apply(this, arguments); if (L && !L.fixed && mtnAny(L.x, L.z, (L.R || 30) + 20) && mtnH(L.x, L.z) > 0) return null; return L; })(lmAt); } catch (e) { }
+
+/* ---- cliffs: a climbing step on steep ground slides along it or is undone ---- */
+const MTP = new WeakMap();
+collide = (o => function (pos, r) { const res = o.apply(this, arguments);
+  try { if (!S.isl && !S.dun && pos && mtnAny(pos.x, pos.z)) { const L = MTP.get(pos), h1 = mtnH(pos.x, pos.z);
+      if (L && Math.abs(pos.x - L.x) + Math.abs(pos.z - L.z) < 6 && h1 > L.h + .003) { const g = mtnGrad(pos.x, pos.z);
+        if (g.s > MTN_STEEP) { const mx = pos.x - L.x, mz = pos.z - L.z, tx = -g.z / g.s, tz = g.x / g.s, k = mx * tx + mz * tz; pos.x = L.x + tx * k; pos.z = L.z + tz * k;
+          const h2 = mtnH(pos.x, pos.z); if (h2 > L.h + .02 && mtnGrad(pos.x, pos.z).s > MTN_STEEP) { pos.x = L.x; pos.z = L.z; } } }
+      MTP.set(pos, { x: pos.x, z: pos.z, h: mtnH(pos.x, pos.z) }); } } catch (e) { }
+  return res; })(collide);
+
+/* ---- waterfalls ---- */
+const MTN_WF = [];
+for (const M of MTN) { if (M.wf && M.lk) { const a = Math.atan2(M.lk.z - M.z, M.lk.x - M.x); MTN_WF.push({ n: M.wf, M, a, d0: M.R * .44, d1: M.R + 48, w: 9, big: 1 }); }
+  if (M.cs) MTN_WF.push({ n: M.cs.n, M, a: M.cs.a, d0: M.R * .35, d1: M.R * MTN_RF * 1.06 + 6, w: 3.4, big: 0 }); }
+for (const W of MTN_WF) { W.x = W.M.x + Math.cos(W.a) * W.d1; W.z = W.M.z + Math.sin(W.a) * W.d1; W.tx = W.M.x + Math.cos(W.a) * W.d0; W.tz = W.M.z + Math.sin(W.a) * W.d0; }
+const MWF = { built: false, t: 0, mats: [], fx: [], tex: null };
+function mwfTex() { if (MWF.tex) return MWF.tex; const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext && c.getContext('2d'); if (!g || !g.createRadialGradient) return null;
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,.9)'); gr.addColorStop(.5, 'rgba(235,245,255,.35)'); gr.addColorStop(1, 'rgba(235,245,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); MWF.tex = new THREE.CanvasTexture(c); return MWF.tex; }
+function mwfBuild(W) { if (typeof wtrMats !== 'function') return; const T = wtrMats(); if (!T || !T.fall) return;
+  const mat = T.fall.clone(); if (T.fall.map) { mat.map = T.fall.map.clone(); mat.map.needsUpdate = true; } mat.opacity = W.big ? .95 : .9; MWF.mats.push(mat);
+  const P = [], len = W.d1 - W.d0, n = Math.max(8, Math.ceil(len / 3)), ca = Math.cos(W.a), sa = Math.sin(W.a), px = -sa, pz = ca, U = [], V = [], I = [];
+  let s = 0, py = null;
+  for (let i = 0; i <= n; i++) { const d = W.d0 + len * i / n, x = W.M.x + ca * d, z = W.M.z + sa * d, gy = Math.max(hillH(x, z), 0), y = gy + (W.big ? .7 : .35), st = Math.min(2.2, mtnGrad(x, z).s * 1.1), ox = ca * st, oz = sa * st;
+    if (py != null) s += Math.hypot(len / n, y - py); py = y; const w = W.w * (W.big ? (.55 + .45 * i / n) : 1);
+    P.push(x + ox + px * w / 2, y, z + oz + pz * w / 2, x + ox - px * w / 2, y, z + oz - pz * w / 2); U.push(0, s / (W.big ? 10 : 5), 1, s / (W.big ? 10 : 5)); }
+  for (let i = 0; i < n; i++) { const a = i * 2; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); geo.setIndex(I); geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat); m.userData.keep = 1; m.renderOrder = 2; scene.add(m); W.mesh = m;
+  /* mist + foam where it lands, small splashes on the way down for the stepped streams */
+  const tex = mwfTex(); if (!tex) return; const bx = W.x, bz = W.z, by = Math.max(0, hillH(bx, bz)) + .3;
+  const spot = (x, y, z, sc, n2) => { for (let k = 0; k < n2; k++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: .5 })); sp.userData.keep = 1;
+      sp.position.set(x + (Math.random() - .5) * sc, y + Math.random() * sc * .3, z + (Math.random() - .5) * sc); sp.scale.setScalar(sc * (.6 + Math.random() * .6)); sp.userData.b = { y: sp.position.y, p: Math.random() * 6, s: sp.scale.x }; scene.add(sp); MWF.fx.push({ sp, W }); } };
+  spot(bx, by, bz, W.big ? 12 : 4, W.big ? 9 : 4);
+  if (!W.big) for (let k = 1; k <= 3; k++) { const d = W.d0 + len * k / 4, x = W.M.x + ca * d, z = W.M.z + sa * d; spot(x, Math.max(0, hillH(x, z)) + .4, z, 3, 2); } }
+/* only near: farther out the mountain itself is not loaded yet (the skyline ring stands in for it) and the water would hang in the air */
+function mwfShow(on) { for (const W of MTN_WF) { const v = on && Math.hypot(player.pos.x - (W.x + W.tx) / 2, player.pos.z - (W.z + W.tz) / 2) < (W.d1 - W.d0) / 2 + 150; if (W.mesh) W.mesh.visible = v; W.vis = v; } for (const f of MWF.fx) f.sp.visible = f.W.vis; }
+petsTick = (o => function (dt) { o(dt);
+  try { const on = !S.isl && !S.dun;
+    if (on && !MWF.built) { let near = false; for (const W of MTN_WF) if (Math.hypot(player.pos.x - W.x, player.pos.z - W.z) < 1500) near = true; if (near) { MWF.built = true; for (const W of MTN_WF) mwfBuild(W); } }
+    if (!MWF.built) return; mwfShow(on); if (!on) return; MWF.t += dt;
+    for (const m of MWF.mats) if (m.map) m.map.offset.y += dt * .9;
+    for (const f of MWF.fx) { const b = f.sp.userData.b, k = Math.sin(MWF.t * 1.3 + b.p); f.sp.position.y = b.y + (k + 1) * .5; f.sp.scale.setScalar(b.s * (1 + .12 * k)); f.sp.material.opacity = .32 + .14 * k; }
+    /* discovery */
+    if ((MWF.dT = (MWF.dT || 0) - dt) <= 0) { MWF.dT = 1; S.mtnSeen = S.mtnSeen || {};
+      for (const W of MTN_WF) { if (!W.big || S.mtnSeen[W.n]) continue; if (Math.hypot(player.pos.x - W.x, player.pos.z - W.z) < 90) { S.mtnSeen[W.n] = 1; banner('发现景点 · ' + W.n, W.M.n + ' · ' + W.M.lk.n, 3); } }
+      for (const M of MTN) { if (S.mtnSeen[M.n]) continue; if (Math.hypot(player.pos.x - M.x, player.pos.z - M.z) < M.R * .5) { S.mtnSeen[M.n] = 1; banner('登上 ' + M.n, '海拔 ' + Math.round(M.H) + ' 米', 2.6); } } }
+  } catch (e) { } })(petsTick);
+/* the island waterfall sound also plays at these (a few points along each fall) */
+try { wfsTick = (o => function (dt) { o(dt); try { if (!S.isl && !S.dun && WFS.list !== MWF.wl) { MWF.wl = WFS.list; for (const W of MTN_WF) { if (Math.hypot(player.pos.x - W.x, player.pos.z - W.z) > 160) continue;
+      const pts = W.big ? [0, .35, .7, .95] : [.15, .55, .9]; for (const f of pts) { const d = W.d0 + (W.d1 - W.d0) * f; WFS.list.push({ x: W.M.x + Math.cos(W.a) * d, z: W.M.z + Math.sin(W.a) * d, type: W.big ? 'wfall' : 'wfall2', hp: 1 }); } } } } catch (e) { } })(wfsTick); } catch (e) { }
+shopSave = (o => function () { const r = o(); try { r.mtns = S.mtnSeen || {}; } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o(d); try { S.mtnSeen = (d && d.sh && d.sh.mtns) || {}; } catch (e) { } })(shopLoad);
+/* a waystone at each named waterfall while its land has room (TELE_MAX stones a land) */
+teleAll = (o => function () { const A = o.apply(this, arguments); try { if (!A.some(T => T.wfx)) { const by = {}; for (const T of A) by[T.t] = (by[T.t] || 0) + 1;
+      for (const W of MTN_WF) { if (!W.big) continue; const t = W.M.t; if ((by[t] || 0) >= (typeof TELE_MAX !== 'undefined' ? TELE_MAX : 7)) continue;
+        const d = W.d1 + 30, a = W.a + .5, x = Math.round(W.M.x + Math.cos(a) * d), z = Math.round(W.M.z + Math.sin(a) * d); if (waterAt(x, z) > -.3) continue;
+        A.push({ id: 'tw_' + W.n, n: W.n, t, x, z, lm: 'wf', wfx: 1 }); by[t] = (by[t] || 0) + 1; } } } catch (e) { } return A; })(teleAll);
+
+/* ---- map: shaded relief + names ---- */
+function mtnMapShade(x, z, cs, d, o) { if (!mtnAny(x, z)) return; const M = mtnAt(x, z); if (!M) return; const h = mtnOne(M, x, z); if (h < 2) return;
+  const e = Math.max(2, cs * .6), gx = (mtnH(x + e, z) - mtnH(x - e, z)) / (2 * e), gz = (mtnH(x, z + e) - mtnH(x, z - e)) / (2 * e), T = MTN_ST[M.st], hk = h / M.H;
+  const sh = Math.max(.55, Math.min(1.35, 1 - (gx + gz) * .55)), rk = Math.min(.85, .25 + hk * .7);
+  for (let i = 0; i < 3; i++) d[o + i] = Math.max(0, Math.min(255, (d[o + i] * (1 - rk) + T.r[i] * 300 * rk) * sh));
+  if (T.s && hk > T.s) { const k = Math.min(1, (hk - T.s) / .14); for (let i = 0; i < 3; i++) d[o + i] = d[o + i] * (1 - k) + 236 * k; }
+  if (T.lava && hk > .82) { d[o] = 230; d[o + 1] = 90; d[o + 2] = 30; } }
+drawExtraRadar = (o => function (tx, tz, edgeMark) { o(tx, tz, edgeMark);
+  try { if (S.isl && !(typeof MP2 !== 'undefined' && MP2.world)) return; if (S.dun) return; const c = mctx, W = c.canvas.width, k = _mapK || 2, sc = tx(1) - tx(0); if (!(sc > 0)) return;
+    const vr = W / sc, big = typeof MAPV !== 'undefined' && MAPV.on, on = (x, y) => !(x < -30 || y < -30 || x > W + 30 || y > W + 30);
+    const lab = (txt, x, y, col, dy) => { c.font = '700 ' + 10 * k + 'px sans-serif'; c.textAlign = 'center'; c.lineWidth = 3 * k; c.strokeStyle = 'rgba(10,8,14,.8)'; c.strokeText(txt, x, y + dy); c.fillStyle = col; c.fillText(txt, x, y + dy); };
+    if (!big || vr > 14000) return;
+    for (const M of MTN) { const x = tx(M.x), y = tz(M.z); if (!on(x, y)) continue; const s = 5 * k;
+      c.fillStyle = 'rgba(40,30,26,.85)'; c.beginPath(); c.moveTo(x, y - s * 1.3); c.lineTo(x + s, y + s * .7); c.lineTo(x - s, y + s * .7); c.closePath(); c.fill();
+      c.fillStyle = MTN_ST[M.st].s ? '#f2f6ff' : '#e8d8c0'; c.beginPath(); c.moveTo(x, y - s * 1.3); c.lineTo(x + s * .42, y - s * .45); c.lineTo(x - s * .42, y - s * .45); c.closePath(); c.fill();
+      if (vr <= 7000) lab(M.n + ' ' + Math.round(M.H) + 'm', x, y, '#f0e2c8', -s * 1.6); }
+    if (vr <= 5000) for (const Wf of MTN_WF) { const x = tx(Wf.x), y = tz(Wf.z); if (!on(x, y)) continue; mapPin(c, x, y, (Wf.big ? 5.5 : 4) * k, '#5ab8ff', '瀑', k); if (Wf.big && vr <= 3000) lab(Wf.n, x, y, '#bfe6ff', 14 * k); }
+    if (vr <= 3500) for (const L of LAKES) { if (!L.n || typeof fogSeen === 'function' && !fogSeen(L.x, L.z)) continue; const x = tx(L.x), y = tz(L.z); if (on(x, y)) lab(L.n, x, y, '#cfe8ff', 4 * k); }
+  } catch (e) { } })(drawExtraRadar);
+
+/* ---- far mountains (the chunks only reach ~120 m and the fog ~150 m): one coarse mesh per mountain, drawn with its own
+   haze instead of the fog. Beyond the camera's 600 m it is scaled toward the camera (a uniform scale about the eye keeps every
+   angle, so it looks the same, only "closer"); inside the square of loaded chunks it is cut away so the real ground shows.
+   The old fake purple cones round the horizon (a2_world `mountains`) are removed. ---- */
+try { for (const c of mountains.children.slice()) mountains.remove(c); } catch (e) { }
+const MLOD = { list: [], u: { uBox: { value: new THREE.Vector4(0, 0, 0, 0) }, uCam: { value: new THREE.Vector3() }, uFog: { value: new THREE.Color(.6, .5, .5) }, uFN: { value: 50 }, uFF: { value: 150 } } };
+function mlodBuild(M) { const N = 64, RR = MTN_REACH(M), st = 2 * RR / N, P = [], C = [], I = [], idx = [], gc = new THREE.Color(biomeOf(M.t).g), T = MTN_ST[M.st];
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const x = M.x - RR + i * st, z = M.z - RR + j * st, h = mtnOne(M, x, z); idx.push(h);
+    P.push(x, Math.max(0, h) - .4, z); const hk = Math.max(0, h) / M.H, g = mtnGrad(x, z).s, rock = Math.min(1, Math.max(0, (g - .3) / .55) * .9 + Math.max(0, hk - .25) * .7), bl = .85 + .3 * _vn(x / 20, z / 20);
+    let c = [0, 1, 2].map(k => (([gc.r, gc.g, gc.b][k]) * (1 - rock) + (T.r[k] + (T.t[k] - T.r[k]) * hk) * bl * rock));
+    if (T.s && hk > T.s) { const q = Math.min(1, (hk - T.s) / .14); c = c.map(v => v * (1 - q) + .93 * q); }
+    if (T.lava && hk > .82) c = [.85, .3, .1]; C.push(c[0], c[1], c[2]); }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1; if (Math.max(idx[a], idx[b], idx[c], idx[d]) < .6) continue; I.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setIndex(I); g.computeVertexNormals(); g.computeBoundingSphere();
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
+  mat.onBeforeCompile = sh => { Object.assign(sh.uniforms, MLOD.u);
+    sh.vertexShader = 'varying vec3 vML;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvML = position;');
+    sh.fragmentShader = 'varying vec3 vML;\nuniform vec4 uBox;\nuniform vec3 uCam;\nuniform vec3 uFog;\nuniform float uFN;\nuniform float uFF;\n' + sh.fragmentShader
+      .replace('void main() {', 'void main() {\nif (vML.x > uBox.x && vML.x < uBox.y && vML.z > uBox.z && vML.z < uBox.w) discard;')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uFog, min(0.74 + 0.12 * clamp((length(vML - uCam) - 600.0) / 6000.0, 0.0, 1.0), clamp((length(vML - uCam) - uFN) / (uFF - uFN), 0.0, 1.0)));'); };
+  mat.customProgramCacheKey = () => 'mlod2';
+  const m = new THREE.Mesh(g, mat); m.userData.keep = 1; m.userData.M = M; m.matrixAutoUpdate = true; scene.add(m); MLOD.list.push(m); return m; }
+petsTick = (o => function (dt) { o(dt);
+  try { const on = MTN_ON && !S.isl && !S.dun; if (!on) { for (const m of MLOD.list) m.visible = false; return; }
+    if (!MLOD.list.length) for (const M of MTN) mlodBuild(M);
+    const c = camera.position, cx = Math.floor(player.pos.x / CH), cz = Math.floor(player.pos.z / CH);
+    MLOD.u.uBox.value.set((cx - LOAD_R) * CH + 2, (cx + LOAD_R + 1) * CH - 2, (cz - LOAD_R) * CH + 2, (cz + LOAD_R + 1) * CH - 2); MLOD.u.uCam.value.copy(c);
+    if (scene.fog) { MLOD.u.uFog.value.copy(scene.fog.color); MLOD.u.uFN.value = scene.fog.near; MLOD.u.uFF.value = scene.fog.far; }
+    for (const m of MLOD.list) { const M = m.userData.M, D = Math.hypot(M.x - c.x, M.z - c.z), far = D + MTN_REACH(M); m.visible = D < 9500;
+      if (!m.visible) continue; const k = Math.min(1, 560 / far); m.scale.setScalar(k); m.position.set(c.x * (1 - k), c.y * (1 - k), c.z * (1 - k)); }
+  } catch (e) { } })(petsTick);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -34377,6 +34570,7 @@ function mtFill(t, end) { const N = MT.T + 1, cs = t.cs; if (!t.im) { try { t.cv
       if (w > 0 && !(cs > 6 && w < .9)) { const dk = clamp(w / 3, 0, 1); d[o] = MAPW.r - dk * 18; d[o + 1] = MAPW.g - dk * 26; d[o + 2] = MAPW.b - dk * 22; }
       else if (w > -.5 && !(cs > 6 && w < .9)) { d[o] = 168; d[o + 1] = 154; d[o + 2] = 118; }
       else { cc.setHex(biomeOf(tt).g); const R0 = cc.r * 300, G0 = cc.g * 300, B0 = cc.b * 300, gy = (R0 + G0 + B0) / 3; d[o] = Math.min(255, R0 * .84 + gy * .16); d[o + 1] = Math.min(255, G0 * .84 + gy * .16); d[o + 2] = Math.min(255, B0 * .84 + gy * .16); }
+      if (typeof mtnMapShade === 'function' && w <= -.5) mtnMapShade(x, z, cs, d, o);
       d[o + 3] = 245; }
     t.row++; if (mtNow() > end && t.row < N) return false; }
   /* darken the region borders, then copy the inner T×T cells to the tile's canvas */
@@ -34714,4 +34908,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796461399').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796463504').catch(()=>{});</script></body></html>
