@@ -36308,67 +36308,100 @@ try {
   WSK_SND.jian9q = { fire() { sfxNoise(.12, .08, 2600, { type: 'bandpass', f1: 2600, q: 2 }); }, hit() { sfxTone(1800, 1300, .3, .06, 'sine'); } };
   WSK_SND.jian9d = { fire() { sfxNoise(.2, .08, 3000, { type: 'bandpass', f1: 3200, q: 3 }); }, hit() { sfxTone(2000, 1500, .25, .05, 'sine'); } };
 } catch (e) { }
-/* ============ 龙的虚影 + 海神 2 (owner 6 Dec: 以龙为主题 — 长矛每一式都有龙的虚影，技能也是；穿九霄剑仙时装有联动，不穿也有；
-   飞盘飞的时候一条龙虚影追着敌人咬，咬了消失又出现，又追又咬直到结束；海神三叉戟的特效不满意) ============
-   gDragon(path, life, o): a see-through dragon (the 神龙破山 head shape from ksdHead + a tapering chain of glowing beads)
-     that follows path(s) (s 0..1 = where the head is); o.col colour, o.sc size, o.len body share of the path, o.bite (s at
-     which the jaw snaps → o.onBite). Many can fly at once; geometry is shared (keep), each dragon has its own materials.
-   九霄游龙枪: every spear move sends a dragon along its own line (thrust straight, sweeps round, 崩 spirals up, 点 small darts,
-     回马枪 circles you then strikes); the skill is a great dragon along the dash. With the 九霄剑仙 outfit: the dragons are
-     gold and a second jade dragon twins each one.
-   九霄剑轮: while the disc flies (and through the 千刃风暴 skill) a dragon appears at the disc, chases the nearest monster, bites
-     (.25× disc damage), vanishes, and comes again until the flight / skill ends.
-   海神三叉戟: water versions of the thrust (three water lances + spray), the throw (water trail, splashes), a real wave sheet and a
-     textured whirlpool with a water spout for 怒潮, proper little fish. */
-const GD = { tpl: null, seg: null };
-function gdInit() { if (GD.tpl) return GD.tpl; const g = new THREE.Group(), m = new THREE.MeshBasicMaterial();
-  try { ksdHead(g, { skin: m, silver: m, gold: m, white: m, hair: m, eyeM: m, list: [] }); } catch (e) { const c = new THREE.Mesh(new THREE.ConeGeometry(.35, 1.2, 6), m); c.rotation.x = Math.PI / 2; g.add(c); }
-  g.traverse(o => { if (o.geometry) o.geometry.userData.keep = 1; }); GD.tpl = g; GD.seg = new THREE.IcosahedronGeometry(.5, 1); GD.seg.userData.keep = 1;
-  GD.fin = new THREE.ConeGeometry(.16, .55, 4); GD.fin.userData.keep = 1; return g; }
-const gdMat = (c, o, add) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o || 0, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, side: THREE.DoubleSide });   /* normal blending: additive washed out to white on the bright grass */
-function gDragon(path, life, o) { if (typeof x9Run !== 'function') return; o = o || {}; gdInit();
-  const sc = o.sc || 1, n = o.n || 14, len = o.len == null ? .35 : o.len, col = o.col || 0x2ad8a0, G = new THREE.Group(), mat = gdMat(col), core = gdMat(0xffffff, 0, true), op = o.op || .72;
-  const head = GD.tpl.clone(); head.traverse(q => { if (q.isMesh) q.material = mat; }); const hw = new THREE.Group(); hw.add(head); head.scale.setScalar(sc * .75); G.add(hw);
-  const segs = []; for (let j = 0; j < n; j++) { const s = new THREE.Mesh(GD.seg, j % 4 === 1 ? core : mat); const r = sc * .34 * (1 - j / n * .8); s.scale.setScalar(r * 2); s.userData.r = r; G.add(s); segs.push(s);
-    if (j % 3 === 1 && j < n - 2) { const f = new THREE.Mesh(GD.fin, mat); f.scale.setScalar(sc * (1 - j / n * .7)); f.position.y = r * 1.4; s.add(f); s.userData.f = f; } }
-  let bit = false; const P = s => path(Math.max(0, Math.min(1, s))), v = new THREE.Vector3();
-  x9Run(G, life, k => { const s0 = k * (1 + len); const a = Math.min(1, k / .15), b = k > .75 ? (1 - k) / .25 : 1; mat.opacity = op * a * b; core.opacity = .9 * a * b;
-    const ph = P(s0); hw.position.set(ph[0], ph[1], ph[2]); const pn = P(s0 + .02), pp = P(s0 - .02); v.set(hw.position.x + (pn[0] - pp[0]), hw.position.y + (pn[1] - pp[1]), hw.position.z + (pn[2] - pp[2])); if (pn[0] !== pp[0] || pn[2] !== pp[2] || pn[1] !== pp[1]) hw.lookAt(v);
-    if (o.bite != null && k >= o.bite) { if (!bit) { bit = true; try { o.onBite && o.onBite(ph); } catch (e) { } } const u = Math.min(1, (k - o.bite) / .12); head.scale.setScalar(sc * .75 * (1 + .45 * Math.sin(u * Math.PI))); }
-    const T = performance.now() / 1000;
-    segs.forEach((m, j) => { const q = P(s0 - (j + 1) * len / n); m.position.set(q[0], q[1] + Math.sin(T * 9 - j * .7) * .04 * sc, q[2]); }); });
-  return G; }
-/* ---------------- 九霄游龙枪 ---------------- */
+/* ============ 白线龙 + 海神 2 (owner 6 Dec, round 2: the 3D dragon looked ugly — 「不用 3D，直接一条完全白线的龙」 like a Chinese
+   line drawing, more effects, colour follows the weapon; the 剑轮's dragon chases the DISC that circles you during the skill) ============
+   ldTex(mirror) draws ONE original line-art dragon on a canvas (S-shaped body with outline, belly plates, scale arcs, dorsal
+   spines, four clawed legs, a head with open jaw, antlers, flowing mane and long whiskers, a flame-swirl tail) in white on a
+   transparent background, plus a blurred glow copy. ldShow(...) puts it in the world as two camera-facing sprites (glow + lines)
+   tinted with the weapon / element colour, turned so the head points along the move on screen (mirrored texture when it goes
+   right, so the dragon is never upside down), then animates it (slide, sweep, spin, rise) and fades.
+   九霄游龙枪: every move shows its line dragon (+ sparks in the colour); the skill is a huge one along the dash; with the 九霄剑仙
+   outfit a gold dragon and a jade twin. 九霄剑轮: during 千刃风暴 a line dragon chases the circling disc, bites it (flash, a small
+   hit round the disc), vanishes and comes back to chase again until the skill ends. */
+const LD = { t: {}, W: 1024, H: 512 };
+function ldDraw(x, glow) { const W = LD.W, H = LD.H, P = t => { const k = Math.min(1, Math.max(0, t)); return [250 + k * 640, 250 + Math.sin(k * Math.PI * 2.2 + .3) * 120 * (1 - .3 * k)]; },
+    N = t => { const a = P(t - .004), b = P(t + .004), dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1; return [-dy / L, dx / L]; }, Wd = t => 34 * Math.pow(Math.max(0, 1 - t), .65) + 1.5;
+  x.strokeStyle = '#fff'; x.fillStyle = '#fff'; x.lineCap = 'round'; x.lineJoin = 'round'; if (glow) { x.shadowColor = '#fff'; x.shadowBlur = 26; }
+  const line = (pts, w) => { x.lineWidth = w * 2.3; x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(q[0], q[1]) : x.moveTo(q[0], q[1])); x.stroke(); };
+  // body outline (two edges)
+  for (const sd of [-1, 1]) { const pts = []; for (let i = 0; i <= 120; i++) { const t = .03 + i / 120 * .97, p = P(t), n = N(t), w = Wd(t) * sd; pts.push([p[0] + n[0] * w, p[1] + n[1] * w]); } line(pts, glow ? 6 : 3.2); }
+  if (!glow) {
+    // belly plates (lower half) and scale arcs (upper half)
+    for (let i = 0; i < 34; i++) { const t = .05 + i / 34 * .93, p = P(t), n = N(t), w = Wd(t); line([[p[0], p[1]], [p[0] + n[0] * w * .95, p[1] + n[1] * w * .95]], 1.4); }
+    for (let i = 0; i < 26; i++) { const t = .05 + i / 26 * .92, p = P(t), n = N(t), w = Wd(t); for (const f of [-.35, -.7]) { const cx = p[0] + n[0] * w * f, cy = p[1] + n[1] * w * f; x.lineWidth = 2.8; x.beginPath(); x.arc(cx, cy, w * .22, Math.atan2(n[1], n[0]) + .6, Math.atan2(n[1], n[0]) + 2.5); x.stroke(); } }
+    // dorsal spines along the upper edge
+    for (let i = 0; i < 26; i++) { const t = .06 + i / 26 * .88, p = P(t), n = N(t), w = Wd(t), b = [p[0] - n[0] * w, p[1] - n[1] * w], a = P(t - .012); line([b, [b[0] - n[0] * w * .55 + (a[0] - p[0]) * 2, b[1] - n[1] * w * .55 + (a[1] - p[1]) * 2], [P(t + .01)[0] - n[0] * w, P(t + .01)[1] - n[1] * w]], 1.6); }
+    // four legs: outlined limbs (upper + fore), elbow tuft, three curling talons
+    for (const [t, fw] of [[.12, 1], [.22, 1], [.6, -1], [.7, -1]]) { const p = P(t), n = N(t), w = Wd(t), b = [p[0] + n[0] * w * .9, p[1] + n[1] * w * .9], k = [b[0] + n[0] * 40 - 18 * fw, b[1] + n[1] * 40 + 4], f = [k[0] - 26 * fw, k[1] + 20];
+      for (const sd of [-1, 1]) { const o1 = [-(k[1] - b[1]), k[0] - b[0]], L1 = Math.hypot(o1[0], o1[1]) || 1, o2 = [-(f[1] - k[1]), f[0] - k[0]], L2 = Math.hypot(o2[0], o2[1]) || 1;
+        line([[b[0] + o1[0] / L1 * 6 * sd, b[1] + o1[1] / L1 * 6 * sd], [k[0] + o1[0] / L1 * 5 * sd, k[1] + o1[1] / L1 * 5 * sd], [f[0] + o2[0] / L2 * 3 * sd, f[1] + o2[1] / L2 * 3 * sd]], 2.2); }
+      for (let q = 0; q < 4; q++) line([[k[0], k[1]], [k[0] + 12 * fw + q * 3, k[1] - 6 + q * 4]], 1.2);
+      for (const a of [-.7, 0, .7]) { const ang = Math.atan2(f[1] - k[1], f[0] - k[0]) + a, c1 = [f[0] + Math.cos(ang) * 12, f[1] + Math.sin(ang) * 12]; line([f, c1, [c1[0] + Math.cos(ang + 1.1 * fw) * 9, c1[1] + Math.sin(ang + 1.1 * fw) * 9]], 2); } }
+    // flame-swirl tail: a fan of wavy flame tongues + curls
+    { const p = P(1); for (let k = -4; k <= 4; k++) { const pts = []; for (let i = 0; i <= 18; i++) { const u = i / 18; pts.push([p[0] - 4 + u * (90 + Math.abs(k) * 8), p[1] + k * 6 * (1 + u * 3) + Math.sin(u * 6 + k) * 9 * u]); } line(pts, k % 2 ? 1.4 : 2); }
+      x.lineWidth = 4.1; for (let k = 0; k < 4; k++) { x.beginPath(); x.arc(p[0] + 40 + k * 16, p[1] + (k % 2 ? 1 : -1) * (10 + k * 6), 8 - k, 0, 4.7); x.stroke(); } }
+  }
+  // head (facing left): snout, open jaw, teeth, eye, brow, antlers, mane, whiskers
+  const H0 = P(.03); const hx = H0[0] + 6, hy = H0[1]; x.save(); x.translate(hx, hy); x.scale(1.55, 1.55); x.translate(-hx, -hy);
+  line([[hx + 10, hy - 26], [hx - 30, hy - 30], [hx - 70, hy - 20], [hx - 92, hy - 12], [hx - 98, hy - 2], [hx - 86, hy + 4], [hx - 50, hy + 2], [hx - 20, hy + 6]], glow ? 6 : 3);
+  line([[hx - 20, hy + 6], [hx - 60, hy + 18], [hx - 84, hy + 30], [hx - 70, hy + 36], [hx - 30, hy + 32], [hx + 10, hy + 26]], glow ? 6 : 3);
+  if (!glow) { for (let i = 0; i < 5; i++) line([[hx - 80 + i * 12, hy + 3], [hx - 76 + i * 12, hy + 10]], 1.6); for (let i = 0; i < 4; i++) line([[hx - 74 + i * 12, hy + 26], [hx - 70 + i * 12, hy + 19]], 1.6);
+    x.lineWidth = 5.5; x.beginPath(); x.ellipse(hx - 36, hy - 16, 7, 3.5, -.25, 0, 6.28); x.stroke(); x.beginPath(); x.arc(hx - 36, hy - 16, 1.6, 0, 6.28); x.fill();
+    line([[hx - 52, hy - 22], [hx - 30, hy - 30], [hx - 10, hy - 26]], 2.2);
+    for (const k of [0, 1]) { const b = [hx - 8 + k * 14, hy - 30], tip = [hx + 44 + k * 26, hy - 96 + k * 12]; line([b, [b[0] + 18, b[1] - 34], tip], 3); line([[b[0] + 16, b[1] - 30], [b[0] + 2, b[1] - 58]], 2.2); line([[b[0] + 30, b[1] - 48], [b[0] + 40, b[1] - 70]], 2); }
+    for (let k = 0; k < 8; k++) { const pts = [], th = -.15 - k * .14, Lm = 48 + (k % 4) * 9; for (let i = 0; i <= 14; i++) { const u = i / 14; pts.push([hx - 2 + u * Lm * Math.cos(th) + u * u * 14, hy - 24 + u * Lm * Math.sin(th) + Math.sin(u * 6 + k) * 3.5 * u]); } line(pts, k % 3 ? 1.1 : 1.6); }   // flowing mane, fanning up and back
+    for (let k = 0; k < 3; k++) line([[hx - 4, hy + 16 + k * 5], [hx + 22 + k * 8, hy + 24 + k * 9], [hx + 10 + k * 6, hy + 14 + k * 5]], 1.6);   // cheek fins
+    x.lineWidth = 4.6; x.beginPath(); x.arc(hx - 90, hy - 16, 7, 1, 6); x.stroke();                                                      // curled nose
+    for (const sd of [-1, 1]) { const pts = []; for (let i = 0; i <= 24; i++) { const u = i / 24; pts.push([hx - 92 - u * 70 + Math.sin(u * 6) * 14, hy - 4 + sd * (u * 60 + Math.sin(u * 8) * 12)]); } line(pts, 1.8); }
+    // the flaming pearl in front
+    x.lineWidth = 5.1; x.beginPath(); x.arc(hx - 120, hy + 50, 12, 0, 6.28); x.stroke(); for (let k = 0; k < 7; k++) { const a = k / 7 * 6.28; line([[hx - 120 + Math.cos(a) * 15, hy + 50 + Math.sin(a) * 15], [hx - 120 + Math.cos(a + .4) * 26, hy + 50 + Math.sin(a + .4) * 26]], 1.3); } }
+  x.restore();
+}
+function ldTex(mir, glow) { const k = (mir ? 'm' : 'n') + (glow ? 'g' : ''); if (LD.t[k] !== undefined) return LD.t[k]; let t = null;
+  try { const c = document.createElement('canvas'); c.width = LD.W; c.height = LD.H; const x = c.getContext('2d'); if (x && x.beginPath) { if (mir) { x.translate(LD.W, 0); x.scale(-1, 1); } ldDraw(x, glow); t = new THREE.CanvasTexture(c); t.userData = { keep: 1 }; } } catch (e) { }
+  return (LD.t[k] = t); }
+const ldV = new THREE.Vector3(), ldV2 = new THREE.Vector3();
+function ldScreenAng(ax, ay, az, bx, by, bz) { try { ldV.set(ax, ay, az).project(camera); ldV2.set(bx, by, bz).project(camera); return Math.atan2(ldV2.y - ldV.y, (ldV2.x - ldV.x) * (innerWidth / innerHeight)); } catch (e) { return 0; } }
+/* one dragon: o = {x,y,z, ang (screen angle of the head, from ldScreenAng), len metres, col, life, mv(k, o) → {x,y,z,rot,s} optional extra motion} */
+function ldShow(o) { if (typeof x9Run !== 'function') return; const ang = o.ang || 0, T = ldTex(false), Tg = ldTex(false, true); if (!T) return;
+  const G = new THREE.Group(), len = o.len || 4, h = len * LD.H / LD.W;
+  const mk = (tex, c, op, add) => { const m = new THREE.SpriteMaterial({ map: tex, color: c, transparent: true, opacity: 0, depthWrite: false, depthTest: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending }); const s = new THREE.Sprite(m); s.scale.set(len, h, 1); s.userData.op = op; G.add(s); return s; };
+  const sg = mk(Tg, o.col || 0xffffff, .8, false), sl = mk(T, o.lc || 0xffffff, .95, false);
+  { const hm = new THREE.Mesh(new THREE.BoxGeometry(.01, .01, .01), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); G.add(hm); }   /* x9Run animates from a MESH's onBeforeRender — sprites alone never ticked */
+  x9Run(G, o.life || .5, k => { const a = Math.min(1, k / .15), b = k > .7 ? (1 - k) / .3 : 1, m = o.mv ? o.mv(k) : { x: o.x, y: o.y, z: o.z, rot: 0, s: 1 };
+    const A = (m.ang != null ? m.ang : ang) + (m.rot || 0), mir = Math.cos(A) > 0;   /* head along A on screen; mirrored texture when it points right so it is never upside down */
+    G.position.set(m.x, m.y, m.z); [sg, sl].forEach((sp, n) => { const tx = ldTex(mir, n === 0); if (sp.material.map !== tx) { sp.material.map = tx; sp.material.needsUpdate = true; }
+      sp.material.opacity = sp.userData.op * a * b; sp.material.rotation = mir ? A : A - Math.PI; sp.scale.set(len * (m.s || 1), h * (m.s || 1), 1); }); }); }
 const gdLink = () => { try { return typeof x9J === 'function' && x9J(); } catch (e) { return false; } };
-function gdSpear(i, col) { const [dx, dz] = aimDir(), f = Math.atan2(dx, dz), x = player.pos.x, z = player.pos.z, y = sk4Y() + 1.2, P = SPR_P[i], nx = -dz, nz = dx;
-  const at = (a, r, h) => [x + Math.sin(f + a) * r, y + (h || 0), z + Math.cos(f + a) * r];
-  const send = (c, sc, tw) => { const w = tw ? -1 : 1;
-    if (i === 0) gDragon(s => { const d = -1 + s * (P.rng + 2.5), side = Math.sin(s * Math.PI * 3) * .3 * w; return [x + dx * d + nx * side, y + Math.sin(s * Math.PI * 2) * .15, z + dz * d + nz * side]; }, .5, { col: c, sc: 1.1 * sc, len: .4 });
-    else if (i === 1 || i === 2) { const sd = i === 1 ? -1 : 1; gDragon(s => at(sd * (-.5 + s * 1.9), P.rng * (.75 + .1 * w), Math.sin(s * Math.PI) * .3), .5, { col: c, sc: 1.05 * sc, len: .45 }); }
-    else if (i === 3) gDragon(s => { const a = s * Math.PI * 3 * w, r = .6 * (1 - s * .5), b = at(0, P.rng * .8); return [b[0] + Math.cos(a) * r, y - .4 + s * 3.4, b[2] + Math.sin(a) * r]; }, .6, { col: c, sc: 1 * sc, len: .4 });
-    else if (i === 4) gDragon(s => { const d = .3 + s * (P.rng + .8), side = Math.sin(s * Math.PI * 4) * .15 * w; return [x + dx * d + nx * side, y + .1, z + dz * d + nz * side]; }, .3, { col: c, sc: .6 * sc, len: .45, n: 9 });
-    else if (i === 5) gDragon(s => { if (s < .65) { const a = f + Math.PI + s / .65 * Math.PI * 2 * w, r = 2.6; return [x + Math.sin(a) * r, y + .3 + s * .4, z + Math.cos(a) * r]; } const u = (s - .65) / .35, b = [x + Math.sin(f + Math.PI) * 2.6, z + Math.cos(f + Math.PI) * 2.6]; return [b[0] + (x + dx * (P.rng + 2) - b[0]) * u, y + .56 - u * .3, b[1] + (z + dz * (P.rng + 2) - b[1]) * u]; }, .8, { col: c, sc: 1.3 * sc, len: .3, n: 16 }); };
-  if (gdLink()) { send(0xffd27a, 1.15, false); send(0x2ad8a0, .7, true); } else send(col, 1, false); }
-sprTrail = (o => function (i) { const r = o.apply(this, arguments); try { if (sk4On('spear', 'jian9q')) gdSpear(i, SPR.col || 0x2ad8a0); } catch (e) { console.warn('gd spear', e); } return r; })(sprTrail);
+function gdSpear(i, col) { const [dx, dz] = aimDir(), x = player.pos.x, z = player.pos.z, y = sk4Y() + 1.3, P = SPR_P[i];
+  const fwd = (d, up) => [x + dx * d, y + (up || 0), z + dz * d];
+  const send = (c, lc, sc, tw) => { const a0 = ldScreenAng(x, y, z, x + dx, y, z + dz), L = (P.rng + 2.5) * sc * 1.25;
+    if (i === 0) ldShow({ ang: a0, len: L, col: c, lc, life: .5, mv: k => { const p = fwd(-.5 + k * 2.4 + L * .45); return { x: p[0], y: p[1], z: p[2], s: .9 + k * .2 }; } });
+    else if (i === 1 || i === 2) { const sd = i === 1 ? 1 : -1; ldShow({ ang: a0, len: L * .9, col: c, lc, life: .5, mv: k => { const p = fwd(P.rng * .55); return { x: p[0], y: p[1], z: p[2], rot: sd * (-.7 + k * 1.4) * (tw ? -1 : 1), s: 1 }; } }); }
+    else if (i === 3) { const au = ldScreenAng(x, y, z, x, y + 1, z); ldShow({ ang: au, len: L * .8, col: c, lc, life: .6, mv: k => { const p = fwd(P.rng * .8, -.3 + k * 2.4); return { x: p[0], y: p[1], z: p[2], rot: Math.sin(k * 6) * .15, s: .9 + k * .25 }; } }); }
+    else if (i === 4) ldShow({ ang: a0, len: L * .5, col: c, lc, life: .28, mv: k => { const p = fwd(.6 + k * 1.6 + L * .25); return { x: p[0], y: p[1] + (Math.random() - .5) * .1, z: p[2], s: 1 }; } });
+    else if (i === 5) ldShow({ ang: a0, len: L * 1.1, col: c, lc, life: .75, mv: k => { const p = fwd(k < .6 ? .2 : (k - .6) / .4 * 3 + .2); return { x: p[0], y: p[1], z: p[2], rot: k < .6 ? (tw ? -1 : 1) * k / .6 * Math.PI * 2 : 0, s: 1 + (k < .6 ? 0 : (k - .6) * .5) }; } });
+    try { const e = fwd(P.rng * .8); for (let n = 0; n < 6; n++) fxStreak(e[0], e[1], e[2], (Math.random() - .5) * 6, Math.random() * 3, (Math.random() - .5) * 6, n % 2 ? c : 0xffffff, .35, .04); } catch (er) { } };
+  if (gdLink()) { send(0xffd27a, 0xfff2c8, 1.15, false); send(0x2ad8a0, 0xe8fff4, .8, true); } else send(col, 0xffffff, 1, false); }
+sprTrail = (o => function (i) { const r = o.apply(this, arguments); try { if (sk4On('spear', 'jian9q')) gdSpear(i, SPR.col || 0x2ad8a0); } catch (e) { console.warn('ld spear', e); } return r; })(sprTrail);
 spearSkillFx = (o => function (sx, sz, ex, ez, dx, dz) { const r = o.apply(this, arguments);
-  try { if (sk4On('spear', 'jian9q')) { const y = sk4Y() + 1.3, L = Math.hypot(ex - sx, ez - sz) + 4, nx = -dz, nz = dx;
-      const one = (c, ph, sc) => gDragon(s => { const d = -2 + s * L, side = Math.sin(s * Math.PI * 4 + ph) * .9, up = s > .8 ? (s - .8) * 18 : Math.sin(s * Math.PI * 2 + ph) * .5; return [sx + dx * d + nx * side, y + up, sz + dz * d + nz * side]; }, 1.1, { col: c, sc, len: .35, n: 20 });
-      if (gdLink()) { one(0xffd27a, 0, 2.2); one(0x2ad8a0, Math.PI, 1.8); try { x9Stamp('龙', ex, sk4Y(), ez, 3); } catch (e) { } } else one(0x2ad8a0, 0, 2.2);
-      try { fxFlash(0x2ad8a0, .2, .35); } catch (e) { } } } catch (e) { console.warn('gd skill', e); } return r; })(spearSkillFx);
-/* ---------------- 九霄剑轮: a dragon that chases and bites while the disc flies ---------------- */
-const JDG = { cd: 0, busy: false };
-function jdgNear(x, z, R) { let b = null, bd = R; for (const q of zombies) { if (q.dead || q.mirror || (q.animal && !q.hostile && !(q.angry > 0))) continue; const d = Math.hypot(q.pos.x - x, q.pos.z - z); if (d < bd) { bd = d; b = q; } } return b; }
-function jdgSend(fx, fy, fz) { const tg = jdgNear(fx, fz, 10); if (!tg) return false; JDG.busy = true; const c = gdLink() ? 0xffd27a : 0x2ad8a0;
-  const sx = fx, sy = fy, sz = fz, mid = [(fx + tg.pos.x) / 2 + (Math.random() - .5) * 3, fy + 1.4, (fz + tg.pos.z) / 2 + (Math.random() - .5) * 3];
-  gDragon(s => { const tx = tg.dead ? mid[0] : tg.pos.x, tz = tg.dead ? mid[2] : tg.pos.z, ty = 1.1 * (tg.sc || 1) + sk4Y(), u = 1 - s;
-    return [u * u * sx + 2 * u * s * mid[0] + s * s * tx, u * u * sy + 2 * u * s * mid[1] + s * s * ty, u * u * sz + 2 * u * s * mid[2] + s * s * tz]; }, .62, { col: c, sc: .85, len: .4, n: 12, bite: .7,
-    onBite: p => { JDG.busy = false; if (tg.dead) return; try { const r = dmgRoll(tg, weaponDmg('disc') * .25); hurtZombie(tg, r.d, 0, 0); fxRing(tg.pos.x, tg.pos.z, .2, 1.4, .25, c, .9); burst(p[0], p[1], p[2], c, 10, 4); sfxTone(300, 120, .15, .08, 'sawtooth'); sfxNoise(.08, .1, 2500); } catch (e) { } } });
-  setTimeout(() => { JDG.busy = false; }, 700); return true; }
+  try { if (sk4On('spear', 'jian9q')) { const y = sk4Y() + 1.5, a0 = ldScreenAng(sx, y, sz, ex, y, ez), L = Math.hypot(ex - sx, ez - sz) + 3;
+      const one = (c, lc, sc, dl) => setTimeout(() => ldShow({ ang: a0, len: L * sc, col: c, lc, life: 1.1, mv: k => ({ x: sx + (ex - sx) * (.3 + k * .6), y: y + k * .8, z: sz + (ez - sz) * (.3 + k * .6), s: .9 + k * .25 }) }), dl);
+      if (gdLink()) { one(0xffd27a, 0xfff2c8, 1.1, 0); one(0x2ad8a0, 0xe8fff4, .85, 120); try { x9Stamp('龙', ex, sk4Y(), ez, 3); } catch (e) { } } else one(0x2ad8a0, 0xffffff, 1.1, 0);
+      try { fxFlash(0x9affe0, .2, .35); } catch (e) { } } } catch (e) { console.warn('ld skill', e); } return r; })(spearSkillFx);
+/* ---------------- 九霄剑轮: during 千刃风暴 a line dragon chases the disc circling you, bites it, vanishes, comes again ---------------- */
+const JDG = { cd: 0 };
 zSpecialTick = (o => function (dt) { o(dt);
-  try { if (sk4On('disc', 'jian9d') && !S.dead && (DSC.on || DSC.storm)) { JDG.cd -= dt;
-      const p = DSC.storm && DSC.storm.m ? DSC.storm.m.position : DSC.m ? DSC.m.position : null;
-      if (p && JDG.cd <= 0 && !JDG.busy) { if (jdgSend(p.x, p.y, p.z)) JDG.cd = .75; else JDG.cd = .2; }
-      if (p && Math.random() < dt * 30) burst(p.x, p.y, p.z, Math.random() < .5 ? 0x2ad8a0 : 0xffe08a, 1, 1.2); } else JDG.cd = .1; } catch (e) { } })(zSpecialTick);
+  try { const st = DSC.storm; if (st && st.m && sk4On('disc', 'jian9d') && !S.dead) { JDG.cd -= dt; const p = st.m.position;
+      if (Math.random() < dt * 30) burst(p.x, p.y, p.z, Math.random() < .5 ? 0x9affe0 : 0xffe08a, 1, 1.2);
+      if (JDG.cd <= 0) { JDG.cd = .8; const c = gdLink() ? 0xffd27a : 0x2ad8a0, px = player.pos.x, pz = player.pos.z, y = p.y, R = 2.6, life = .6;
+        // the dragon starts half a circle behind the disc and catches it at the end of its life (the disc turns 9 rad/s)
+        JDG.bit = false;
+        ldShow({ len: 3.2, col: c, life, mv: k => { const ah = st.a - (1 - k) * 2.2, ac = ah - .6, x = px + Math.cos(ac) * R, z = pz + Math.sin(ac) * R, hx = px + Math.cos(ah) * R, hz = pz + Math.sin(ah) * R;
+          if (k > .82 && !JDG.bit) { JDG.bit = true; try { fxRing(hx, hz, .2, 1.4, .25, c, .9, y - 1); burst(hx, y, hz, c, 12, 4); sfxTone(300, 120, .15, .08, 'sawtooth');
+              for (const q of zombies) { if (q.dead || q.mirror || (q.animal && !q.hostile)) continue; if (Math.hypot(q.pos.x - hx, q.pos.z - hz) < 1.8 + (q.r || .5)) { const r = dmgRoll(q, weaponDmg('disc') * .25); hurtZombie(q, r.d, 0, 0); } } } catch (e) { } }
+          return { x, y, z, ang: ldScreenAng(x, y, z, hx, y, hz), s: 1 }; } }); }
+} else JDG.cd = .1; } catch (e) { } })(zSpecialTick);
 /* ---------------- 海神三叉戟 2 ---------------- */
 const PS2 = { wave: null, swirl: null };
 function ps2Tex(kind) { if (PS2[kind]) return PS2[kind]; const c = document.createElement('canvas'), x = c.getContext('2d'); if (!x || !x.fillRect) return null;
@@ -36418,6 +36451,28 @@ psTick = (o => function (dt) {
       g.traverse(q => { q.frustumCulled = false; }); scene.add(g); PSD.amb = g; } } catch (e) { }
   o.apply(this, arguments);
   try { if (PSD.amb && PSD.amb.visible) { const T = performance.now() / 1000; PSD.amb.children.forEach((c, i) => { if (c.userData.tail) c.userData.tail.rotation.y = Math.sin(T * 14 + i) * .5; }); } } catch (e) { } })(psTick);
+
+/* ---------------- ripples: rings of water spreading one after another (海神 throw) ---------------- */
+const RIP = { g: null };
+function psRipple(x, z, r1, life, col, y) { if (typeof x9Run !== 'function') return; if (!RIP.g) { RIP.g = new THREE.RingGeometry(.88, 1, 40); RIP.g.rotateX(-Math.PI / 2); RIP.g.userData.keep = 1; }
+  const m = new THREE.Mesh(RIP.g, new THREE.MeshBasicMaterial({ color: col || 0xbff4ff, transparent: true, opacity: .8, depthWrite: false, side: THREE.DoubleSide })); m.position.set(x, (y == null ? sk4Y() : y) + .05, z);
+  x9Run(m, life || .8, k => { const s = .2 + k * (r1 || 2); m.scale.set(s, 1, s); m.material.opacity = .8 * (1 - k); }); }
+triFxFly = (o => function (F, dt) { const r = o.apply(this, arguments); if (!psOn()) return r; F.rp = (F.rp || 0) - dt;
+  if (F.rp <= 0) { F.rp = .07; psRipple(F.x, F.z, 1.8, .9, 0xbff4ff); psRipple(F.x, F.z, 1.1, .6, 0x5ad0f0); } return r; })(triFxFly);
+triFxHit = (o => function (x, y, z) { const r = o.apply(this, arguments); if (psOn()) for (let i = 0; i < 3; i++) setTimeout(() => psRipple(x, z, 1.4 + i * 1.1, .8, i % 2 ? 0x5ad0f0 : 0xdff8ff), i * 110); return r; })(triFxHit);
+/* ---------------- every trident: a nicer 怒潮 (owner: 普通三叉戟技能特效也得改，好看一点) ----------------
+   a 360° wave sheet with a foam crest rolls out to 6.5 m, three water spikes burst out of the ground at the prong angles and
+   turn, ripples spread under them, spray rains down. 海神三叉戟 keeps its own wave + whirlpool. */
+function triSkillFx() { let [dx, dz] = aimDir(); const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; const px = player.pos.x, pz = player.pos.z, y = sk4Y(), f = Math.atan2(dx, dz);
+  const G = new THREE.Group(), wm = ps2Mat('wave', .9), wave = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 56, 1, true), wm); G.add(wave); G.position.set(px, y, pz);
+  const spikes = []; for (let i = 0; i < 3; i++) { const a = f + (i - 1) * .6, c = new THREE.Mesh(new THREE.ConeGeometry(.45, 1, 10, 1, true), ps2Mat('wave', .9)); c.userData.a = a; G.add(c); spikes.push(c); }
+  x9Run(G, 1.1, k => { const r = 1 + k * 5.5, h = 1.8 * Math.sin(Math.min(1, k * 1.8) * Math.PI * .5) * (1 - k * .5); wave.scale.set(r, h, r); wave.position.y = h / 2 - .1; wm.opacity = .9 * (k > .65 ? (1 - k) / .35 : 1);
+    spikes.forEach((c, i) => { const u = Math.max(0, Math.min(1, (k - i * .06) / .3)), d = Math.min(1, k * 2) * 3.2, a = c.userData.a + k * .8; c.position.set(Math.sin(a) * d, u * 1.1, Math.cos(a) * d); c.scale.set(1, .1 + u * 2.6 * (1 - Math.max(0, k - .6) / .4), 1); c.rotation.y = k * 8; c.material.opacity = .9 * (k > .7 ? (1 - k) / .3 : 1);
+      if (Math.random() < .25 && u > .5) burst(px + c.position.x, y + 2.4 * u, pz + c.position.z, 0xdff8ff, 2, 4); }); });
+  for (let i = 0; i < 4; i++) setTimeout(() => psRipple(px, pz, 2 + i * 1.6, 1, i % 2 ? 0x5ad0f0 : 0xdff8ff, y), i * 130);
+  try { sfxNoise(.9, .18, 700, { type: 'lowpass' }); } catch (e) { } }
+wsCast = (o => function () { const id = S.wp, before = S.wsCd && S.wsCd[id]; o.apply(this, arguments);
+  try { if (id === 'trident' && !psOn() && S.wsCd[id] !== before) triSkillFx(); } catch (e) { console.warn('trident skill fx', e); } })(wsCast);
 /* ============ 工作台 2.0 (owner 6 Dec: 合成台的界面需要改，现在要滑来滑去根本不知道能干嘛，要一个一个看) ============
    One window like the 烹饪 2.0 page (reuses its ck2 classes): header with an anvil + 「!」, the two 合成位 always on top,
    category tabs 现在能做 / 子弹·医疗 / 合成材料 / 武器图纸 / 宠物装备 / 首领印记 / 修理 (counts; remembered), every recipe
@@ -37619,4 +37674,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796542455').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796544013').catch(()=>{});</script></body></html>
