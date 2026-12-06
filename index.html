@@ -1958,7 +1958,7 @@ function chunkPieces(cx, cz) { const k = cx + ',' + cz; let P = _pcC.get(k); if 
       if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(az, bz) < z0 || Math.min(az, bz) > z1) continue;
       if (rLifted(r, (ax + bx) / 2, (az + bz) / 2)) continue;
       if (typeof lmNear === 'function') { const Lm = lmNear((ax + bx) / 2, (az + bz) / 2, 1); if (Lm && Lm.type !== 'bridge') continue; } if (typeof vil3Road === 'function' && vil3Road((ax + bx) / 2, (az + bz) / 2)) continue;   /* roads end at a village's edge */   /* roads stop at a landmark instead of running through it */
-      P.push({ ax, az, bx, bz, w: r.w, R: r.R, road: r }); } }
+      P.push({ ax, az, bx, bz, w: r.w, R: r.R, road: r, q: q / 2 }); } }
   if (_pcC.size > 3000) _pcC.clear(); _pcC.set(k, P); return P; }
 // pieces touching a rectangle (kept under the old name)
 function segsIn(x0, z0, x1, z1) { const out = [], seen = new Set();
@@ -1969,6 +1969,22 @@ const segPt = (s, x, z) => { const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx *
 function nearestRoad(x, z, r) { let best = null; for (const s of segsIn(x - r, z - r, x + r, z + r)) { const p = segPt(s, x, z), d = Math.hypot(x - p[0], z - p[1]); if (!best || d < best.d) best = { d, s, px: p[0], pz: p[1] }; } return best; }
 // distance from (x,z) to the edge of the nearest road (negative = on the road)
 function roadDist(x, z) { const n = nearestRoad(x, z, 30); return n ? n.d - n.s.w / 2 : 99; }
+/* ARCHED BRIDGES (owner 7 Dec: 如果是桥我希望是拱桥): a road segment whose middle is over water is part of a bridge; consecutive
+   wet segments of one road make ONE arch from the first wet segment's start to the last one's end. rArch caches per road:
+   cumulative distance cd[] and the runs {s0, s1, H}. brDeck(run, s) = the deck's top-of-stone height at distance s. */
+function rArch(r) { if (r._ar) return r._ar; const p = r.pts, n = p.length / 2, cd = [0], runs = [], segRun = [];
+  for (let i = 1; i < n; i++) cd.push(cd[i - 1] + Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]));
+  let cur = null;
+  for (let k = 0; k < n - 1; k++) { const wet = waterAt((p[2 * k] + p[2 * k + 2]) / 2, (p[2 * k + 1] + p[2 * k + 3]) / 2) > -.25;
+    if (wet) { if (!cur) { cur = { s0: cd[k], s1: cd[k + 1] }; runs.push(cur); } else cur.s1 = cd[k + 1]; segRun[k] = cur; } else cur = null; }
+  for (const R of runs) { const S = R.s1 - R.s0; R.H = Math.max(.8, Math.min(2.4, .07 * S + .5)); }
+  return (r._ar = { cd, runs, segRun }); }
+const brDeck = (R, s) => .12 + R.H * Math.sin(Math.PI * clamp((s - R.s0) / (R.s1 - R.s0), 0, 1));
+function pieceBr(sg) { if (sg._br !== undefined) return sg._br; const A = rArch(sg.road), R = A.segRun[sg.q];
+  return (sg._br = R ? { R, s: A.cd[sg.q] } : null); }
+// height to stand on when (x,z) is on a bridge deck, else null
+function bridgeY(x, z) { try { const n = nearestRoad(x, z, 6); if (!n || n.d > n.s.w / 2 + .75) return null; const b = pieceBr(n.s); if (!b) return null;
+  const s = n.s; return brDeck(b.R, b.s + Math.hypot(n.px - s.ax, n.pz - s.az)) + .1; } catch (e) { return null; } }
 /* roadDistRaw: the same distance straight from the road shapes (roadsIn), WITHOUT chunkPieces. chunkPieces asks lmNear (roads stop
    at landmarks), and lmAt / hills / caves asked roadDist → chunkPieces → lmNear → lmAt … for every new cell: a teleport to a far
    village took ~9 s of this cascade (owner 29 Nov: 传送卡住). Placement checks use this one. */
@@ -2219,11 +2235,19 @@ function genChunk(cx, cz) {
   for (const sg of chunkPieces(cx, cz)) {
     const mx = (sg.ax + sg.bx) / 2, mz = (sg.az + sg.bz) / 2; if (mx < x0 || mx >= x0 + CH || mz < z0 || mz >= z0 + CH) continue;
     const dx = sg.bx - sg.ax, dz = sg.bz - sg.az, len = Math.hypot(dx, dz) || .01, ry = Math.atan2(dx, dz), y0 = .03 + sg.road.y, col = sg.R.c;
-    L.box(mx, y0, mz, sg.w, .06, len + Math.min(1.2, sg.w * .35), col, 0, ry, 0);
-    const wd = waterAt(mx, mz);
-    if (wd > -.25) {   // over a river or stream: a wooden bridge with rails
-      const bw = sg.w + 1.4, ox = dz / len * bw / 2, oz = -dx / len * bw / 2; L.box(mx, .3, mz, bw, .14, len + .1, 0x8a6440, 0, ry, 0);
-      for (const sd of [-1, 1]) { L.box(mx + sd * ox, .62, mz + sd * oz, .12, .1, len + .1, 0x5a3e28, 0, ry, 0); L.box(mx + sd * ox, .45, mz + sd * oz, .14, .5, .14, 0x4a3420, 0, ry, 0); } }
+    const wd = waterAt(mx, mz), brg = wd > -.25 ? pieceBr(sg) : null;
+    if (!brg) L.box(mx, y0, mz, sg.w, .06, len + Math.min(1.2, sg.w * .35), col, 0, ry, 0);
+    if (brg) {   // over water: a stone ARCH bridge (deck rises to the middle of the crossing; low parapets; the arch ring shows on its sides)
+      const Rn = brg.R, bw = sg.w + 1.4, ux = dx / len, uz = dz / len, nx = uz, nz = -ux, n = Math.max(2, Math.ceil(len / 1.5)), sl = len / n;
+      for (let i = 0; i < n; i++) { const sa = brg.s + i * sl, sb = sa + sl, ya = brDeck(Rn, sa), yb = brDeck(Rn, sb), ym = (ya + yb) / 2, rx = -Math.atan2(yb - ya, sl);
+        const cx2 = sg.ax + ux * (i + .5) * sl, cz2 = sg.az + uz * (i + .5) * sl, u = clamp(((sa + sb) / 2 - Rn.s0) / (Rn.s1 - Rn.s0), 0, 1);
+        L.box(cx2, ym - .1, cz2, bw, .2, sl + .06, 0x7f7466, rx, ry, 0);
+        const yi = Math.min(ym - .3, -.3 + (Rn.H + .1) * Math.sqrt(Math.sin(Math.PI * u)));   // underside of the arch ring
+        for (const sd of [-1, 1]) { const ex = cx2 + sd * nx * (bw / 2 - .2), ez = cz2 + sd * nz * (bw / 2 - .2);
+          L.box(cx2 + sd * nx * (bw / 2 - .12), ym + .27, cz2 + sd * nz * (bw / 2 - .12), .24, .5, sl + .06, 0x6e6458, rx, ry, 0);   // parapet
+          const hh = ym - .2 - yi; if (hh > .05) L.box(ex, yi + hh / 2, ez, .42, hh, sl + .06, 0x776d60, 0, ry, 0);   // spandrel wall
+          L.box(ex, yi - .06, ez, .5, .16, sl + .08, 0x5a5248, 0, ry, 0); } }   // darker arch ring
+      for (const sd of [-1, 1]) L.box(sg.ax + sd * nx * (bw / 2 - .12), brDeck(Rn, brg.s) + .4, sg.az + sd * nz * (bw / 2 - .12), .34, .72, .34, 0x62594e, 0, ry, 0); }   // parapet posts at every joint
     else if (sg.R.asp) { if (!sg.road.ring && (Math.round(mx * 7 + mz * 13) & 1)) L.box(mx, y0 + .045, mz, .22, .03, Math.min(2.6, len * .5), 0xc9a85a, 0, ry, 0); }   /* dashed centre line */
     else if (R() < .3) L.box(mx + rr(-sg.w / 3, sg.w / 3) * dz / len, y0 + .04, mz - rr(-sg.w / 3, sg.w / 3) * dx / len, rr(.3, .8), .05, rr(.3, .8), B.g2, 0, rr(0, 3), 0);
   }
@@ -31187,13 +31211,21 @@ function hillN(x, z) { const e = 1.5, dx = (hillH(x + e, z) - hillH(x - e, z)) /
 // a little lighter towards the top, a little darker on steep sides
 function hillCol(c, x, z, h) { const n = hillN(x, z), k = (.9 + .1 * n[1]) * (1 + Math.min(.12, h * .012)); return [c[0] * k, c[1] * k, c[2] * k]; }
 function hillGy() { try { if (S.isl || S.dun || S.boat || S.up) return 0; return hillH(player.pos.x, player.pos.z); } catch (e) { return 0; } }
+// standing on an arched bridge lifts you onto its deck
+hillGy = (o => function () { const h = o(); try { if (S.isl || S.dun || S.boat || S.up) return h; const b = bridgeY(player.pos.x, player.pos.z); if (b != null) return b; } catch (e) { } return h; })(hillGy);
 // everything that stands on the ground follows it
+/* owner 7 Dec (在湖上怪物也是踩在水上): this loop used to put everything at the hill height (0 in a lake), undoing the wading
+   depth b2_enemies / n_food had just set — monsters walked ON the water. gndY: on a bridge deck → its height; in water → sunk
+   by the depth × k (like the player, -min(depth,1.3)·k); else the hill. Swimming zombies keep the height z_zswim gives them. */
+function gndY(x, z, k, keep) { const h = hillH(x, z), wd = waterAt(x, z); if (!(wd > 0)) return h;
+  const by = typeof bridgeY === 'function' ? bridgeY(x, z) : null; if (by != null) return by;
+  return keep ? h - 1.05 : h - Math.min(wd, 1.3) * k; }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   if (!S.isl && !S.dun) try {
-    for (const z of zombies) { if (z.mirror || !z.pos) continue; z.pos.y = hillH(z.pos.x, z.pos.z); }
+    for (const z of zombies) { if (z.mirror || !z.pos || z.up) continue; z.pos.y = gndY(z.pos.x, z.pos.z, z.animal ? (SPEC[z.animal] && SPEC[z.animal].fly ? 0 : SPEC[z.animal] && SPEC[z.animal].water ? .7 : .45) : .5, z.swim); }
     for (const l of loot) l.m.position.y += hillH(l.m.position.x, l.m.position.z);
-    if (typeof PETS !== 'undefined') for (const [, P] of PETS) { const g = P.pos || (P.g && P.g.position); if (g) g.y = hillH(g.x, g.z); }
-    if (typeof COMPS !== 'undefined') for (const [, P] of COMPS) { const g = P.pos || (P.g && P.g.position) || (P.h && P.h.g && P.h.g.position); if (g) g.y = hillH(g.x, g.z); }
+    if (typeof PETS !== 'undefined') for (const [, P] of PETS) { const g = P.pos || (P.g && P.g.position); if (g) g.y = gndY(g.x, g.z, .45); }
+    if (typeof COMPS !== 'undefined') for (const [, P] of COMPS) { const g = P.pos || (P.g && P.g.position) || (P.h && P.h.g && P.h.g.position); if (g) g.y = gndY(g.x, g.z, .45); }
   } catch (e) { }
   return r; })(petsTick);
 
@@ -32968,7 +33000,7 @@ const zSwimIn = z => !S.isl && !S.dun && !z.boss && !z.idef && !z.pvp && !z.mirr
 function zSwimDepth(z) { try {
     if (S.dun) return 0;
     if (S.isl) { if (typeof islWaterLevel !== 'function') return 0; const l = islWaterLevel(z.pos.x, z.pos.z); return l == null ? 0 : l - swGround(z.pos.x, z.pos.z); }
-    return waterAt(z.pos.x, z.pos.z); } catch (e) { return 0; } }
+    const w = waterAt(z.pos.x, z.pos.z); return w > 0 && typeof bridgeY === 'function' && bridgeY(z.pos.x, z.pos.z) != null ? 0 : w; } catch (e) { return 0; } }
 function zSwimPose(z, t) { const h = z.h; if (!h) return; const ph = t * 5.5 + (z.face || 0) * 3;
   if (h.body) { h.body.rotation.x = (z.crawl ? 1.2 : 0) + .9; h.body.rotation.z = Math.sin(ph) * .12; }
   if (h.head) h.head.rotation.x = -.75;
@@ -38166,4 +38198,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796578595').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796579934').catch(()=>{});</script></body></html>
