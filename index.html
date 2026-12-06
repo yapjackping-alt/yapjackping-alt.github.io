@@ -34387,21 +34387,33 @@ function aimKnob(show, ox, oy) {
   k.style.display = show ? 'block' : 'none'; if (show) { k.style.transform = 'translate(' + ox + 'px,' + oy + 'px)'; k.classList.toggle('cx', AIM.cancel); k.classList.toggle('sn', AIM.sc); }
   b.classList.toggle('aimOn', !!show);
 }
+/* owner 6 Dec: 「改细，不要穿墙壁，可以的话改地上」 — the aim line is a thin strip laid ON the ground (follows hills, mountains, the island's
+   sculpted ground; a flat strip at your floor height when you stand upstairs) and stops where a wall / obstacle would stop the shot */
+const AIM_SEG = 48;
 function aimLine() {
   if (AIM.line) return AIM.line;
-  const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: .55, depthWrite: false, depthTest: false });
-  const bar = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m); bar.rotation.x = -Math.PI / 2; g.add(bar);
-  const end = new THREE.Mesh(new THREE.RingGeometry(.35, .55, 20), m); end.rotation.x = -Math.PI / 2; g.add(end);
+  const g = new THREE.Group(), m = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: .55, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((AIM_SEG + 1) * 2 * 3), 3));
+  const idx = []; for (let i = 0; i < AIM_SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } geo.setIndex(idx);
+  const bar = new THREE.Mesh(geo, m); bar.frustumCulled = false; g.add(bar);
+  const end = new THREE.Mesh(new THREE.RingGeometry(.16, .24, 20), m); end.rotation.x = -Math.PI / 2; g.add(end);
   g.userData = { bar, end, m }; g.visible = false; g.renderOrder = 5; scene.add(g); AIM.line = g; return g;
 }
+function aimGy(x, z, up) { if (up != null) return up; try { if (S.isl) return typeof terH === 'function' ? terH(x, z) : 0; if (S.dun) return 0; return typeof hillH === 'function' ? hillH(x, z) : 0; } catch (e) { return 0; } }
 function aimShowing() { return (AIM.on && !AIM.cancel) || (AIM.pc && aimPcDown() && !isMelee()); }
 function aimDrawLine() {
   const g = aimLine(); if (!aimShowing() || !aimOk()) { g.visible = false; return; }
-  const mel = isMelee(), L = mel ? Math.max(2, (curW().rng || 2.5) + .6) : Math.min(AIM.sc ? 60 : 40, rangeNow()), U = g.userData, [dx, dz] = aimDir();
-  g.visible = true; g.position.set(player.pos.x, (typeof fxPY === 'function' ? fxPY() : 0) + .12, player.pos.z); g.rotation.y = Math.atan2(dx, dz);
-  U.bar.scale.set(mel ? 1.1 : AIM.sc ? .3 : .22, L, 1); U.bar.position.set(0, 0, L / 2); U.end.position.set(0, .01, L); U.end.visible = !mel;
+  const mel = isMelee(), U = g.userData, [dx, dz] = aimDir(), px = player.pos.x, pz = player.pos.z;
+  let L = mel ? Math.max(2, (curW().rng || 2.5) + .6) : Math.min(AIM.sc ? 60 : 40, rangeNow());
+  if (!mel) try { const r = typeof upRayLen === 'function' && S.up ? upRayLen(px, pz, dx, dz, L, S.fl | 0) : rayLen(px, pz, dx, dz, L); if (r > .3 && r < L) L = r; } catch (e) { }
+  const py = typeof playerY === 'function' ? playerY() : null, up = py != null && py > .9 ? py : null;
+  const w = (mel ? .32 : AIM.sc ? .07 : .05), nx = dz * w, nz = -dx * w, P = U.bar.geometry.attributes.position, A = P.array;
+  for (let i = 0; i <= AIM_SEG; i++) { const t = L * i / AIM_SEG, x = px + dx * t, z = pz + dz * t, y = aimGy(x, z, up) + .07;
+    A[i * 6] = x + nx; A[i * 6 + 1] = y; A[i * 6 + 2] = z + nz; A[i * 6 + 3] = x - nx; A[i * 6 + 4] = y; A[i * 6 + 5] = z - nz; }
+  P.needsUpdate = true; g.visible = true; g.position.set(0, 0, 0); g.rotation.set(0, 0, 0);
+  const ex = px + dx * L, ez = pz + dz * L; U.end.position.set(ex, aimGy(ex, ez, up) + .08, ez); U.end.visible = !mel;
   const st = aimSteady(); U.m.color.setHex(mel ? 0xffb070 : AIM.sc ? (st ? 0xff4a3a : 0xff9a6a) : 0xffd27a);
-  U.m.opacity = AIM.sc && st ? .8 : .4 + Math.sin(aimNow() / 120) * .12;
+  U.m.opacity = AIM.sc && st ? .85 : .5 + Math.sin(aimNow() / 120) * .1;
 }
 // a shot that is almost on a monster bends onto it (≈ 5°): no lock-on, just forgiving
 function aimAssist(dx, dz) {
@@ -34474,7 +34486,7 @@ zSpecialTick = (o => function (dt) {
     if (!(AIM.pend > 0)) AIM.sc = false; }
   if (AIM.keep > 0) { AIM.keep -= dt; if (AIM.man && !(AIM.pend > 0)) player.face = Math.atan2(AIM.dx, AIM.dz); }
   // the scope slides the view forward along the line
-  { let want = AIM.sc && !AIM.cancel && aimOk() ? Math.min(AIM_CS, rangeNow() * .45) : 0; if (want) want *= aimFit(AIM.dx * want, AIM.dz * want); const k = Math.min(1, dt * (want ? 4 : 6));
+  { let want = AIM.sc && !AIM.cancel && aimOk() ? Math.min(AIM_CS, rangeNow() * .45) : 0; if (want) want *= aimFit(AIM.dx * want, AIM.dz * want); const k = want ? Math.min(1, dt * 14) : 1;   /* owner 6 Dec 瞬狙: the view slides out fast (≈ .15 s) and snaps straight back the moment the scope ends */
     AIM.cs.x += (AIM.dx * want - AIM.cs.x) * k; AIM.cs.z += (AIM.dz * want - AIM.cs.z) * k; AIM.zo += ((want ? AIM_ZO : 0) - AIM.zo) * k; }
   try { aimDrawLine(); } catch (e) { }
 })(zSpecialTick);
@@ -36450,4 +36462,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796526275').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796528598').catch(()=>{});</script></body></html>
