@@ -34579,8 +34579,8 @@ function aimGy(x, z, up) { if (up != null) return up; try { if (S.isl) return ty
 function aimShowing() { return (AIM.on && !AIM.cancel) || (AIM.pc && aimPcDown() && !isMelee()); }
 function aimDrawLine() {
   const g = aimLine(); if (!aimShowing() || !aimOk()) { g.visible = false; return; }
-  const mel = isMelee(), U = g.userData, [dx, dz] = aimDir(), px = player.pos.x, pz = player.pos.z;
-  let L = mel ? Math.max(2, (curW().rng || 2.5) + .6) : Math.min(AIM.sc ? 60 : 40, rangeNow());
+  const trl = typeof triAimLong === 'function' && triAimLong(), mel = isMelee() && !trl, U = g.userData, [dx, dz] = aimDir(), px = player.pos.x, pz = player.pos.z;   /* 三叉戟 held + dragged = a throw line */
+  let L = mel ? Math.max(2, (curW().rng || 2.5) + .6) : trl ? 14 : Math.min(AIM.sc ? 60 : 40, rangeNow());
   if (!mel) try { const r = typeof upRayLen === 'function' && S.up ? upRayLen(px, pz, dx, dz, L, S.fl | 0) : rayLen(px, pz, dx, dz, L); if (r > .3 && r < L) L = r; } catch (e) { }
   const py = typeof playerY === 'function' ? playerY() : null, up = py != null && py > .9 ? py : null;
   const w = (mel ? .32 : AIM.sc ? .07 : .05), nx = dz * w, nz = -dx * w, P = U.bar.geometry.attributes.position, A = P.array;
@@ -35991,6 +35991,58 @@ function hammerSkillFx(px, pz, dx, dz) {   // 震地 · 撼山
       [[q1, 0, 9], [q2, .08, 7], [q3, .18, 5]].forEach(([q, d, R]) => { const u = Math.max(0, Math.min(1, (t - d) / .6)); q.visible = u > 0 && u < 1; q.scale.setScalar(.5 + u * R); q.children[0].material.opacity = .85 * (1 - u); });
       slabs.forEach(s => { const u = Math.max(0, t - s.userData.d), up = u < .25 ? u / .25 : Math.max(0, 1 - (u - .25) / .6); s.visible = up > 0; s.position.y = gy - .3 + up * .55; s.rotation.x = up * .35 * Math.cos(s.userData.a); s.rotation.z = up * .35 * Math.sin(s.userData.a); }); } });
   try { WSFX.hammer.hit(); } catch (e) { } }
+/* ============ 三叉戟 · 刺 + 投掷 (owner 6 Dec: 每个三叉戟都是刺，按久了拖动就可以丢出去，特效要好看) ============
+   Every trident (not only a skin): a tap / hold = thrusts as before; press the fire button, DRAG and keep holding ≥ .35 s →
+   charging (no thrusts, a long aim line on the ground); let go → the trident is THROWN along the line: it flies 14 m
+   (stops at walls), pierces everything on the way (1.5× trident damage + the trident's slow), then flies back to your hand
+   (hits each monster once in all). You can't thrust until it is back. PC: right-click throws toward the mouse.
+   Thrust effect: three prong lances + a ring at the tip (teal); skins can replace the look through triFxThrust / triFxFly. */
+const TRT = { t0: 0, fly: null };
+const trtNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+try { const b = $('bFire'); if (b && b.addEventListener) { const mark = () => { TRT.t0 = trtNow(); }; b.addEventListener('pointerdown', mark, true); b.addEventListener('touchstart', mark, { passive: true, capture: true }); } } catch (e) { }
+function triAimLong() { return S.wp === 'trident' && !TRT.fly && AIM.on && !AIM.cancel && AIM.id != null && trtNow() - TRT.t0 > 350; }
+shoot = (o => function () { if (S.wp === 'trident' && (TRT.fly || triAimLong())) return; return o.apply(this, arguments); })(shoot);
+aimEnd = (o => function (fire) { const was = AIM.on && !AIM.cancel, long = triAimLong(), dx = AIM.dx, dz = AIM.dz; const r = o.apply(this, arguments);
+  try { if (fire && was && long && aimOk() && !S.dead) triThrow(dx, dz); } catch (e) { console.warn('trident throw', e); } return r; })(aimEnd);
+// PC: right-click on the game view throws toward the mouse
+try { window.addEventListener('contextmenu', e => { if (S.started && S.wp === 'trident' && e.target && e.target.tagName === 'CANVAS') { e.preventDefault();
+    try { if (typeof groundAt === 'function') { const p = groundAt(e.clientX, e.clientY); if (p) { const ex = p.x - player.pos.x, ez = p.z - player.pos.z, d = Math.hypot(ex, ez); if (d > .4) triThrow(ex / d, ez / d); } } } catch (er) { } } }, true); } catch (e) { }
+function triThrow(dx, dz) {
+  if (TRT.fly || S.dead || S.paused || S.wp !== 'trident' || wLv('trident') <= 0) return;
+  const PY = (typeof playerY === 'function' && playerY()) || 0, x = player.pos.x + dx * .6, z = player.pos.z + dz * .6, len = rayLen(x, z, dx, dz, 14);
+  let m; try { m = buildWeapon('trident', wTier(Math.max(1, wLv('trident')))); } catch (e) { m = new THREE.Group(); }
+  const h = new THREE.Group(); h.add(m); m.position.z = -.9; h.scale.setScalar(1.25); h.traverse(q => { q.frustumCulled = false; }); scene.add(h);
+  TRT.fly = { x, z, y: 1.35 + PY, dx, dz, d: 0, len: Math.max(2, len), st: 'out', hit: new Set(), t: 0, m: h, base: weaponDmg('trident') * 1.5 };
+  h.position.set(x, TRT.fly.y, z); h.rotation.y = Math.atan2(dx, dz); player.face = Math.atan2(dx, dz);
+  try { if (wpnModel) wpnModel.visible = false; } catch (e) { }
+  S.fireCd = Math.max(S.fireCd || 0, .5); S.idleT = 0; S.swingD = .3; S.swingT = .3;
+  try { WSFX.trident.fire(); sfxNoise(.3, .14, 1800, { type: 'bandpass', f1: 1500, q: 1.5 }); } catch (e) { }
+  try { triFxLaunch(x, TRT.fly.y, z, dx, dz); } catch (e) { } }
+function triCatch() { const F = TRT.fly; if (!F) return; scene.remove(F.m); TRT.fly = null; try { if (wpnModel) wpnModel.visible = true; } catch (e) { }
+  try { sfxTone(1200, 1700, .08, .06, 'triangle'); } catch (e) { } }
+function triTick(dt) { const F = TRT.fly; if (!F) return; F.t += dt;
+  if (S.wp !== 'trident' || S.dead) { triCatch(); return; }
+  const PY = (typeof playerY === 'function' && playerY()) || 0;
+  if (F.st === 'out') { const step = 26 * dt; F.x += F.dx * step; F.z += F.dz * step; F.d += step; if (F.d >= F.len || F.t > 1.2) { F.st = 'back'; try { triFxTurn(F.x, F.y, F.z); } catch (e) { } } }
+  else { const ex = player.pos.x - F.x, ez = player.pos.z - F.z, d = Math.hypot(ex, ez) || 1, sp = Math.min(44, 24 + F.t * 10) * dt; if (d < 1 || F.t > 4) { triCatch(); return; }
+    F.dx = ex / d; F.dz = ez / d; F.x += F.dx * Math.min(sp, d); F.z += F.dz * Math.min(sp, d); }
+  F.y += ((1.35 + PY) - F.y) * Math.min(1, dt * 6);
+  for (const zb of zombies) { if (zb.dead || F.hit.has(zb) || zb.mirror || (zb.animal && !zb.hostile && !(zb.angry > 0))) continue; if (Math.hypot(zb.pos.x - F.x, zb.pos.z - F.z) > (zb.r || .5) + .55) continue;
+    F.hit.add(zb); try { const r = dmgRoll(zb, F.base); WN.inT = 1; try { hurtZombie(zb, r.d, F.dx, F.dz); traitHit(zb, r.d, r.crit); } finally { WN.inT = 0; } WSFX.trident.hit(); triFxHit(zb.pos.x, 1.2 * (zb.sc || 1), zb.pos.z, F.dx, F.dz); } catch (e) { } }
+  F.m.position.set(F.x, F.y, F.z); F.m.rotation.y = Math.atan2(F.dx, F.dz);
+  try { triFxFly(F, dt); } catch (e) { } }
+zSpecialTick = (o => function (dt) { o(dt); try { triTick(dt); } catch (e) { console.warn('trident', e); } })(zSpecialTick);
+equip = (o => function () { const r = o.apply(this, arguments); try { if (S.wp !== 'trident' && TRT.fly) triCatch(); } catch (e) { } return r; })(equip);
+playerDie = (o => function () { try { if (TRT.fly) triCatch(); } catch (e) { } return o.apply(this, arguments); })(playerDie);
+/* ---- the look (plain trident: teal; z_sk4c.js makes 海神三叉戟 a water show) ---- */
+function triFxThrust(dx, dz, rng) { const x = player.pos.x, z = player.pos.z, y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.15, nx = -dz, nz = dx;
+  for (const s of [-1, 0, 1]) sprLance(x + dx * .5 + nx * s * .2, z + dz * .5 + nz * s * .2, dx, dz, rng * (s ? .9 : 1.02), s ? .07 : .1, y + (s ? 0 : .03), s ? 0x5ad8e0 : 0xd8fbff, .22);
+  const ex = x + dx * rng, ez = z + dz * rng; fxRing(ex, ez, .1, 1, .25, 0x7ae8f0, .8, y - .6); }
+function triFxLaunch(x, y, z, dx, dz) { fxRing(x, z, .2, 1.4, .3, 0x7ae8f0, .8, y - 1.1); burst(x, y, z, 0xbff4ff, 10, 4); }
+function triFxFly(F, dt) { if (Math.random() < dt * 40) burst(F.x - F.dx * .6, F.y, F.z - F.dz * .6, 0x7ae8f0, 1, 1.2); }
+function triFxTurn(x, y, z) { fxRing(x, z, .2, 1.6, .3, 0x7ae8f0, .8, y - 1.1); }
+function triFxHit(x, y, z, dx, dz) { burst(x, y, z, 0x9aeeff, 8, 4); fxRing(x, z, .1, 1.1, .25, 0x5ad8e0, .8); }
+swingLand = (o => function () { const r = o.apply(this, arguments); try { if (S.wp === 'trident') { const [dx, dz] = aimDir(); triFxThrust(dx, dz, WEAP.trident.rng); } } catch (e) { } return r; })(swingLand);
 /* ============ 新武器皮肤 (owner 6 Dec): 九霄长矛 jian9q · 九霄飞盘 jian9d (修仙 series), 雷神之锤 thor, 海神三叉戟 poseidon ============
    Models only in this part (sample sheet first, owner's modelling rule). Each builder REPLACES the base weapon (same hand / reach
    frame as a5c_wnew: z forward, hand at z 0). Outline breakers + glowing cores per the owner's skin feel. */
@@ -36256,6 +36308,116 @@ try {
   WSK_SND.jian9q = { fire() { sfxNoise(.12, .08, 2600, { type: 'bandpass', f1: 2600, q: 2 }); }, hit() { sfxTone(1800, 1300, .3, .06, 'sine'); } };
   WSK_SND.jian9d = { fire() { sfxNoise(.2, .08, 3000, { type: 'bandpass', f1: 3200, q: 3 }); }, hit() { sfxTone(2000, 1500, .25, .05, 'sine'); } };
 } catch (e) { }
+/* ============ 龙的虚影 + 海神 2 (owner 6 Dec: 以龙为主题 — 长矛每一式都有龙的虚影，技能也是；穿九霄剑仙时装有联动，不穿也有；
+   飞盘飞的时候一条龙虚影追着敌人咬，咬了消失又出现，又追又咬直到结束；海神三叉戟的特效不满意) ============
+   gDragon(path, life, o): a see-through dragon (the 神龙破山 head shape from ksdHead + a tapering chain of glowing beads)
+     that follows path(s) (s 0..1 = where the head is); o.col colour, o.sc size, o.len body share of the path, o.bite (s at
+     which the jaw snaps → o.onBite). Many can fly at once; geometry is shared (keep), each dragon has its own materials.
+   九霄游龙枪: every spear move sends a dragon along its own line (thrust straight, sweeps round, 崩 spirals up, 点 small darts,
+     回马枪 circles you then strikes); the skill is a great dragon along the dash. With the 九霄剑仙 outfit: the dragons are
+     gold and a second jade dragon twins each one.
+   九霄剑轮: while the disc flies (and through the 千刃风暴 skill) a dragon appears at the disc, chases the nearest monster, bites
+     (.25× disc damage), vanishes, and comes again until the flight / skill ends.
+   海神三叉戟: water versions of the thrust (three water lances + spray), the throw (water trail, splashes), a real wave sheet and a
+     textured whirlpool with a water spout for 怒潮, proper little fish. */
+const GD = { tpl: null, seg: null };
+function gdInit() { if (GD.tpl) return GD.tpl; const g = new THREE.Group(), m = new THREE.MeshBasicMaterial();
+  try { ksdHead(g, { skin: m, silver: m, gold: m, white: m, hair: m, eyeM: m, list: [] }); } catch (e) { const c = new THREE.Mesh(new THREE.ConeGeometry(.35, 1.2, 6), m); c.rotation.x = Math.PI / 2; g.add(c); }
+  g.traverse(o => { if (o.geometry) o.geometry.userData.keep = 1; }); GD.tpl = g; GD.seg = new THREE.IcosahedronGeometry(.5, 1); GD.seg.userData.keep = 1;
+  GD.fin = new THREE.ConeGeometry(.16, .55, 4); GD.fin.userData.keep = 1; return g; }
+const gdMat = (c, o, add) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o || 0, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, side: THREE.DoubleSide });   /* normal blending: additive washed out to white on the bright grass */
+function gDragon(path, life, o) { if (typeof x9Run !== 'function') return; o = o || {}; gdInit();
+  const sc = o.sc || 1, n = o.n || 14, len = o.len == null ? .35 : o.len, col = o.col || 0x2ad8a0, G = new THREE.Group(), mat = gdMat(col), core = gdMat(0xffffff, 0, true), op = o.op || .72;
+  const head = GD.tpl.clone(); head.traverse(q => { if (q.isMesh) q.material = mat; }); const hw = new THREE.Group(); hw.add(head); head.scale.setScalar(sc * .75); G.add(hw);
+  const segs = []; for (let j = 0; j < n; j++) { const s = new THREE.Mesh(GD.seg, j % 4 === 1 ? core : mat); const r = sc * .34 * (1 - j / n * .8); s.scale.setScalar(r * 2); s.userData.r = r; G.add(s); segs.push(s);
+    if (j % 3 === 1 && j < n - 2) { const f = new THREE.Mesh(GD.fin, mat); f.scale.setScalar(sc * (1 - j / n * .7)); f.position.y = r * 1.4; s.add(f); s.userData.f = f; } }
+  let bit = false; const P = s => path(Math.max(0, Math.min(1, s))), v = new THREE.Vector3();
+  x9Run(G, life, k => { const s0 = k * (1 + len); const a = Math.min(1, k / .15), b = k > .75 ? (1 - k) / .25 : 1; mat.opacity = op * a * b; core.opacity = .9 * a * b;
+    const ph = P(s0); hw.position.set(ph[0], ph[1], ph[2]); const pn = P(s0 + .02), pp = P(s0 - .02); v.set(hw.position.x + (pn[0] - pp[0]), hw.position.y + (pn[1] - pp[1]), hw.position.z + (pn[2] - pp[2])); if (pn[0] !== pp[0] || pn[2] !== pp[2] || pn[1] !== pp[1]) hw.lookAt(v);
+    if (o.bite != null && k >= o.bite) { if (!bit) { bit = true; try { o.onBite && o.onBite(ph); } catch (e) { } } const u = Math.min(1, (k - o.bite) / .12); head.scale.setScalar(sc * .75 * (1 + .45 * Math.sin(u * Math.PI))); }
+    const T = performance.now() / 1000;
+    segs.forEach((m, j) => { const q = P(s0 - (j + 1) * len / n); m.position.set(q[0], q[1] + Math.sin(T * 9 - j * .7) * .04 * sc, q[2]); }); });
+  return G; }
+/* ---------------- 九霄游龙枪 ---------------- */
+const gdLink = () => { try { return typeof x9J === 'function' && x9J(); } catch (e) { return false; } };
+function gdSpear(i, col) { const [dx, dz] = aimDir(), f = Math.atan2(dx, dz), x = player.pos.x, z = player.pos.z, y = sk4Y() + 1.2, P = SPR_P[i], nx = -dz, nz = dx;
+  const at = (a, r, h) => [x + Math.sin(f + a) * r, y + (h || 0), z + Math.cos(f + a) * r];
+  const send = (c, sc, tw) => { const w = tw ? -1 : 1;
+    if (i === 0) gDragon(s => { const d = -1 + s * (P.rng + 2.5), side = Math.sin(s * Math.PI * 3) * .3 * w; return [x + dx * d + nx * side, y + Math.sin(s * Math.PI * 2) * .15, z + dz * d + nz * side]; }, .5, { col: c, sc: 1.1 * sc, len: .4 });
+    else if (i === 1 || i === 2) { const sd = i === 1 ? -1 : 1; gDragon(s => at(sd * (-.5 + s * 1.9), P.rng * (.75 + .1 * w), Math.sin(s * Math.PI) * .3), .5, { col: c, sc: 1.05 * sc, len: .45 }); }
+    else if (i === 3) gDragon(s => { const a = s * Math.PI * 3 * w, r = .6 * (1 - s * .5), b = at(0, P.rng * .8); return [b[0] + Math.cos(a) * r, y - .4 + s * 3.4, b[2] + Math.sin(a) * r]; }, .6, { col: c, sc: 1 * sc, len: .4 });
+    else if (i === 4) gDragon(s => { const d = .3 + s * (P.rng + .8), side = Math.sin(s * Math.PI * 4) * .15 * w; return [x + dx * d + nx * side, y + .1, z + dz * d + nz * side]; }, .3, { col: c, sc: .6 * sc, len: .45, n: 9 });
+    else if (i === 5) gDragon(s => { if (s < .65) { const a = f + Math.PI + s / .65 * Math.PI * 2 * w, r = 2.6; return [x + Math.sin(a) * r, y + .3 + s * .4, z + Math.cos(a) * r]; } const u = (s - .65) / .35, b = [x + Math.sin(f + Math.PI) * 2.6, z + Math.cos(f + Math.PI) * 2.6]; return [b[0] + (x + dx * (P.rng + 2) - b[0]) * u, y + .56 - u * .3, b[1] + (z + dz * (P.rng + 2) - b[1]) * u]; }, .8, { col: c, sc: 1.3 * sc, len: .3, n: 16 }); };
+  if (gdLink()) { send(0xffd27a, 1.15, false); send(0x2ad8a0, .7, true); } else send(col, 1, false); }
+sprTrail = (o => function (i) { const r = o.apply(this, arguments); try { if (sk4On('spear', 'jian9q')) gdSpear(i, SPR.col || 0x2ad8a0); } catch (e) { console.warn('gd spear', e); } return r; })(sprTrail);
+spearSkillFx = (o => function (sx, sz, ex, ez, dx, dz) { const r = o.apply(this, arguments);
+  try { if (sk4On('spear', 'jian9q')) { const y = sk4Y() + 1.3, L = Math.hypot(ex - sx, ez - sz) + 4, nx = -dz, nz = dx;
+      const one = (c, ph, sc) => gDragon(s => { const d = -2 + s * L, side = Math.sin(s * Math.PI * 4 + ph) * .9, up = s > .8 ? (s - .8) * 18 : Math.sin(s * Math.PI * 2 + ph) * .5; return [sx + dx * d + nx * side, y + up, sz + dz * d + nz * side]; }, 1.1, { col: c, sc, len: .35, n: 20 });
+      if (gdLink()) { one(0xffd27a, 0, 2.2); one(0x2ad8a0, Math.PI, 1.8); try { x9Stamp('龙', ex, sk4Y(), ez, 3); } catch (e) { } } else one(0x2ad8a0, 0, 2.2);
+      try { fxFlash(0x2ad8a0, .2, .35); } catch (e) { } } } catch (e) { console.warn('gd skill', e); } return r; })(spearSkillFx);
+/* ---------------- 九霄剑轮: a dragon that chases and bites while the disc flies ---------------- */
+const JDG = { cd: 0, busy: false };
+function jdgNear(x, z, R) { let b = null, bd = R; for (const q of zombies) { if (q.dead || q.mirror || (q.animal && !q.hostile && !(q.angry > 0))) continue; const d = Math.hypot(q.pos.x - x, q.pos.z - z); if (d < bd) { bd = d; b = q; } } return b; }
+function jdgSend(fx, fy, fz) { const tg = jdgNear(fx, fz, 10); if (!tg) return false; JDG.busy = true; const c = gdLink() ? 0xffd27a : 0x2ad8a0;
+  const sx = fx, sy = fy, sz = fz, mid = [(fx + tg.pos.x) / 2 + (Math.random() - .5) * 3, fy + 1.4, (fz + tg.pos.z) / 2 + (Math.random() - .5) * 3];
+  gDragon(s => { const tx = tg.dead ? mid[0] : tg.pos.x, tz = tg.dead ? mid[2] : tg.pos.z, ty = 1.1 * (tg.sc || 1) + sk4Y(), u = 1 - s;
+    return [u * u * sx + 2 * u * s * mid[0] + s * s * tx, u * u * sy + 2 * u * s * mid[1] + s * s * ty, u * u * sz + 2 * u * s * mid[2] + s * s * tz]; }, .62, { col: c, sc: .85, len: .4, n: 12, bite: .7,
+    onBite: p => { JDG.busy = false; if (tg.dead) return; try { const r = dmgRoll(tg, weaponDmg('disc') * .25); hurtZombie(tg, r.d, 0, 0); fxRing(tg.pos.x, tg.pos.z, .2, 1.4, .25, c, .9); burst(p[0], p[1], p[2], c, 10, 4); sfxTone(300, 120, .15, .08, 'sawtooth'); sfxNoise(.08, .1, 2500); } catch (e) { } } });
+  setTimeout(() => { JDG.busy = false; }, 700); return true; }
+zSpecialTick = (o => function (dt) { o(dt);
+  try { if (sk4On('disc', 'jian9d') && !S.dead && (DSC.on || DSC.storm)) { JDG.cd -= dt;
+      const p = DSC.storm && DSC.storm.m ? DSC.storm.m.position : DSC.m ? DSC.m.position : null;
+      if (p && JDG.cd <= 0 && !JDG.busy) { if (jdgSend(p.x, p.y, p.z)) JDG.cd = .75; else JDG.cd = .2; }
+      if (p && Math.random() < dt * 30) burst(p.x, p.y, p.z, Math.random() < .5 ? 0x2ad8a0 : 0xffe08a, 1, 1.2); } else JDG.cd = .1; } catch (e) { } })(zSpecialTick);
+/* ---------------- 海神三叉戟 2 ---------------- */
+const PS2 = { wave: null, swirl: null };
+function ps2Tex(kind) { if (PS2[kind]) return PS2[kind]; const c = document.createElement('canvas'), x = c.getContext('2d'); if (!x || !x.fillRect) return null;
+  if (kind === 'wave') { c.width = 256; c.height = 128; const g = x.createLinearGradient(0, 0, 0, 128); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.08, 'rgba(255,255,255,.95)'); g.addColorStop(.22, 'rgba(190,240,255,.85)'); g.addColorStop(.5, 'rgba(60,180,220,.7)'); g.addColorStop(1, 'rgba(20,90,140,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 256, 128); x.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 40; i++) { x.fillStyle = 'rgba(0,0,0,' + (.15 + Math.random() * .3) + ')'; x.fillRect(Math.random() * 256, 40 + Math.random() * 88, 2 + Math.random() * 6, 20 + Math.random() * 40); }
+    x.globalCompositeOperation = 'source-over'; for (let i = 0; i < 60; i++) { x.fillStyle = 'rgba(255,255,255,' + (.4 + Math.random() * .5) + ')'; x.beginPath(); x.arc(Math.random() * 256, 4 + Math.random() * 22, 1 + Math.random() * 4, 0, 6.28); x.fill(); } }
+  else { c.width = c.height = 256; x.translate(128, 128); for (let arm = 0; arm < 4; arm++) { x.beginPath(); for (let t = 0; t <= 1; t += .02) { const a = arm * Math.PI / 2 + t * 5.5, r = 8 + t * 116; const px = Math.cos(a) * r, py = Math.sin(a) * r; t ? x.lineTo(px, py) : x.moveTo(px, py); }
+      x.strokeStyle = arm % 2 ? 'rgba(255,255,255,.75)' : 'rgba(120,220,250,.8)'; x.lineWidth = 10; x.lineCap = 'round'; x.stroke(); }
+    const rg = x.createRadialGradient(0, 0, 0, 0, 0, 128); rg.addColorStop(0, 'rgba(230,255,255,.9)'); rg.addColorStop(.4, 'rgba(60,170,220,.35)'); rg.addColorStop(1, 'rgba(20,80,140,0)'); x.fillStyle = rg; x.beginPath(); x.arc(0, 0, 128, 0, 6.28); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.userData = { keep: 1 }; PS2[kind] = t; return t; }
+const ps2Mat = (kind, op, add) => { const t = ps2Tex(kind); return new THREE.MeshBasicMaterial({ map: t, color: t ? 0xffffff : 0x5ad0f0, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending }); };
+psTide = function () { let [dx, dz] = aimDir(); const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; const px = player.pos.x, pz = player.pos.z, y = sk4Y(), f = Math.atan2(dx, dz);
+  PSD.wp = 2.5; PSD.wx = px + dx * 3.6; PSD.wz = pz + dz * 3.6; PSD.wt = 0;
+  // a wave sheet (foam crest on top) rolling out in a 150° front
+  const G = new THREE.Group(), wm = ps2Mat('wave', .95), wave = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 48, 1, true, f - 1.3, 2.6), wm); G.add(wave); G.position.set(px, y, pz);
+  x9Run(G, 1.1, k => { const r = 1.2 + k * 9, h = 2.6 * Math.sin(Math.min(1, k * 1.6) * Math.PI * .5) * (1 - k * .55); wave.scale.set(r, h, r); wave.position.y = h / 2 - .1; wm.opacity = .95 * (k > .7 ? (1 - k) / .3 : 1);
+    if (Math.random() < .5) { const a = f + (Math.random() - .5) * 2.4; burst(px + Math.sin(a) * r, y + h, pz + Math.cos(a) * r, 0xffffff, 2, 3); } });
+  // the whirlpool: a spinning swirl on the water + a funnel + a spout at the end
+  const W = new THREE.Group(), sw = ps2Mat('swirl', .9), fu = ps2Mat('swirl', .7, true), sp = ps2Mat('wave', .9);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(4, 40), sw); disc.rotation.x = -Math.PI / 2; disc.position.y = .06; W.add(disc);
+  const fun = new THREE.Mesh(new THREE.ConeGeometry(3, 1.8, 32, 1, true), fu); fun.rotation.x = Math.PI; fun.position.y = .9; W.add(fun);
+  const spout = new THREE.Mesh(new THREE.CylinderGeometry(.35, .7, 1, 20, 1, true), sp); spout.scale.y = .01; W.add(spout); W.position.set(PSD.wx, y, PSD.wz);
+  x9Run(W, 2.8, k => { disc.rotation.z = k * 16; fun.rotation.y = -k * 20; const a = Math.min(1, k / .12), b = k > .85 ? (1 - k) / .15 : 1; sw.opacity = .9 * a * b; fu.opacity = .7 * a * b; W.scale.set(a, 1, a);
+    const u = k > .72 ? Math.min(1, (k - .72) / .12) : 0; spout.scale.y = Math.max(.01, u * 5 * b); spout.position.y = spout.scale.y / 2; sp.opacity = .9 * b; spout.rotation.y = k * 30;
+    if (u > 0 && Math.random() < .6) burst(PSD.wx, y + spout.scale.y, PSD.wz, 0xdff8ff, 3, 5); });
+  try { fxFlash(0x3aa0d8, .25, .45); sfxNoise(1.2, .22, 500, { type: 'lowpass' }); sfxNoise(.8, .1, 1500, { type: 'bandpass', f1: 900, q: .6, delay: .4 }); } catch (e) { } };
+// water versions of the trident's thrust / throw for 海神三叉戟
+const psOn = () => sk4On('trident', 'poseidon');
+triFxThrust = (o => function (dx, dz, rng) { if (!psOn()) return o.apply(this, arguments); const x = player.pos.x, z = player.pos.z, y = sk4Y() + 1.15, nx = -dz, nz = dx, f = Math.atan2(dx, dz);
+  for (const s of [-1, 0, 1]) sprLance(x + dx * .5 + nx * s * .22, z + dz * .5 + nz * s * .22, dx, dz, rng * (s ? .95 : 1.1), s ? .1 : .16, y + (s ? 0 : .04), s ? 0x3ab8e8 : 0xe8fcff, .26);
+  sprArc(f, -.5, .5, rng * .85, rng * 1.15, y - .2, 0x6ad8ff, .3, .7); const ex = x + dx * rng, ez = z + dz * rng; burst(ex, y, ez, 0xdff8ff, 12, 5); fxRing(ex, ez, .1, 1.3, .3, 0x9aeeff, .8, y - .6); })(triFxThrust);
+triFxLaunch = (o => function (x, y, z, dx, dz) { if (!psOn()) return o.apply(this, arguments); fxRing(x, z, .3, 2.2, .4, 0x6ad8ff, .85, y - 1.1); burst(x, y, z, 0xdff8ff, 18, 6); try { sfxNoise(.4, .16, 1200, { type: 'bandpass', f1: 800, q: .7 }); } catch (e) { } })(triFxLaunch);
+triFxFly = (o => function (F, dt) { if (!psOn()) return o.apply(this, arguments); if (Math.random() < dt * 60) burst(F.x - F.dx * .8, F.y, F.z - F.dz * .8, Math.random() < .5 ? 0xdff8ff : 0x3ab8e8, 2, 1.6);
+  F.rt = (F.rt || 0) - dt; if (F.rt <= 0) { F.rt = .09; fxRing(F.x, F.z, .2, .9, .3, 0x6ad8ff, .6, F.y - 1.2); } })(triFxFly);
+triFxHit = (o => function (x, y, z) { if (!psOn()) return o.apply(this, arguments); psSplash(x, z); })(triFxHit);
+// proper little fish instead of balls
+psTick = (o => function (dt) {
+  try { if (!PSD.amb && psOn() && pm && pm.g && pm.g.visible) { const g = new THREE.Group(), cols = [[0x4ad8e8, 0xe8c060], [0xffb04a, 0xffffff], [0x6a9aff, 0xe8c060]];
+      for (let i = 0; i < 3; i++) { const f = new THREE.Group(), [c1, c2] = cols[i], bm = new THREE.MeshPhongMaterial({ color: c1, emissive: c1, emissiveIntensity: .25, shininess: 90, flatShading: true }), fm = new THREE.MeshPhongMaterial({ color: c2, emissive: c2, emissiveIntensity: .2, flatShading: true, side: THREE.DoubleSide });
+        const b = new THREE.Mesh(new THREE.OctahedronGeometry(.08), bm); b.scale.set(.55, .85, 1.6); f.add(b);
+        const tail = new THREE.Mesh(new THREE.ConeGeometry(.07, .12, 3), fm); tail.rotation.x = -Math.PI / 2; tail.scale.set(.25, 1, 1); tail.position.z = -.16; f.add(tail); f.userData.tail = tail;
+        const fin = new THREE.Mesh(new THREE.ConeGeometry(.03, .07, 3), fm); fin.position.y = .07; fin.scale.z = .3; f.add(fin);
+        for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.012, 4, 3), new THREE.MeshBasicMaterial({ color: 0x101010 })); e.position.set(s * .04, .02, .07); f.add(e); }
+        f.userData.k = 'f'; g.add(f); }
+      const dm = new THREE.MeshPhongMaterial({ color: 0xcff6ff, emissive: 0x3a9ac0, transparent: true, opacity: .55, shininess: 120 });
+      for (let i = 0; i < 6; i++) { const d = new THREE.Mesh(new THREE.IcosahedronGeometry(.03, 0), dm); d.userData.k = 'd'; g.add(d); }
+      g.traverse(q => { q.frustumCulled = false; }); scene.add(g); PSD.amb = g; } } catch (e) { }
+  o.apply(this, arguments);
+  try { if (PSD.amb && PSD.amb.visible) { const T = performance.now() / 1000; PSD.amb.children.forEach((c, i) => { if (c.userData.tail) c.userData.tail.rotation.y = Math.sin(T * 14 + i) * .5; }); } } catch (e) { } })(psTick);
 /* ============ 工作台 2.0 (owner 6 Dec: 合成台的界面需要改，现在要滑来滑去根本不知道能干嘛，要一个一个看) ============
    One window like the 烹饪 2.0 page (reuses its ck2 classes): header with an anvil + 「!」, the two 合成位 always on top,
    category tabs 现在能做 / 子弹·医疗 / 合成材料 / 武器图纸 / 宠物装备 / 首领印记 / 修理 (counts; remembered), every recipe
@@ -37457,4 +37619,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796540369').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796542455').catch(()=>{});</script></body></html>
