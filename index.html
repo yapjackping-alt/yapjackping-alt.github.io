@@ -34424,20 +34424,24 @@ function aimAssist(dx, dz) {
 }
 function aimEnd(fire) {
   const was = AIM.on && !AIM.cancel, snp = aimSnp(); AIM.id = null; AIM.on = false; AIM.cancel = false; aimKnob(false);
-  if (snp && fire && aimOk() && !(AIM.sc && !was)) { AIM.pend = .45; AIM.man = was; if (was) { AIM.keep = .25; player.face = Math.atan2(AIM.dx, AIM.dz); } }
-  if (!(AIM.pend > 0)) AIM.sc = false;
+  /* owner 6 Dec (瞬狙 too fast = no shot + the view hung): a release while the bolt is still cycling used to wait only .45 s with
+     the scope still out, then drop the shot. Now the shot waits for the cooldown (≤ 1.6 s), the scope / camera / slow walk end at
+     once, and the shot keeps the direction + steadiness it had at the release (AIM.pst). */
+  if (snp && fire && aimOk() && !(AIM.sc && !was)) { const cd = Math.max(0, S.fireCd || 0); AIM.pst = !!(AIM.sc && aimSteady());
+    AIM.pend = cd < 1.6 ? Math.max(.45, cd + .2) : .45; AIM.man = was; if (was) { AIM.keep = AIM.pend + .1; player.face = Math.atan2(AIM.dx, AIM.dz); } }
+  AIM.sc = false;
   if (AIM.line) AIM.line.visible = false;
 }
 // guns never pick a target by themselves any more; melee keeps it unless you drag
 findTarget = (o => function () { if (!isMelee() || AIM.on || AIM.keep > 0) return null; return o(); })(findTarget);
 aimDir = (o => function () {
   if (typeof fpOn === 'function' && fpOn()) return o();
-  if ((AIM.on && !AIM.cancel) || AIM.keep > 0 || (AIM.pc && aimPcDown() && !isMelee())) return AIM.sc && aimSteady() ? [AIM.dx, AIM.dz] : aimAssist(AIM.dx, AIM.dz);
+  if ((AIM.on && !AIM.cancel) || AIM.keep > 0 || (AIM.pc && aimPcDown() && !isMelee())) return (AIM.sc && aimSteady()) || (AIM.go && AIM.pst) ? [AIM.dx, AIM.dz] : aimAssist(AIM.dx, AIM.dz);
   if (!isMelee()) return aimAssist(Math.sin(player.face), Math.cos(player.face));
   return o();
 })(aimDir);
 // scoped + steady: the sniper shot goes exactly down the line (spread cancelled); a little wobbly before that
-if (typeof snpSpread === 'function') snpSpread = (o => function (W) { if (AIM.sc && W === WEAP.sniper) return aimSteady() ? -(W.spr || 0) - .01 : -(W.spr || 0) * .4; return o(W); })(snpSpread);
+if (typeof snpSpread === 'function') snpSpread = (o => function (W) { if ((AIM.sc || (AIM.go && AIM.man)) && W === WEAP.sniper) return (AIM.sc ? aimSteady() : AIM.pst) ? -(W.spr || 0) - .01 : -(W.spr || 0) * .4; return o(W); })(snpSpread);
 swimMul = (o => function () { const v = o.apply(this, arguments); return AIM.sc ? v * .5 : v; })(swimMul);
 try { const b = $('bFire'); if (b && b.addEventListener) {
   b.addEventListener('pointerdown', e => { if (AIM.id != null) return; AIM.id = e.pointerId; AIM.sx = e.clientX; AIM.sy = e.clientY; AIM.on = false; AIM.cancel = false;
@@ -34477,13 +34481,13 @@ zSpecialTick = (o => function (dt) {
   const pcOn = aimPcDown() && !isMelee() && aimOk();
   if (pcOn) { AIM.pc = true; aimMouse();
     if (aimSnp()) { keys.Space = false; if (!AIM.sc) { AIM.sc = true; AIM.st0 = aimNow(); } } }
-  else if (AIM.pc) { AIM.pc = false; if (AIM.sc && !AIM.on && aimSnp() && aimOk()) { AIM.pend = .45; AIM.man = true; AIM.keep = .25; } else if (!(AIM.pend > 0)) AIM.sc = false; }
+  else if (AIM.pc) { AIM.pc = false; if (AIM.sc && !AIM.on && aimSnp() && aimOk()) { const cd = Math.max(0, S.fireCd || 0); AIM.pst = aimSteady(); AIM.pend = cd < 1.6 ? Math.max(.45, cd + .2) : .45; AIM.man = true; AIM.keep = AIM.pend + .1; } AIM.sc = false; }
   if (AIM.on || pcOn) { if (!aimOk()) { aimEnd(false); AIM.sc = false; } else {
     if (aimSnp()) input.fire = false;
     if (!AIM.cancel) player.face = Math.atan2(AIM.dx, AIM.dz); } }
   if (AIM.pend > 0) { AIM.pend -= dt; if (S.dead) AIM.pend = 0;
     else if ((S.fireCd || 0) <= 0 && !(S.reload > 0)) { AIM.pend = 0; if (AIM.man) AIM.keep = Math.max(AIM.keep, .15); AIM.go = true; try { shoot(); } catch (e) { } AIM.go = false; }
-    if (!(AIM.pend > 0)) AIM.sc = false; }
+    if (!(AIM.pend > 0)) { AIM.sc = false; AIM.pst = false; } }
   if (AIM.keep > 0) { AIM.keep -= dt; if (AIM.man && !(AIM.pend > 0)) player.face = Math.atan2(AIM.dx, AIM.dz); }
   // the scope slides the view forward along the line
   { let want = AIM.sc && !AIM.cancel && aimOk() ? Math.min(AIM_CS, rangeNow() * .45) : 0; if (want) want *= aimFit(AIM.dx * want, AIM.dz * want); const k = want ? Math.min(1, dt * 14) : 1;   /* owner 6 Dec 瞬狙: the view slides out fast (≈ .15 s) and snaps straight back the moment the scope ends */
@@ -36462,4 +36466,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796528598').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796529940').catch(()=>{});</script></body></html>
