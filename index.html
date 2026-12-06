@@ -21186,7 +21186,7 @@ function abySettle(r) {
 
 /* ---- the tracker while inside, and the card list ---- */
 dunTrk = (o => function () { if (!(S.dun && DUN.id === ABY_ID)) return o(); const e = $('dunObj'); if (!e) return; e.style.display = '';
-  const n = Object.keys(ABY.cards).length, h = '<b>' + T2('无尽深渊 · 第 ', 'Abyss · floor ') + ABY.floor + T2(' 层', '') + '</b><span>▸ ' + (ABY.state === 'fight' ? T2('还剩 ', 'Left: ') + (ABY.spawnLeft + abyAlive()) + (ABY.floor % 5 === 0 ? T2(' · 首领层', ' · boss') : '') : T2('选卡', 'Pick a card')) + '</span><small class="dunsub">' + wName(ABY.wp) + ' · ' + abyCoinIc(13) + ' ' + (ABY.ac | 0) + ' · ' + T2('卡 ', 'cards ') + ABY.picks.length + (ABY.shield > 0 ? T2(' · 护盾 ', ' · shield ') + ABY.shield : '') + (ABY.revive ? T2(' · 可复活', ' · revive') : '') + T2('', ' · tap for deck') + '</small>';
+  const n = Object.keys(ABY.cards).length, h = '<b>' + T2('无尽深渊 · 第 ', 'Abyss · floor ') + ABY.floor + T2(' 层', '') + '</b><span>▸ ' + (ABY.state === 'fight' ? T2('还剩 ', 'Left: ') + (ABY.spawnLeft + abyAlive()) + (ABY.floor % 5 === 0 ? T2(' · 首领层', ' · boss') : '') : T2('选卡', 'Pick a card')) + '</span><small class="dunsub">' + wName(ABY.wp) + ' · ' + abyCoinIc(13) + ' ' + (ABY.ac | 0) + ' · ' + T2('卡 ', 'cards ') + ABY.picks.length + (ABY.shield > 0 ? T2(' · 护盾 ', ' · shield ') + Math.ceil(ABY.shield) : '') + (ABY.revive ? T2(' · 可复活', ' · revive') : '') + T2('', ' · tap for deck') + '</small>';
   if (e.innerHTML !== h) e.innerHTML = h; })(dunTrk);
 dunGuide = (o => function () { if (!(S.dun && DUN.id === ABY_ID)) return o(); let m = $('abyDeckM'); if (m) { m.remove(); return; } m = document.createElement('div'); m.id = 'abyDeckM'; m.className = 'abym';
   const rows = Object.keys(ABY.cards).map(id => { const c = ABYC[id], qs = ABY.cards[id]; return '<div class="abyrow" style="--qc:' + ABY_Q[Math.max(...qs)][1] + '">' + abyIcon(c, 30) + '<b>' + c.n + ' ×' + qs.length + '</b>' + (c.t ? '<i class="abyt" style="--tc:' + ABY_TAG[c.t] + '">' + c.t + '</i>' : '') + '<small>' + abyDesc(c, Math.max(...qs)) + '</small></div>'; }).join('');
@@ -32274,7 +32274,8 @@ function pzShow(z) { const fg = z.pzFg; if (!fg) return; const imm = z.pzI > 0 &
   const on = !z.dead && k > .005; fg.visible = z.pzBg.visible = on; if (!on) return; fg.material = imm ? PZG : PZM;
   const w = Math.max(.002, k); fg.scale.x = w; if (fg.center && fg.center.set) fg.center.set(.5 / w, .5); }
 hurtZombie = (o => function (z, dmg, dx, dz) { const ok = pzOk(z), hp0 = ok ? z.hp : 0; const r = o.apply(this, arguments);
-  try { if (!ok || z.dead || z.stg > 0) return r; const took = Math.max(0, hp0 - z.hp) || 0; if (!took) return r; z.pzT = 0; if (z.pzI > 0) return r;
+  try { if (!ok || z.dead || z.stg > 0) return r; if (typeof ABY !== 'undefined' && ABY.on && ABY.fx) return r;   /* abyss card effects don't fill the bar (owner 6 Dec: monsters knelt all the time) */
+ const took = Math.max(0, hp0 - z.hp) || 0; if (!took) return r; z.pzT = 0; if (z.pzI > 0) return r;
     let m = pzMul(); try { if (curW().id === 'shotgun' && Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) < 6) m = 1.2; } catch (e) { }
     z.pz = (z.pz || 0) + took * m; pzBar(z); if (z.pz >= pzMax(z)) pzStart(z); } catch (e) { console.warn('poise', e); }
   return r; })(hurtZombie);
@@ -36636,6 +36637,226 @@ swingLand = (o => function () { try { if (abyOn()) abyDrinkSec(); } catch (e) { 
 rktBoom = abyPOn(rktBoom); dscHitZ = abyPOn(dscHitZ);
 try { triTick = abyPOn(triTick); } catch (e) { }
 shoot = (o => function () { try { if (abyOn() && (S.wp === 'rocket' || S.wp === 'disc')) { if (abyFist()) { abyPunch(); return; } if (S.wp === 'rocket' && S.fireCd <= 0 && S.mag > 0 && S.reload <= 0) ABY.shots++; } } catch (e) { } return o.apply(this, arguments); })(shoot);
+/* ============ 深渊 · 每张卡都有特效 (owner 6 Dec: 所有的卡牌都做特效出来) ============
+   Every abyss card now SHOWS when it works: a themed effect where it happens (on the monster, on you, on the ground)
+   plus, at most once every few seconds per card, its name floating up in its tag colour — so you can see which card did what.
+   Visual only: no damage, no timing changes. Triggers are read from the same conditions the card code uses (hurtZombie /
+   abyFx / killZombie / takeDamage / shoot / swingLand / startReload / wsCast / the abyss tick). New weapons' alias cards
+   (z_abynew.js) show their own name and use the effect of the card they copy.
+   Also here: 深渊怪一直跪着 (owner 6 Dec) — see the poise part at the end. */
+const ACX = { lab: {}, labT: 0, tex: {}, sp: {}, ctx: '', last: {}, sh: null, moveT: 0, fl: {} };
+const acNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+function acHex(s) { return typeof s === 'number' ? s : parseInt(String(s || '#ffffff').slice(1), 16); }
+// the card the player actually holds for a base effect (an alias of the new weapons shows its own name)
+function acCard(id) { const C = ABY.cards || {}; for (const c of ABY_C) if (c.al === id && (C[c.id] || []).length) return c; return ABYC[id]; }
+function acCol(id) { const c = ABYC[id]; return acHex(ACOL[id] || (c && c.t && ABY_TAG[c.t]) || '#7ae8f0'); }
+// cached name tags (one canvas per card, reused)
+function acTex(c) { if (ACX.tex[c.id]) return ACX.tex[c.id]; let t = null; try { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const g = cv.getContext('2d');
+    if (g) { g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 7; g.strokeStyle = 'rgba(15,8,2,.9)'; g.strokeText(c.n, 128, 34);
+      g.fillStyle = (c.t && ABY_TAG[c.t]) || '#ffe7a0'; g.fillText(c.n, 128, 34); t = new THREE.CanvasTexture(cv); t.userData = { keep: 1 }; } } catch (e) { } return ACX.tex[c.id] = t; }
+function acLabel(id, x, y, z) { const now = acNow(), c = acCard(id); if (!c || now - (ACX.lab[c.id] || 0) < 3200 || now - ACX.labT < 380) return; const tx = acTex(c); if (!tx) return;
+  ACX.lab[c.id] = now; ACX.labT = now; const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthWrite: false, depthTest: false })); sp.renderOrder = 12;
+  sp.position.set(x, y, z); scene.add(sp); const t0 = now; const tick = () => { const k = (acNow() - t0) / 1200; if (k >= 1 || !abyOn()) { scene.remove(sp); sp.material.dispose(); return; }
+    const s = k < .15 ? .6 + k / .15 * .4 : 1; sp.scale.set(1.45 * s, .36 * s, 1); sp.position.y = y + k * .8; sp.material.opacity = k < .7 ? 1 : (1 - k) / .3; requestAnimationFrame(tick); }; tick(); }
+// throttle the effect itself (busy guns would spawn it every bullet)
+function acGo(id, gap) { const now = acNow(); if (now - (ACX.last[id] || 0) < (gap == null ? 120 : gap)) return false; ACX.last[id] = now; return true; }
+function acY(z) { return 1.2 * ((z && z.sc) || 1); }
+function acPY() { return (typeof fxPY === 'function' ? fxPY() : 0); }
+
+/* ---- effect pieces (built on fxPiece: shared pool, at most ~70 at once) ---- */
+const AE = {
+  vring(x, y, z, c, s, life) { const G = fxGeo(); fxPiece(G.ring, c, x, y, z, life || .4, (k, m) => { faceCam(m); m.scale.setScalar((s || 1) * (1 + k * 4)); m.material.opacity = .9 * (1 - k); }); },
+  ring(x, z, c, r, y, life) { try { fxRing(x, z, .2, r || 2, life || .45, c, .85, y == null ? acPY() + .08 : y); } catch (e) { } },
+  flash(x, y, z, c, s) { const G = fxGeo(); fxPiece(G.ico, c, x, y, z, .25, (k, m) => { m.scale.setScalar((s || 1) * (.7 + k * 2.4)); m.material.opacity = .85 * (1 - k); }); },
+  shards(x, y, z, c, n, sp) { for (let i = 0; i < (n || 6); i++) { const a = Math.random() * 6.283, u = .4 + Math.random() * .9, v = sp || 5; fxStreak(x, y, z, Math.cos(a) * v * u, (Math.random() * .8 + .2) * v * .7, Math.sin(a) * v * u, c, .35 + Math.random() * .2, .05); } },
+  rise(x, y, z, c, n) { for (let i = 0; i < (n || 6); i++) { const a = Math.random() * 6.283, r = Math.random() * .5; fxStreak(x + Math.cos(a) * r, y - .3, z + Math.sin(a) * r, Math.cos(a) * .4, 3 + Math.random() * 2.5, Math.sin(a) * .4, c, .5 + Math.random() * .3, .06); } },
+  fall(x, y, z, c, n) { for (let i = 0; i < (n || 6); i++) { const a = Math.random() * 6.283; fxStreak(x, y, z, Math.cos(a) * 2.2, 1 + Math.random(), Math.sin(a) * 2.2, c, .45, .06); } },
+  slash(x, y, z, c, s) { const G = fxGeo(); s = s || 1; for (const r of [.7, -.7]) fxPiece(G.box, c, x, y, z, .28, (k, m) => { faceCam(m); m.rotateZ(r); m.scale.set(1.5 * s * (.4 + k), .07 * s, .02); m.material.opacity = 1 - k; }); },
+  pillar(x, z, c, r, h) { try { fxPillar(x, z, r || .5, h || 5, .55, c, .55); } catch (e) { } },
+  // a turning target ring that rides on a monster for a moment
+  mark(zb, c, life) { const G = fxGeo(); fxPiece(G.ring, c, zb.pos.x, acY(zb) + .9 * (zb.sc || 1), zb.pos.z, life || .7, (k, m) => { m.position.set(zb.pos.x, acY(zb) + .9 * (zb.sc || 1), zb.pos.z); m.rotation.set(-1.571, 0, k * 4); m.scale.setScalar(1.8 - k * .8); m.material.opacity = .95 * (1 - k * k); }); },
+  crack(x, z, c, n, L) { const y = acPY() + .06; for (let i = 0; i < (n || 4); i++) { const a = Math.random() * 6.283, l = (L || 1.6) * (.6 + Math.random() * .6); try { skBolt(x, y, z, x + Math.cos(a) * l, y, z + Math.sin(a) * l, c, .45); } catch (e) { } } },
+  // motes flying from a point to you (heals)
+  toMe(x, y, z, c, n) { const G = fxGeo(); for (let i = 0; i < (n || 5); i++) { const ox = (Math.random() - .5) * .8, oz = (Math.random() - .5) * .8, d = i * .04;
+      fxPiece(G.oct, c, x, y, z, .5 + d, (k, m) => { const t = Math.min(1, k * 1.1), py = acPY() + 1.2; m.position.set(x + ox + (player.pos.x - x - ox) * t, y + (py - y) * t + Math.sin(t * 3.14) * .8, z + oz + (player.pos.z - z - oz) * t); m.scale.setScalar(2 - k); m.material.opacity = 1 - k * .6; }); } },
+  // ring + rising sparks round you
+  aura(c, r) { const x = player.pos.x, z = player.pos.z, y = acPY(); AE.ring(x, z, c, r || 1.6, y + .08, .5); AE.rise(x, y + 1, z, c, 5); },
+  // a quick see-through ball round you (shields)
+  bubble(c, s) { const G = fxGeo(); fxPiece(G.ico, c, player.pos.x, acPY() + 1.1, player.pos.z, .35, (k, m) => { m.position.set(player.pos.x, acPY() + 1.1, player.pos.z); m.scale.setScalar((s || 6) * (1 + k * .25)); m.material.opacity = .32 * (1 - k); }); },
+  // sparks at the gun's muzzle
+  muzzle(c, n) { let x = player.pos.x, y = acPY() + 1.35, z = player.pos.z; try { const [ax, az] = aimDir(); x += ax * 1.1; z += az * 1.1; } catch (e) { } burst(x, y, z, c, n || 4, 2.5); },
+  // wind lines behind you (speed)
+  wind(c) { const y = acPY() + .3 + Math.random() * 1.1; let dx = 0, dz = 1; try { const f = player.face || 0; dx = Math.sin(f); dz = Math.cos(f); } catch (e) { } fxStreak(player.pos.x + (Math.random() - .5) * .8, y, player.pos.z + (Math.random() - .5) * .8, -dx * 6, .3, -dz * 6, c, .3, .04); },
+  star(x, y, z, c) { const G = fxGeo(); for (let i = 0; i < 4; i++) fxPiece(G.box, c, x, y, z, .35, (k, m) => { faceCam(m); m.rotateZ(i * .785); m.scale.set((i % 2 ? .7 : 1.3) * (.3 + k), .05, .02); m.material.opacity = 1 - k; }); AE.flash(x, y, z, c, .6); }
+};
+// colours that differ from the tag colour
+const ACOL = { aegis: '#7ae8ff', echo: '#b48aff', counter: '#6ff0ff', burst: '#ffd27a', undying: '#ffd27a', gamble: '#ffc94a', dmgup: '#ff5a4a', magup: '#7ab8ff', reload: '#7ae0ff', infammo: '#ffd84a', luck: '#ffe14a', heavy: '#c0a080', light: '#bff4ff', rapid: '#ffe0a0', wall: '#a8c8e8', chain: '#ff8ae8',
+  p_extra: '#ffd27a', p_last: '#ffd84a', p_quick: '#ffe14a', p_reload: '#bff4ff', p_dual: '#ffe0a0', r_hold: '#ff9a3a', r_full: '#ffffff', r_focus: '#ff4a4a', r_spray: '#ffe0a0', s_far: '#7ab8ff', s_still: '#ffffff', s_mark: '#ff4a4a', s_kill: '#ffd27a', s_eye: '#b070ff',
+  g_pel: '#ffe0a0', g_kb: '#ffd8a0', g_close: '#ff8a3a', g_refill: '#ffd27a', b_back: '#b070ff', b_combo: '#ffb070', b_dash: '#bff4ff', b_clone: '#9a7aff', a_wide: '#ffd8a0', a_rage: '#ff4a3a', a_cleave: '#ffb070', a_roar: '#ffd27a',
+  k_boss: '#ffd84a', k_tough: '#c8a070', k_heavy: '#ffcf8a', k_ore: '#ffd27a', k_rift: '#b070ff' };
+// what each card looks like when it works ON A MONSTER (zb) — p = {x, y, z}
+const AFX_HIT = {
+  burn: (p, c) => { AE.rise(p.x, p.y, p.z, c, 5); AE.flash(p.x, p.y, p.z, 0xffd060, .5); },
+  frost: (p, c) => { AE.shards(p.x, p.y, p.z, c, 4, 3); AE.vring(p.x, p.y, p.z, c, .7); },
+  arc: (p, c) => { AE.star(p.x, p.y, p.z, c); },
+  storm: (p, c) => { try { aby3Bolt(p.x, p.y + 5, p.z, p.x, p.y, p.z, c); } catch (e) { } AE.flash(p.x, p.y, p.z, c, .8); },
+  bleed: (p, c) => { AE.fall(p.x, p.y, p.z, c, 8); AE.vring(p.x, p.y, p.z, c, 1.1); },
+  boom: (p, c) => { AE.ring(p.x, p.z, c, 3.2); AE.flash(p.x, p.y, p.z, 0xffe08a, 1.4); },
+  shatter: (p, c) => { AE.shards(p.x, p.y, p.z, c, 12, 7); AE.ring(p.x, p.z, c, 3); },
+  echo: (p, c) => { AE.vring(p.x, p.y, p.z, c, 1); AE.vring(p.x, p.y, p.z, 0xffffff, .6, .25); },
+  counter: (p, c) => { AE.slash(p.x, p.y, p.z, c, 1.1); },
+  dmgup: (p, c) => { AE.flash(p.x, p.y, p.z, c, .45); },
+  heavy: (p, c) => { AE.crack(p.x, p.z, c, 3, 1); },
+  chain: (p, c) => { AE.vring(p.x, p.y, p.z, c, 1.2); AE.star(p.x, p.y, p.z, 0xffffff); },
+  p_bounce: (p, c) => { AE.star(p.x, p.y, p.z, c); },
+  p_extra: (p, c) => { AE.flash(p.x, p.y, p.z, c, .7); },
+  p_last: (p, c) => { AE.flash(p.x, p.y, p.z, c, 1); AE.shards(p.x, p.y, p.z, c, 5, 4); },
+  p_quick: (p, c) => { AE.vring(p.x, p.y, p.z, c, .9); },
+  r_hold: (p, c) => { AE.flash(p.x, p.y, p.z, c, .6); AE.rise(p.x, p.y, p.z, c, 2); },
+  r_ap: (p, c) => { AE.shards(p.x, p.y, p.z, c, 5, 4); },
+  r_full: (p, c) => { AE.flash(p.x, p.y, p.z, c, 1.1); AE.vring(p.x, p.y, p.z, c, 1); },
+  r_focus: (p, c, zb) => { AE.mark(zb, c, .5); },
+  r_spray: (p, c) => { AE.flash(p.x, p.y, p.z, c, .5); },
+  s_pierce: (p, c) => { AE.shards(p.x, p.y, p.z, c, 4, 6); AE.vring(p.x, p.y, p.z, c, .8); },
+  s_far: (p, c) => { AE.vring(p.x, p.y, p.z, c, 1.2); },
+  s_still: (p, c) => { AE.flash(p.x, p.y, p.z, c, 1.2); AE.vring(p.x, p.y, p.z, c, 1.3); },
+  s_mark: (p, c, zb) => { AE.mark(zb, c, 1.4); },
+  s_eye: (p, c) => { AE.pillar(p.x, p.z, c, .6, 6); AE.flash(p.x, p.y, p.z, c, 1.4); },
+  g_pel: (p, c) => { AE.flash(p.x, p.y, p.z, c, .5); },
+  g_kb: (p, c) => { AE.vring(p.x, p.y, p.z, c, 1); AE.ring(p.x, p.z, c, 1.4); },
+  g_close: (p, c) => { AE.vring(p.x, p.y, p.z, c, 1.3); AE.shards(p.x, p.y, p.z, c, 4, 4); },
+  g_wave: (p, c) => { AE.ring(p.x, p.z, c, 3); },
+  g_bomb: (p, c) => { AE.ring(p.x, p.z, c, 4); AE.flash(p.x, p.y, p.z, c, 1.6); },
+  b_back: (p, c) => { AE.slash(p.x, p.y, p.z, c, 1.3); },
+  b_wave: (p, c) => { AE.vring(p.x, p.y, p.z, c, .9); },
+  b_clone: (p, c) => { AE.slash(p.x, p.y, p.z, c, .9); },
+  a_wide: (p, c) => { AE.flash(p.x, p.y, p.z, c, .6); },
+  a_quake: (p, c) => { AE.crack(p.x, p.z, c, 3, 1.2); },
+  a_rage: (p, c) => { AE.flash(p.x, p.y, p.z, c, .8); },
+  a_blood: (p, c) => { AE.fall(p.x, p.y, p.z, c, 5); AE.flash(p.x, p.y, p.z, c, .7); },
+  a_cleave: (p, c) => { AE.slash(p.x, p.y, p.z, c, 1); },
+  k_boss: (p, c) => { AE.flash(p.x, p.y, p.z, c, 1.2); AE.star(p.x, p.y, p.z, c); },
+  k_crack: (p, c) => { AE.crack(p.x, p.z, c, 3, 1.1); AE.shards(p.x, p.y, p.z, c, 3, 3); },
+  k_heavy: (p, c) => { AE.crack(p.x, p.z, c, 6, 1.8); AE.ring(p.x, p.z, c, 2.4); },
+  k_ore: (p, c) => { AE.star(p.x, p.y, p.z, c); AE.shards(p.x, p.y, p.z, c, 6, 4); },
+  k_rift: (p, c) => { AE.crack(p.x, p.z, c, 3, 1.2); }
+};
+function acHit(id, zb, gap) { try { if (!zb || !acGo(id + (zb.id || ''), gap == null ? 90 : gap)) return; const c = acCol(id), p = { x: zb.pos.x, y: acY(zb), z: zb.pos.z }, f = AFX_HIT[id];
+    if (f) f(p, c, zb); else AE.flash(p.x, p.y, p.z, c, .6); acLabel(id, p.x, p.y + 1.2 * (zb.sc || 1), p.z); } catch (e) { } }
+// what a card looks like ON YOU
+const AFX_ME = {
+  leech: c => AE.aura(c, 1.2), aegis: c => AE.bubble(c, 6.5), undying: c => { AE.pillar(player.pos.x, player.pos.z, c, 1, 7); AE.ring(player.pos.x, player.pos.z, c, 4); AE.rise(player.pos.x, acPY() + 1, player.pos.z, c, 12); },
+  gamble: c => { AE.star(player.pos.x, acPY() + 2, player.pos.z, c); AE.rise(player.pos.x, acPY() + 1, player.pos.z, c, 8); }, luck: c => { AE.star(player.pos.x, acPY() + 2.2, player.pos.z, c); AE.rise(player.pos.x, acPY() + 1, player.pos.z, c, 6); },
+  magup: c => AE.ring(player.pos.x, player.pos.z, c, 1.4), reload: c => { AE.ring(player.pos.x, player.pos.z, c, 1.8); AE.muzzle(c, 3); }, infammo: c => AE.muzzle(c, 3),
+  burst: c => AE.muzzle(c, 5), rapid: c => AE.muzzle(c, 3), p_dual: c => AE.muzzle(c, 4), wall: c => AE.bubble(c, 5.5), light: c => AE.wind(c), p_reload: c => AE.wind(c), b_dash: c => { AE.wind(c); AE.wind(c); },
+  counter: c => AE.bubble(c, 5), a_rage: c => AE.aura(c, 1.3), a_roar: c => { AE.ring(player.pos.x, player.pos.z, c, 6, null, .6); AE.ring(player.pos.x, player.pos.z, 0xffffff, 4, null, .4); AE.aura(c, 2); },
+  r_heat: c => AE.aura(c, 1.5), s_still: c => AE.ring(player.pos.x, player.pos.z, c, 1, null, .5), s_kill: c => AE.ring(player.pos.x, player.pos.z, c, 1.6), g_refill: c => AE.ring(player.pos.x, player.pos.z, c, 1.6), b_clone: c => AE.aura(c, 1.4),
+  b_drink: c => AE.rise(player.pos.x, acPY() + 1, player.pos.z, c, 3), rite: c => { AE.pillar(player.pos.x, player.pos.z, c, .7, 4); AE.aura(c, 1.2); }, echo: c => AE.aura(c, 1.8),
+  b_combo: c => AE.ring(player.pos.x, player.pos.z, c, 1.2, null, .3), k_tough: c => AE.bubble(c, 5.2), firesea: c => AE.aura(c, 1)
+};
+function acMe(id, gap, noLab) { try { if (!acGo('me' + id, gap == null ? 300 : gap)) return; const c = acCol(id), f = AFX_ME[id]; if (f) f(c); else AE.aura(c); if (!noLab) acLabel(id, player.pos.x, acPY() + 2.6, player.pos.z); } catch (e) { } }
+
+/* ---- triggers ---- */
+// hits of your own: read the same conditions the card code uses (before the inner wrapper clears marks / flags)
+hurtZombie = (o => function (z, dmg, dx, dz2) {
+  if (!abyOn() || !ABY.p || ABY.fx || !z || z.dead) return o.apply(this, arguments);
+  const fl = ABY.fl, d = Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z), on = [];
+  try { const A = id => aN(id) > 0;
+    if (ABY.t < (fl.echo || 0)) on.push('echo'); if (ABY.t < (fl.counter || 0)) on.push('counter');
+    if (z.abyV > ABY.t) on.push('r_ap'); if ((z.abyK | 0) >= 2) on.push('k_crack');
+    if (A('p_last') && !isMelee() && S.mag <= 2) on.push('p_last'); if (fl.quick > 0) on.push('p_quick');
+    if (A('r_hold') && (fl.holdT || 0) > 1.2) on.push('r_hold'); if (fl.fullShot) on.push('r_full');
+    if (A('r_focus') && fl.focus === z && (fl.focusN || 0) >= 2) on.push('r_focus'); if (A('s_far') && d > 8) on.push('s_far');
+    if (fl.steady) on.push('s_still'); if (z.abyM) on.push('s_mark'); if (fl.eye) on.push('s_eye'); if (A('g_close') && d <= 5) on.push('g_close');
+    if (A('b_back')) { const f = z.face || 0, tx = (player.pos.x - z.pos.x) / (d || 1), tz = (player.pos.z - z.pos.z) / (d || 1); if (Math.sin(f) * tx + Math.cos(f) * tz < -.3) on.push('b_back'); }
+    if (A('a_rage') && (fl.rage || []).some(t => t > ABY.t)) on.push('a_rage'); if (A('a_blood') && S.hp < S.maxHp * .6) on.push('a_blood');
+    if (A('k_boss') && (z.boss || z.abyE)) on.push('k_boss'); if (fl.heavyHit) on.push('k_heavy'); if (fl.ore) on.push('k_ore');
+    if (A('dmgup')) on.push('dmgup'); if (A('heavy')) on.push('heavy'); } catch (e) { }
+  const b0 = z.abyB | 0, f0 = z.abyFz || 0, burn0 = z.burnT || 0;
+  const prev = ACX.ctx; ACX.ctx = 'hit'; let r; try { r = o.apply(this, arguments); } finally { ACX.ctx = prev; }
+  try { for (const id of on) acHit(id, z, id === 'dmgup' || id === 'heavy' ? 400 : 140);
+    if (aN('burn') && (z.burnT || 0) > burn0 - .01 && z.burnT > 0) acHit('burn', z, 350);
+    if (aN('frost') && !(z.abyFz > ABY.t && f0 > ABY.t)) acHit('frost', z, 400);
+    if (aN('bleed') && b0 >= 4 && (z.abyB | 0) === 0) acHit('bleed', z, 0);
+    if (aN('s_mark') && z.abyM && !z.dead) AE.mark(z, acCol('s_mark'), .9);
+    if (aN('g_kb') && !z.boss) acHit('g_kb', z, 250);
+    if (aN('b_drink') && ABY.fl.drinkN > 0) acMe('b_drink', 250, true); } catch (e) { }
+  return r; })(hurtZombie);
+// damage the cards deal themselves (bounces, chains, waves…): the colour + where it came from tell which card
+abyFx = (o => function (z, d, col, line, fromX, fromZ) { const ok = abyOn() && z && !z.dead && d > 0; let id = null;
+  if (ok) { const C = ACX.ctx, w = ABY.wp;
+    switch (col) { case 0xffe14a: id = aN('storm') ? 'storm' : 'arc'; break; case 0xff3a4a: id = 'bleed'; break;
+      case 0xffd27a: id = C === 'kill' ? 'g_wave' : C === 'hit' ? 'p_bounce' : 'p_extra'; break; case 0xffe0a0: id = C === 'shoot' && aN('g_pel') ? 'g_pel' : 'r_spray'; break;
+      case 0xff8a3a: id = 'g_bomb'; break; case 0xffb070: id = C === 'hit' ? 'a_cleave' : 'a_quake'; break; case 0xc0e8ff: id = line ? 's_pierce' : 'b_wave'; break;
+      case 0xb070ff: id = 'k_rift'; break; case 0xffd8a0: id = 'a_wide'; break; case 0x9a7aff: id = 'b_clone'; break; case 0xffa040: id = C === 'kill' ? 'boom' : null; break;
+      default: id = aN('chain') ? 'chain' : null; } }
+  const r = o.apply(this, arguments); if (id) acHit(id, z, id === 'r_spray' || id === 'g_pel' ? 200 : 110); return r; })(abyFx);
+killZombie = (o => function (z) { if (!abyOn() || !z || z.dead || !z.aby && !z.boss) return o.apply(this, arguments);
+  const fl = ABY.fl, frozen = z.abyFz > ABY.t, bled = (z.abyB | 0) > 0, rf0 = fl.refill || 0, ore0 = fl.ore, x = z.pos.x, zz = z.pos.z, y = acY(z), hp0 = S.hp;
+  const prev = ACX.ctx; ACX.ctx = 'kill'; let r; try { r = o.apply(this, arguments); } finally { ACX.ctx = prev; }
+  try { const fake = { pos: { x, z: zz }, sc: z.sc, id: 'k' + (z.id || '') };
+    if (aN('leech') && S.hp > hp0) { AE.toMe(x, y, zz, acCol('leech'), 4); acMe('leech', 500); }
+    if (aN('rite') && bled) { AE.toMe(x, y, zz, acCol('rite'), 6); acMe('rite', 600); }
+    if (aN('boom') && frozen && aN('shatter')) acHit('shatter', fake, 0);
+    if (aN('firesea') && aN('boom')) acMe('firesea', 800);
+    if (aN('b_dash')) acMe('b_dash', 200); if (aN('s_kill') && !isMelee()) acMe('s_kill', 600);
+    if (aN('g_refill') && (fl.refill || 0) < rf0) acMe('g_refill', 400); if (aN('k_ore') && fl.ore && !ore0) acHit('k_ore', fake, 0); } catch (e) { }
+  return r; })(killZombie);
+takeDamage = (o => function (n, src) { if (!abyOn() || S.dead || S.invT > 0) return o.apply(this, arguments);
+  const sh0 = ABY.shield || 0, rv0 = ABY.revive || 0, fl = ABY.fl, roar = fl.roarDr > ABY.t, tough = aN('k_tough') && ABY.t < (fl.swingAt || 0) + 1; const r = o.apply(this, arguments);
+  try { if (sh0 > 0 && (ABY.shield || 0) < sh0) acMe('aegis', 250, !aN('aegis')); if ((ABY.revive || 0) < rv0) acMe('undying', 0);
+    if (aN('wall')) acMe('wall', 700); if (tough) acMe('k_tough', 500); if (roar) acMe('a_roar', 900, true);
+    if (aN('counter')) acMe('counter', 600); if (aN('a_rage')) acMe('a_rage', 900); } catch (e) { }
+  return r; })(takeDamage);
+shoot = (o => function () { if (!abyOn()) return o.apply(this, arguments); const prev = ACX.ctx, m0 = S.mag, cd0 = S.fireCd; ACX.ctx = 'shoot'; let r; try { r = o.apply(this, arguments); } finally { ACX.ctx = prev; }
+  try { if (S.fireCd > cd0 || S.mag < m0) { if (aN('burst') && ABY.fl.inBurst) acMe('burst', 500); if (aN('infammo')) acMe('infammo', 400, true); if (aN('rapid')) acMe('rapid', 500, true); if (aN('p_dual')) acMe('p_dual', 400, true); } } catch (e) { }
+  return r; })(shoot);
+swingLand = (o => function () { if (!abyOn()) return o.apply(this, arguments); const prev = ACX.ctx; ACX.ctx = 'swing'; let r; try { r = o.apply(this, arguments); } finally { ACX.ctx = prev; }
+  try { const fl = ABY.fl; if (aN('b_combo') && (fl.combo || 0) >= 2) acMe('b_combo', 250, (fl.combo || 0) < 4); if (aN('a_quake') && ABY.swings % 3 === 0) AE.ring(player.pos.x, player.pos.z, acCol('a_quake'), 4);
+    if (aN('k_rift') && ABY.swings % 5 === 0) { const [ax, az] = aimDir(); for (let i = 1; i <= 4; i++) AE.crack(player.pos.x + ax * i * 2, player.pos.z + az * i * 2, acCol('k_rift'), 2, 1.2); acLabel('k_rift', player.pos.x + ax * 3, acPY() + 2, player.pos.z + az * 3); }
+    if (aN('b_wave') && ABY.swings % 4 === 0) { const [ax, az] = aimDir(); for (let i = 0; i < 6; i++) fxStreak(player.pos.x, acPY() + 1.2, player.pos.z, ax * 22, 0, az * 22, acCol('b_wave'), .45, .08); acLabel('b_wave', player.pos.x, acPY() + 2.4, player.pos.z); }
+    if (aN('a_wide')) AE.ring(player.pos.x, player.pos.z, acCol('a_wide'), curW().rng * 1.4, null, .3); } catch (e) { }
+  return r; })(swingLand);
+startReload = (o => function () { const r0 = S.reload; const r = o.apply(this, arguments);
+  try { if (abyOn() && S.reload > 0 && !(r0 > 0)) { if (aN('reload')) acMe('reload', 300); else if (aN('magup')) acMe('magup', 300); if (aN('p_quick')) acMe('p_quick', 300, true); } } catch (e) { } return r; })(startReload);
+wsCast = (o => function () { const r = o.apply(this, arguments); try { if (abyOn() && aN('echo')) acMe('echo', 0); } catch (e) { } return r; })(wsCast);
+// picking a card: the special cards that act at once show it on you
+abyTake = (o => function (c, q) { const r = o.apply(this, arguments); try { if (abyOn() && c && !c.fill) { const b = c.al || c.id; if (b === 'gamble' || b === 'luck' || b === 'aegis' || b === 'undying') setTimeout(() => acMe(b, 0), 400); } } catch (e) { } return r; })(abyTake);
+// in the fight: states that last (roar, clone, heat, shield, speed)
+zSpecialTick = (o => function (dt) { o.apply(this, arguments); if (!abyOn()) { if (ACX.sh) { scene.remove(ACX.sh); ACX.sh = null; } return; }
+  try { const fl = ABY.fl, F = ACX.fl;
+    if (fl.roar !== F.roar) { if (F.roar != null && fl.roar) acMe('a_roar', 0); F.roar = fl.roar; }
+    if (fl.cloneOn !== F.clone) { if (F.clone != null && fl.cloneOn > ABY.t) acMe('b_clone', 0); F.clone = fl.cloneOn; }
+    if (fl.heatOn !== F.heat) { if (F.heat != null && fl.heatOn > ABY.t) acMe('r_heat', 0); F.heat = fl.heatOn; }
+    if (fl.heatOn > ABY.t && Math.random() < dt * 8) AE.muzzle(acCol('r_heat'), 2);
+    if (fl.steady !== F.steady) { F.steady = fl.steady; } if (aN('s_still') && (fl.stillT || 0) >= 1 && !F.still) { F.still = 1; acMe('s_still', 0, true); } if ((fl.stillT || 0) < 1) F.still = 0;
+    if (fl.dashT > ABY.t && Math.random() < dt * 20) AE.wind(acCol('b_dash'));
+    const mv = typeof jswMv === 'function' ? jswMv() : 0; if (mv && aN('light') && Math.random() < dt * 7) AE.wind(acCol('light')); if (mv && S.reload > 0 && aN('p_reload') && Math.random() < dt * 14) AE.wind(acCol('p_reload'));
+    // the shield: a faint bubble that stays round you while it holds
+    const sh = ABY.shield || 0; if (sh > 0) { if (!ACX.sh) { ACX.sh = new THREE.Mesh(fxGeo().ico, new THREE.MeshBasicMaterial({ color: acCol('aegis'), transparent: true, opacity: .1, depthWrite: false, blending: THREE.AdditiveBlending, wireframe: true })); ACX.sh.frustumCulled = false; scene.add(ACX.sh); }
+      ACX.sh.position.set(player.pos.x, acPY() + 1.1, player.pos.z); ACX.sh.scale.setScalar(6 + Math.sin(ABY.t * 3) * .15); ACX.sh.rotation.y += dt * .6; ACX.sh.material.opacity = .06 + .14 * Math.min(1, sh / (S.maxHp * .3)); }
+    else if (ACX.sh) { scene.remove(ACX.sh); ACX.sh.material.dispose(); ACX.sh = null; }
+    // marked enemies keep a small red ring while the mark waits
+    if (aN('s_mark') && acGo('mk', 600)) for (const z of zombies) if (!z.dead && z.abyM) AE.mark(z, acCol('s_mark'), .6);
+  } catch (e) { } })(zSpecialTick);
+// a new floor: the shield and luck show again
+abyFloor = (o => function () { const r = o.apply(this, arguments); try { if (abyOn() && aN('aegis')) setTimeout(() => acMe('aegis', 0), 300); } catch (e) { } return r; })(abyFloor);
+
+/* ---- 深渊怪一直跪着 (owner 6 Dec) ----
+   The hammer's stun (every hit), the hammer skill and the spear's 崩枪 set the kneel pose directly and ignored the poise
+   immunity, so with the hammer (and its fast hits in the abyss) a monster went down again the moment it stood up. And in
+   the abyss the cards' own damage (bounces, chains, waves, bleeds…) also filled the poise bar, which made it full again
+   right after every immunity. Now: (1) those short stuns only work when the monster is not immune, and afterwards it is
+   immune for POISE.immShort 2.5 s (a full poise break keeps 5 s); (2) in the abyss only YOUR hits fill the bar, not the
+   card effects. */
+POISE.immShort = 2.5;
+function pzStun(z, t) { if (!z || z.dead || z.boss || z.stg > 0 || z.pzI > 0) return false; z.stg = z.stg0 = t; z.pzShort = 1; z.atkT = 0; return true; }
+pzEnd = (o => function (z) { const sh = z.pzShort; z.pzShort = 0; o.apply(this, arguments); if (sh) z.pzI = POISE.immShort; })(pzEnd);
+// the old direct writers: let them run, then undo a stun the monster was immune to
+hurtZombie = (o => function (z, dmg) { if (!z || z.dead) return o.apply(this, arguments);
+  const st0 = z.stg || 0, imm = z.pzI > 0;
+  const r = o.apply(this, arguments);
+  try { if (!z.dead && !(st0 > 0) && z.stg > 0 && z.stg0 < 1) { if (imm) { z.stg = 0; z.stg0 = 0; } else z.pzShort = 1; } } catch (e) { } return r; })(hurtZombie);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -37716,4 +37937,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796549074').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796563085').catch(()=>{});</script></body></html>
