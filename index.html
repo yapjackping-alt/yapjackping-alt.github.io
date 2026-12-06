@@ -36583,6 +36583,59 @@ renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!bo
   const i = document.createElement('input'); i.type = 'text'; i.placeholder = '输入代码'; i.autocomplete = 'off'; i.style.cssText = 'flex:1;min-width:0;max-width:170px;padding:6px 8px;border-radius:8px;border:1px solid #6a5a4a;background:#1a1410;color:#fff';
   const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '确定'; b.addEventListener('click', () => { wcodeTry(i.value); i.value = ''; });
   r.appendChild(sp); r.appendChild(i); r.appendChild(b); box.appendChild(r); } catch (e) { } })(renderSettings);
+/* ============ 深渊 · 新武器的卡 (owner 6 Dec: 新武器们都要加入深渊技能；进深渊第一张让我选血包不是技能 = bug；火箭筒 8 发一炮，深渊要调整) ============
+   The first pick of a run only offers cards of YOUR weapon (abyDraw(only)); the seven new weapons had none, so the hand fell back
+   to the 血包 / 护盾 fillers. Now each new weapon has six cards of its own. They reuse effects that already exist in the abyss
+   code (an alias `al`: taking the card also counts as that effect, so aN/aV of the base id see it), chosen so they actually fire
+   for that weapon: 火箭炮 and 飞盘 skip the abyss shoot/swing hooks (they have their own shot code), so they only get hit / kill /
+   hurt effects. If a weapon somehow has no card left for the first pick, the normal pool is used instead of the fillers.
+   火箭炮: starts with 6 rockets (6 × WEAP.rocket.ammo bullets, was mag × 3 = 3 bullets = not even one rocket) and every ammo drop
+   is one whole rocket (two now and then). */
+const ABY_NEW = [
+  // 冲锋枪
+  ['m_hold', 'smg', '压枪', 'r_hold'], ['m_focus', 'smg', '点杀', 'r_focus'], ['m_spray', 'smg', '扫射', 'r_spray'], ['m_ap', 'smg', '破甲弹', 'r_ap'], ['m_bounce', 'smg', '弹跳弹', 'p_bounce'], ['m_heat', 'smg', '过热', 'r_heat'],
+  // 狙击步枪
+  ['d_far', 'dmr', '远射', 's_far'], ['d_pierce', 'dmr', '贯穿', 's_pierce'], ['d_mark', 'dmr', '弹道标记', 's_mark'], ['d_still', 'dmr', '屏息', 's_still'], ['d_focus', 'dmr', '连射点杀', 'r_focus'], ['d_eye', 'dmr', '死神之眼', 's_eye'],
+  // 火箭炮 (hit / kill / hurt effects only)
+  ['o_boss', 'rocket', '攻城弹', 'k_boss'], ['o_crack', 'rocket', '震甲', 'k_crack'], ['o_ap', 'rocket', '穿甲弹头', 'r_ap'], ['o_kill', 'rocket', '自动装填', 's_kill'], ['o_rage', 'rocket', '怒火', 'a_rage'], ['o_wave', 'rocket', '冲击波', 'g_wave'],
+  // 长矛
+  ['q_back', 'spear', '背刺', 'b_back'], ['q_cleave', 'spear', '横扫', 'a_cleave'], ['q_wave', 'spear', '枪芒', 'b_wave'], ['q_boss', 'spear', '破甲枪', 'k_boss'], ['q_combo', 'spear', '连环枪', 'b_combo'], ['q_rift', 'spear', '游龙出海', 'k_rift'],
+  // 三叉戟
+  ['t_wide', 'trident', '潮卷', 'a_wide'], ['t_crack', 'trident', '破浪', 'k_crack'], ['t_drink', 'trident', '海神恩泽', 'b_drink'], ['t_quake', 'trident', '浪涌', 'a_quake'], ['t_tough', 'trident', '潮汐护体', 'k_tough'], ['t_roar', 'trident', '海啸之吼', 'a_roar'],
+  // 锤子
+  ['h_heavy', 'hammer', '重锤', 'k_heavy'], ['h_quake', 'hammer', '震地', 'a_quake'], ['h_blood', 'hammer', '血怒', 'a_blood'], ['h_boss', 'hammer', '碎城', 'k_boss'], ['h_rage', 'hammer', '怒意', 'a_rage'], ['h_rift', 'hammer', '裂地', 'k_rift'],
+  // 飞盘 (hit / kill effects only)
+  ['c_bounce', 'disc', '回旋弹跳', 'p_bounce'], ['c_cleave', 'disc', '分刃', 'a_cleave'], ['c_dash', 'disc', '疾步', 'b_dash'], ['c_drink', 'disc', '吸血刃', 'b_drink'], ['c_crack', 'disc', '割裂', 'k_crack'], ['c_mark', 'disc', '回旋标记', 's_mark']
+];
+// wording for the new weapon (the base card talks about 斧 / 刀 / 镐 / 子弹)
+const ABY_ND = {
+  m_bounce: '子弹命中后弹向附近另一个敌人（{v}% 伤害）',
+  o_kill: '火箭炮击杀后立刻装好下一发', o_wave: '火箭炸死敌人时把周围 3 米的敌人震开（{v}% 伤害）',
+  q_back: '从敌人背后刺，伤害 +{v}%', q_cleave: '每一枪再扫中附近 1 个敌人（{v}% 伤害）', q_wave: '每出 4 枪，向前射出一道枪芒，穿透路上的敌人（{v}% 伤害）',
+  q_combo: '3 秒内连续刺中，攻速每层 +{v}%（最多 4 层）', q_rift: '每第 5 枪化出一道游龙冲向前方，路上的敌人受到 {v}% 伤害',
+  t_wide: '每一戟顺带卷到身边一圈的敌人（{v}% 伤害）', t_drink: '戟刺中回复 {v}% 最大生命（每秒最多 3 次）', t_quake: '每第 3 戟掀起一圈浪涌，击退小怪（{v}% 伤害）',
+  t_tough: '出戟后 1 秒内受到的伤害 −{v}%', t_roar: '每 15 秒一声海啸之吼：小怪击退并眩晕 2 秒，自己 3 秒内受伤 −{v}%',
+  h_heavy: '每第 4 锤是重锤：伤害 +{v}% 并让目标眩晕 1.5 秒', h_quake: '每第 3 锤震出一圈冲击波，击退小怪（{v}% 伤害）', h_rift: '每第 5 锤在前方砸出地缝，路上的敌人受到 {v}% 伤害',
+  c_bounce: '飞盘命中后再弹出一道刃光打向附近另一个敌人（{v}% 伤害）', c_cleave: '飞盘每次命中再割中附近 1 个敌人（{v}% 伤害）', c_drink: '飞盘命中回复 {v}% 最大生命（每秒最多 3 次）',
+  c_dash: '飞盘击杀后 2 秒内移速 +{v}%', c_mark: '飞盘命中留下标记，下一次打到被标记的敌人伤害 +{v}%'
+};
+for (const [id, w, n, al] of ABY_NEW) { const B = ABYC[al]; if (!B || ABYC[id]) continue;
+  const c = Object.assign({}, B, { id, w, n, al }, ABY_ND[id] ? { d: ABY_ND[id] } : {}); delete c.req; delete c.gun; ABY_C.push(c); ABYC[id] = c; if (ABY_IC[al] && !ABY_IC[id]) ABY_IC[id] = ABY_IC[al]; }
+abyTake = (o => function (c, q) { const r = o.apply(this, arguments); try { if (c && c.al) (ABY.cards[c.al] = ABY.cards[c.al] || []).push(q); } catch (e) { } return r; })(abyTake);
+abyDraw = (o => function (only) { try { if (only) { const C = ABY.cards, has = ABY_C.some(c => c.w === ABY.wp && ((C[c.id] || []).length < c.max)); if (!has) return o(false); } } catch (e) { } return o.apply(this, arguments); })(abyDraw);
+abyEnter = (o => function (wp) { const r = o.apply(this, arguments); try { if ((wp || ABY.wp) === 'rocket') { S.mag = magSizeNow('rocket'); S.reserve = (WEAP.rocket.ammo || 8) * 6; refreshHud(); } } catch (e) { } return r; })(abyEnter);
+abyAmmoDrop = (o => function (x, z, n) { try { if (ABY.wp === 'rocket') n = (WEAP.rocket.ammo || 8) * (Math.random() < .3 ? 2 : 1); } catch (e) { } return o.call(this, x, z, n); })(abyAmmoDrop);
+/* The abyss card hooks (hurtZombie multiplier + abyOnHit) only count hits made while ABY.p is set (inside the abyss shoot /
+   swingLand wrappers). 火箭炮 explodes later, 飞盘 / 三叉戟投掷 hit while flying — so their hits get ABY.p here. And with the
+   rocket out of rockets the abyss fist must still work (the rocket's own shoot code returned before the abyss wrapper). */
+const abyPOn = f => function () { if (!abyOn() || ABY.p) return f.apply(this, arguments); const fl = ABY.fl; fl.bounced = fl.pierced = fl.cleaved = 0; abyDrinkSec(); ABY.p = true; try { return f.apply(this, arguments); } finally { ABY.p = false; } };
+/* 吸血 cards (b_drink …) allow 3 heals a second, but their counter was only ever reset when ABY.healT ≤ 0 at a swing, which
+   never happens (zSpecialTick puts it back to 1 in the same frame) — so it stopped after 3 heals for the whole run. Reset it each second. */
+function abyDrinkSec() { const fl = ABY.fl, s = Math.floor(ABY.t || 0); if (fl.drinkS !== s) { fl.drinkS = s; fl.drinkN = 0; } else if (fl.drinkN == null) fl.drinkN = 0; }
+swingLand = (o => function () { try { if (abyOn()) abyDrinkSec(); } catch (e) { } return o.apply(this, arguments); })(swingLand);
+rktBoom = abyPOn(rktBoom); dscHitZ = abyPOn(dscHitZ);
+try { triTick = abyPOn(triTick); } catch (e) { }
+shoot = (o => function () { try { if (abyOn() && (S.wp === 'rocket' || S.wp === 'disc')) { if (abyFist()) { abyPunch(); return; } if (S.wp === 'rocket' && S.fireCd <= 0 && S.mag > 0 && S.reload <= 0) ABY.shots++; } } catch (e) { } return o.apply(this, arguments); })(shoot);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -37663,4 +37716,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796546226').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796549074').catch(()=>{});</script></body></html>
