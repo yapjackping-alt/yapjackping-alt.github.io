@@ -35650,6 +35650,14 @@ matAdd = (o => function (k, n) { const r = o.apply(this, arguments);
   return r; })(matAdd);
 shopSave = (o => function () { const r = o.apply(this, arguments); try { r.wfrT = S.wfrTold | 0; } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o.apply(this, arguments); try { S.wfrTold = (d && d.sh && d.sh.wfrT) | 0; } catch (e) { } })(shopLoad);
+/* owner 6 Dec: 「做一个代码给我，获取全部」 — redeem codes stay banned (owner 20 Nov), so this lives in TESTER MODE only:
+   a device unlocked with the tester code (type it as a new character's name, z_fb.js) sees 「测试号：一键获得全部武器」 on the weapon page. */
+renderWeapon = (o => function () { o.apply(this, arguments);
+  try { if (typeof DEV_ON === 'undefined' || !DEV_ON || W_ORDER.every(wfrOwn)) return; const root = $('weapon'), box = $('wDetail'); if (!root || !box || box.querySelector('.wfdev')) return;
+    const b = document.createElement('button'); b.className = 'sbtn wfdev'; b.style.cssText = 'margin:8px 0;width:100%;background:#5a2a8a;border-color:#c084ff'; b.textContent = '测试号：一键获得全部武器';
+    b.addEventListener('click', () => { W_ORDER.forEach(id => { const st = wState(id); if (st.l < 1) st.l = 1; }); try { feed('测试号：全部 ' + W_ORDER.length + ' 把武器到手', '#c084ff'); refreshHud(); saveGame(); } catch (e) { } renderWeapon(); });
+    box.prepend(b); } catch (e) { }
+})(renderWeapon);
 /* ============ 新武器玩法 (owner 6 Dec: 狙击步枪 长矛 飞盘 锤子 三叉戟 火箭炮 冲锋枪; models in a5c_wnew.js) ============
    - 冲锋枪 / 狙击步枪: ordinary guns (WEAP numbers), all attachments work by class (z_att wSlots)
    - 火箭炮: a real flying warhead (`RKT`), explodes on the first monster / wall / at range: WEAP.rocket.boom m round it,
@@ -35855,6 +35863,108 @@ wsCast = (o => function () {
 zSpecialTick = (o => function (dt) { o(dt); try { if (RKT.list.length) rktTick(dt); dscTick(dt); dscStormTick(dt); } catch (e) { console.warn('wnew', e); } })(zSpecialTick);
 // leaving a place / dungeon / dying: nothing keeps flying
 playerDie = (o => function () { try { rktClear(); if (DSC.on) dscCatch(true); } catch (e) { } return o.apply(this, arguments); })(playerDie);
+/* ============ 工作台 2.0 (owner 6 Dec: 合成台的界面需要改，现在要滑来滑去根本不知道能干嘛，要一个一个看) ============
+   One window like the 烹饪 2.0 page (reuses its ck2 classes): header with an anvil + 「!」, the two 合成位 always on top,
+   category tabs 现在能做 / 子弹·医疗 / 合成材料 / 武器图纸 / 宠物装备 / 首领印记 / 修理 (counts; remembered), every recipe
+   a tile (icon, name, 「可做 N」 / 缺材料 / Lv.X / 做好了), things you can make first; the chosen one gets a detail panel
+   (what it is, what it is FOR, ingredient tiles have/need → tap = where to find it, amount, time, one big button).
+   Landscape: tiles left, detail right; upright: detail sticks to the bottom. Same rules underneath (crfStart / CRAFT f()). */
+const B2 = { tab: 'can', sel: null, n: 1, tip: '' };
+try { B2.tab = localStorage.getItem('ember_b2tab') || 'can'; } catch (e) { }
+const B2_ANVIL = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 22h40c0 6 6 9 12 9v4H44c-3 0-5 2-5 5v4H25v-4c0-3-2-5-5-5h-6c-4 0-6-3-6-6z" fill="#5a5f6a" stroke="#8a909c" stroke-width="2"/>' +
+  '<path d="M22 44h20l4 10H18z" fill="#3e424a" stroke="#6a707c" stroke-width="2"/><path d="M10 22h38" stroke="#c8ccd6" stroke-width="2"/>' +
+  '<g class="b2sp"><circle cx="30" cy="14" r="1.6" fill="#ffd27a"/><circle cx="38" cy="10" r="1.2" fill="#ffb04a"/><circle cx="24" cy="9" r="1.1" fill="#ffe0a0"/></g>' +
+  '<rect x="30" y="4" width="5" height="13" rx="2" transform="rotate(35 32 12)" fill="#8a5a34"/><rect x="25" y="2" width="14" height="6" rx="1.5" transform="rotate(35 32 12)" fill="#9aa0ac"/></svg>';
+const B2_HELP = '站在工作台旁边做东西。<br>· <b>子弹·医疗</b>：马上做好。<br>· <b>合成</b>（材料、武器图纸、宠物装备、首领印记）：放进上面的两个「合成位」，要等一段时间，离开游戏也会继续，做好了回来点「领取」。<br>· 武器图纸：凑齐那把武器的图纸碎片就能做出新武器（首领、精英、物资箱、副本通关会掉）。<br>· 点材料可以看在哪里能找到。<br>· <b>修理</b>：装备耐久低了在这里修。';
+const b2Gi = n => CRF_G.indexOf(n);
+function b2All() { const L = [];
+  CRAFT.forEach((r, i) => L.push({ k: 'mk' + i, mk: r, cat: 'mk', o: /子弹/.test(r.n) ? 'ammo' : /医疗/.test(r.n) ? 'med' : null, n: r.n, i: r.cost, lv: 0 }));
+  const gW = b2Gi('武器图纸'), gP = b2Gi('宠物装备'), gS = b2Gi('首领印记（5 合 1）');
+  CRF.forEach(R => { if (R.wid && wLv(R.wid) > 0) return; const cat = R.g === gW ? 'wpn' : R.g === gP ? 'pet' : R.g === gS ? 'seal' : 'mat';
+    L.push({ k: 'c:' + R.id, R, cat, o: R.o, n: mkName(R.o) + (R.on > 1 ? ' ×' + R.on : ''), i: R.i, lv: R.lv }); });
+  return L; }
+function b2Max(e) { if (e.mk) { let m = 20; for (const k in e.i) m = Math.min(m, Math.floor(matHave(k) / e.i[k])); return Math.max(0, m); }
+  if (S.level < e.R.lv) return 0; return crfMaxN(e.R); }
+const b2Busy = e => e.R && S.craft.some(q => q.r === e.R.id);
+const b2Can = e => b2Max(e) > 0 && (e.mk || S.level >= e.lv);
+const B2_TABS = [['can', '现在能做'], ['mk', '子弹·医疗'], ['mat', '合成材料'], ['wpn', '武器图纸'], ['pet', '宠物装备'], ['seal', '首领印记'], ['rep', '修理']];
+const b2Rar = k => { const r = Math.max(0, Math.min(4, (ITEMS[k] && ITEMS[k].r) || 0)); return (typeof RAR !== 'undefined' && RAR[r]) || { c: '#b9b2aa', rgb: '185,178,170', n: '普通' }; };
+const b2Nm = k => k === 'ammo' ? '子弹' : k === 'med' ? '医疗包' : mkName(k);
+function b2Hurt() { try { return GSLOT.map(s => S.gear[s]).filter(Boolean).concat(S.ginv).filter(it => gDur(it) < 100).length; } catch (e) { return 0; } }
+
+const _b2Old = renderBench;
+renderBench = function () {
+  const box = $('benchList'); if (!box) return; const ov = $('bench'); if (ov && ov.classList) ov.classList.add('ck2ov', 'b2ov');
+  const sc = ov ? ov.scrollTop : 0, gEl = box.querySelector && box.querySelector('.ck2grid'), gs = gEl ? gEl.scrollTop : 0;
+  const all = b2All(), cnt = {}; for (const [t] of B2_TABS) cnt[t] = 0;
+  all.forEach(e => { cnt[e.cat]++; if (b2Can(e)) cnt.can++; }); cnt.rep = b2Hurt();
+  const done = S.craft.some(q => crfDoneN(q) > 0);
+  let h = '<div class="ck2hd"><span class="ck2pot">' + B2_ANVIL + '</span><div class="ck2ti"><b>工作台<button class="ck2i b2i" aria-label="说明">!</button></b></div>' +
+    '<div class="b2res"><span>木头 <b>' + matHave('wood') + '</b></span><span>铁片 <b>' + matHave('metal') + '</b></span><span>火药 <b>' + matHave('powder') + '</b></span></div></div>';
+  h += '<div class="b2slh">合成位 ' + S.craft.length + ' / ' + CRF_SLOTS + (done ? '<em>有东西做好了，点「领取」</em>' : '') + '</div><div id="crfSlots"></div>';
+  h += '<div class="ck2tabs">' + B2_TABS.map(([k, n]) => '<button data-t="' + k + '" class="' + (B2.tab === k ? 'on' : '') + '">' + n + (cnt[k] ? '<em>' + cnt[k] + '</em>' : '') + '</button>').join('') + '</div>';
+  box.innerHTML = '<div class="ck2 b2">' + h + '<div class="b2main"></div></div>';
+  if (!box.querySelector) return;   /* headless */
+  const main = box.querySelector('.b2main');
+  benchTab = B2.tab === 'rep' ? 'repair' : 'mix';
+  if (B2.tab === 'rep') {   // the old repair list, drawn by the original page into a scratch box
+    const tmp = document.createElement('div'); tmp.id = 'benchList'; box.id = 'b2keep'; box.parentNode && box.parentNode.insertBefore(tmp, box);
+    try { _b2Old(); } catch (e) { } box.id = 'benchList'; tmp.remove(); const t = tmp.querySelector('.tabs'); if (t) t.remove(); while (tmp.firstChild) main.appendChild(tmp.firstChild);
+  } else {
+    const L = all.filter(e => B2.tab === 'can' ? b2Can(e) : e.cat === B2.tab).map((e, i) => [e, i]).sort((a, b) => (b2Can(b[0]) - b2Can(a[0])) || ((S.level >= a[0].lv) - (S.level >= b[0].lv)) * -1 || a[1] - b[1]).map(a => a[0]);
+    if (!B2.sel || !L.some(e => e.k === B2.sel)) { const f = L.find(b2Can) || L[0]; B2.sel = f ? f.k : null; B2.n = 1; }
+    const E = L.find(e => e.k === B2.sel);
+    let g = '<div class="ck2body"><div class="ck2grid">';
+    if (!L.length) g += '<div class="ck2none">' + (B2.tab === 'can' ? '现在材料不够，什么都做不了。<br>点其他分类看看各要什么。' : B2.tab === 'wpn' ? '武器全都有了。' : '这里还没有东西') + '</div>';
+    for (const e of L) { const RR = b2Rar(e.o), m = b2Max(e), lock = !e.mk && S.level < e.lv, busy = b2Busy(e);
+      g += '<button class="ck2c' + (e.k === B2.sel ? ' sel' : '') + (m && !lock ? ' can' : '') + '" data-k="' + e.k + '" style="--rc:' + RR.c + ';--rg:' + RR.rgb + '">' +
+        '<span class="ck2ci">' + crfIc(e.o || 'metal') + '</span><b>' + e.n + '</b>' +
+        (lock ? '<em class="ck2bd b2lk">Lv.' + e.lv + '</em>' : busy ? '<em class="ck2bd b2bz">制作中</em>' : m ? '<em class="ck2bd">可做 ' + m + '</em>' : '<em class="ck2hv b2no">缺材料</em>') + '</button>'; }
+    g += '</div>';
+    if (E) { const RR = b2Rar(E.o), m = b2Max(E), lock = !E.mk && S.level < E.lv, I = ITEMS[E.o] || {}, full = !E.mk && S.craft.length >= CRF_SLOTS;
+      const cap = E.R && E.R.wid ? 1 : 20; B2.n = Math.max(1, Math.min(B2.n, Math.max(1, Math.min(m, cap))));
+      const desc = E.mk ? (E.o === 'med' ? '马上做好，放进医疗包。' : '马上做好，放进备用弹药。') : E.R.wid ? (WEAP[E.R.wid].d || I.d || '') : (I.d || '');
+      const use = E.mk ? '' : (E.R.wid ? '做好后直接放进武器库，在背包的武器格换上。' : (I.use || ''));
+      const time = E.mk ? '马上做好' : '每个 ' + crfTime(E.R.s) + (B2.n > 1 ? ' · 共 ' + crfTime(E.R.s * B2.n) : '');
+      const why = lock ? 'Lv.' + E.lv + ' 解锁' : b2Busy(E) && E.R.wid ? '正在合成' : !m ? '材料不够' : full ? '两个合成位都在用' : '';
+      g += '<div class="ck2det" style="--rc:' + RR.c + ';--rg:' + RR.rgb + '"><div class="ck2dtop"><span class="ck2di">' + crfIc(E.o || 'metal') + '</span>' +
+        '<div class="ck2dn"><small style="color:' + RR.c + '">' + (E.mk ? '子弹·医疗' : RR.n + ' · ' + (B2_TABS.find(t => t[0] === E.cat) || ['', ''])[1]) + '</small><b>' + E.n + '</b><p>' + desc + '</p></div></div>' +
+        (use ? '<div class="b2use"><b>用途</b>' + use + '</div>' : '') +
+        '<div class="ck2ing">' + Object.keys(E.i).map(k => { const hv = matHave(k), nd = E.i[k] * B2.n, ok = hv >= nd;
+          return '<span class="' + (ok ? 'ok' : 'no') + '" data-i="' + k + '"><i>' + crfIc(k) + '</i><b>' + b2Nm(k) + '</b><em>' + hv + '<small>/' + nd + '</small></em></span>'; }).join('') + '</div>' +
+        '<div class="b2tip">' + (B2.tip || '点材料看哪里能找到') + '</div>' +
+        '<div class="b2time">' + time + '</div>' +
+        '<div class="ck2act">' + (cap > 1 ? '<div class="ck2qty"><button data-q="-1" aria-label="少一个">−</button><b>' + B2.n + '</b><button data-q="1" aria-label="多一个">+</button><button data-q="max" class="mx">最多</button></div>' : '') +
+        '<button class="ck2go b2go"' + (why ? ' disabled' : '') + '>' + (why || ((E.mk ? '制作' : '开始合成') + (B2.n > 1 ? ' ×' + B2.n : ''))) + '</button></div></div>'; }
+    g += '</div>'; main.innerHTML = g;
+    main.querySelectorAll('.ck2c').forEach(b => b.addEventListener('click', () => { if (B2.sel !== b.dataset.k) { B2.sel = b.dataset.k; B2.n = 1; B2.tip = ''; } b2Click(); renderBench(); }));
+    main.querySelectorAll('.ck2qty button').forEach(b => b.addEventListener('click', () => { const cap = E && E.R && E.R.wid ? 1 : 20, m = Math.max(1, Math.min(cap, b2Max(E))), q = b.dataset.q;
+      B2.n = q === 'max' ? m : Math.max(1, Math.min(m, B2.n + +q)); b2Click(); renderBench(); }));
+    main.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.i, I = ITEMS[k]; B2.tip = b2Nm(k) + '：' + ((I && I.src) || '打怪、开箱、采集'); b2Click(); renderBench(); }));
+    const go = main.querySelector('.b2go'); if (go && E) go.addEventListener('click', () => {
+      if (E.mk) { const n = Math.min(B2.n, b2Max(E)); if (n < 1) return; for (let j = 0; j < n; j++) { Object.keys(E.i).forEach(k => matAdd(k, -E.i[k])); E.mk.f(); }
+        try { sfx.build(); } catch (e) { } feed('制作完成：' + E.n + (n > 1 ? ' ×' + n : ''), '#ffd27a'); refreshHud(); saveGame(); }
+      else crfStart(E.R.id, B2.n);
+      B2.n = 1; renderBench(); });
+  }
+  try { const s = $('crfSlots'); if (s) { s.dataset.sig = ''; crfPaintSlots(); } } catch (e) { }
+  box.querySelectorAll('.ck2tabs button').forEach(b => b.addEventListener('click', () => { B2.tab = b.dataset.t; try { localStorage.setItem('ember_b2tab', B2.tab); } catch (e) { } B2.sel = null; B2.tip = ''; b2Click(); renderBench(); }));
+  const inf = box.querySelector('.b2i'); if (inf) inf.addEventListener('click', e => { e.stopPropagation(); try { oddsPop('工作台说明', B2_HELP); } catch (er) { } });
+  const g2 = box.querySelector('.ck2grid'); if (g2) g2.scrollTop = gs; if (ov) ov.scrollTop = sc;
+};
+function b2Click() { try { if (AC) sfxTone(900, 700, .05, .025, 'sine'); } catch (e) { } }
+try { const st = document.createElement('style'); st.textContent =
+  '#bench.b2ov>h2{display:none}#bench.b2ov{padding-top:calc(env(safe-area-inset-top,0px) + 12px)}#bench.b2ov #benchList{max-width:980px;margin:0 auto;width:100%}' +
+  '.b2sp{animation:b2Sp 1.2s ease-out infinite}@keyframes b2Sp{0%{opacity:0;transform:translateY(4px)}30%{opacity:1}100%{opacity:0;transform:translateY(-5px)}}' +
+  '.b2res{display:flex;gap:10px;font-size:12px;color:#d8c6b2;flex-wrap:wrap}.b2res b{color:#ffe3a8}' +
+  '.b2slh{font-size:12.5px;font-weight:800;color:#ffd27a;letter-spacing:.06em}.b2slh em{font-style:normal;font-weight:600;color:#8fe89a;margin-left:8px;letter-spacing:0}' +
+  '.b2 #crfSlots{margin:0}.ck2tabs{flex-wrap:wrap}' +
+  '.ck2bd.b2lk{background:#5a5048;color:#e8dccd}.ck2bd.b2bz{background:#3a6ab0;color:#fff}.ck2hv.b2no{color:#ff9a8a}' +
+  '.b2use{font-size:12.5px;line-height:1.45;color:#eadfce;margin:8px 0;padding:6px 9px;border-radius:10px;background:rgba(0,0,0,.3)}.b2use b{color:#ffd27a;margin-right:8px}' +
+  '.b2tip{font-size:11.5px;color:#a99a8a;margin-top:6px}.b2time{font-size:12px;color:#d8c6b2;margin-top:4px}' +
+  '.b2main .snote,.b2main .row{text-align:left}' +
+  '@media (max-width:420px){.b2res{flex-basis:100%;order:3}}';
+  document.head.appendChild(st); } catch (e) { }
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -36935,4 +37045,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796535108').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796536806').catch(()=>{});</script></body></html>
