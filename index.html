@@ -3125,7 +3125,7 @@ function buildItem(k) { const g = new THREE.Group(); if (IMODEL[k]) IMODEL[k](g)
 
 /* ---- icons: photograph the models above under the game's own dusk light ---- */
 const ICON_URL = {};
-function renderIcons() {
+function renderIcons(only) {   // only = a list of weapon ids (weapons added by later files)
   let R;
   try { const c = document.createElement('canvas'); R = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true }); } catch (e) { return; }
   R.setPixelRatio(1); if (R.setClearColor) R.setClearColor(0x000000, 0);
@@ -3149,8 +3149,8 @@ function renderIcons() {
     sc.remove(holder);
   };
   try {
-    Object.keys(IMODEL).forEach(k => shot(buildItem(k), k));
-    W_ORDER.forEach(id => { for (let t = 0; t < 5; t++) shot(buildWeapon(id, t), 'w_' + id + '_' + t, 'side'); });
+    if (!only) Object.keys(IMODEL).forEach(k => shot(buildItem(k), k));
+    (only || W_ORDER).forEach(id => { for (let t = 0; t < 5; t++) shot(buildWeapon(id, t), 'w_' + id + '_' + t, 'side'); });
   } catch (e) { }
   try { R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); } catch (e) { }
 }
@@ -3359,6 +3359,8 @@ Object.assign(WEAP, {
   disc:    { n: '飞盘', cls: 'melee', dmg: 26, iv: .5, rng: 14, arc: 6.3, hits: 4, sta: 3, thrown: 1, d: '【回旋飞盘】扔出去在敌人之间弹 4 次，再飞回你手里（回来之前不能再扔）；能打 14 米远的近战武器。 推荐搭配：狙击枪或火箭炮。' }
 });
 W_ORDER.push('smg', 'dmr', 'rocket', 'spear', 'trident', 'hammer', 'disc');
+// owner 6 Dec: the new weapons had no picture in the bag — renderIcons ran in a5_weapons before they existed
+try { renderIcons(['smg', 'dmr', 'rocket', 'spear', 'trident', 'hammer', 'disc']); } catch (e) { }
 /* ============ game state ============ */
 const S = {
   started: false, dead: false, t: 0, hp: 100, maxHp: 100,
@@ -35862,11 +35864,11 @@ wsCast = (o => function () {
     for (let i = 0; i < 12; i++) { player.pos.x += dx * .58; player.pos.z += dz * .58; if (!S.up) collide(player.pos, player.r);
       for (const z of zombies) if (!z.dead && !hit.has(z) && near(z, 1.4)) hit.add(z); try { burst(player.pos.x, 1.1, player.pos.z, 0xe0e6ff, 2, 2); } catch (e) { } }
     wsAoe(z => hit.has(z), a[0], dx, dz, z => { if (z.boss) return; const sd = ((z.pos.x - player.pos.x) * -dz + (z.pos.z - player.pos.z) * dx) >= 0 ? 1 : -1; z.knx = -dz * sd * 10; z.knz = dx * sd * 10; });
-    try { fxBeam(px, pz, player.pos.x, player.pos.z, .4, .4, col, .9, (player.pos.y || 0) + 1.1, .2); } catch (e) { } S.shake = Math.max(S.shake || 0, .18); }
+    try { spearSkillFx(px, pz, player.pos.x, player.pos.z, dx, dz); } catch (e) { } S.shake = Math.max(S.shake || 0, .18); }
   else if (id === 'trident') { WN.inT = 1; try { wsAoe(z => near(z, 6), a[0], dx, dz, z => { const ex = z.pos.x - px, ez = z.pos.z - pz, d = Math.hypot(ex, ez) || 1; z.slowT = Math.max(z.slowT || 0, 3); if (!z.boss) { z.knx = ex / d * 9; z.knz = ez / d * 9; } }); } finally { WN.inT = 0; }
     try { for (let k = 0; k < 3; k++) setTimeout(() => { fxRing(px, pz, .6 + k, 6.2, .5, k ? 0xbaf4ff : col, .8); burst(px, .3, pz, 0x7ae0f0, 18, 7); }, k * 110); } catch (e) { } S.shake = Math.max(S.shake || 0, .25); }
   else if (id === 'hammer') { wsAoe(z => near(z, 5), a[0], dx, dz, z => { if (!z.boss) { z.stg = z.stg0 = a[1]; z.atkT = 0; } });
-    try { fxRing(px, pz, .4, 5.2, .45, col, .9); fxRing(px, pz, .3, 3.2, .6, 0xfff0c0, .6); burst(px, .3, pz, 0x7a6a5a, 30, 8); for (let i = 0; i < 8; i++) { const an = i / 8 * 6.283; fxBeam(px, pz, px + Math.cos(an) * 4.8, pz + Math.sin(an) * 4.8, .14, 1.2, 0x5a4a3a, .6, (player.pos.y || 0) + .08, .04); } } catch (e) { }
+    try { hammerSkillFx(px, pz, dx, dz); } catch (e) { }
     S.shake = Math.max(S.shake || 0, .45); }
   else if (id === 'disc') dscStorm(a[0]);
   try { sfx.boom ? sfx.boom() : sfx.hit(); } catch (e) { } if (isMelee() && RIG[id]) { S.swingD = RIG[id].dur; S.swingT = RIG[id].dur; }
@@ -35876,6 +35878,99 @@ wsCast = (o => function () {
 zSpecialTick = (o => function (dt) { o(dt); try { if (RKT.list.length) rktTick(dt); dscTick(dt); dscStormTick(dt); } catch (e) { console.warn('wnew', e); } })(zSpecialTick);
 // leaving a place / dungeon / dying: nothing keeps flying
 playerDie = (o => function () { try { rktClear(); if (DSC.on) dscCatch(true); } catch (e) { } return o.apply(this, arguments); })(playerDie);
+/* ============ 长矛 · 六路枪法 + 长矛 / 锤子 own skill effects (owner 6 Dec) ============
+   Owner: 长矛是中国武器，武术上有很多式 — the attack button now walks through six classic spear moves (combo resets after
+   1.3 s without attacking), each with its own body motion (RIG keys), reach / width, damage share and trail:
+     扎枪 straight thrust (long, narrow)   拦枪 sweep outward to the left (wide)   拿枪 sweep inward to the right (wide)
+     崩枪 snap the tip upward (staggers)   点枪 three quick pecks              回马枪 turn round and thrust (360°, knock-back, ends the combo)
+   The average damage of the six ≈ the old thrust (balance unchanged). The move name flashes small above you.
+   Owner: 锤子和长矛的技能对应刀和镐子重复了特效 — 穿云突刺 now draws 「游龙」 (two light spirals winding along the dash,
+   wind rings, a long spear-light out of the end); 震地 drops a giant phantom hammer, a SQUARE shockwave and heaving
+   ground slabs (the pick's round rings + spokes and the katana's dash lines are gone from these two). */
+const SPR = { i: -1, t: -9, on: false, cur: 0 };
+const _sk = (t, g, f, u, tw, ln) => [t, g, f, u, tw || 0, ln || 0];
+const _sn = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const SP0 = [[.24, 1.1, .2], [-.06, .14, .99], [0, .99, -.14], 0, 0], spk0 = t => [t].concat(SP0);
+const SPR_K = [
+  /* 扎 */ [spk0(0), _sk(.38, [.3, 1.16, -.22], [-.04, .1, .99], [0, .99, -.1], .28, -.06), _sk(.58, [.08, 1.22, .78], [-.04, .04, 1], [0, 1, -.04], -.22, .16), spk0(1)],
+  /* 拦 */ [spk0(0), _sk(.3, [.32, 1.15, .1], [.6, .1, .8], [0, 1, 0], .3, -.04), _sk(.6, [.08, 1.15, .45], [-.88, .05, .48], [0, 1, 0], -.45, .1), spk0(1)],
+  /* 拿 */ [spk0(0), _sk(.3, [.12, 1.15, .1], [-.6, .1, .8], [0, 1, 0], -.3, -.04), _sk(.6, [.34, 1.15, .45], [.88, .05, .48], [0, 1, 0], .45, .1), spk0(1)],
+  /* 崩 */ [spk0(0), _sk(.3, [.25, .98, .3], [0, -.38, .93], [0, .93, .38], .1, .08), _sk(.52, [.2, 1.25, .45], [0, .78, .62], [0, .62, -.78], -.1, -.05), _sk(.7, [.2, 1.25, .45], [0, .75, .66], [0, .66, -.75], -.1, -.05), spk0(1)],
+  /* 点 */ [spk0(0), _sk(.2, [.2, 1.16, .5], [0, .12, .99], [0, 1, 0], -.1, .1), _sk(.33, [.24, 1.1, .2], [0, .14, .99], [0, 1, 0], 0, 0), _sk(.5, [.2, 1.18, .52], [.05, .08, 1], [0, 1, 0], -.1, .12), _sk(.64, [.24, 1.1, .2], [0, .14, .99], [0, 1, 0], 0, 0), _sk(.8, [.2, 1.2, .55], [-.05, .1, 1], [0, 1, 0], -.12, .14), spk0(1)],
+  /* 回马 */ [spk0(0), _sk(.22, [.3, 1.2, -.15], [.3, .1, -.95], [0, 1, 0], 1.6, -.05), _sk(.55, [.15, 1.2, .5], [-.2, .05, .98], [0, 1, 0], -4.6, .1), _sk(.72, [.05, 1.24, .82], [0, .04, 1], [0, 1, 0], -6.1, .24), [1, SP0[0], SP0[1], SP0[2], -6.283, 0]]];
+SPR_K.forEach(keys => keys.forEach(K => { K[2] = _sn(K[2]); K[3] = _sn(K[3]); }));
+// per move: name, reach, width (rad), how many it can hit, damage share, rig dur / hit
+const SPR_P = [
+  { n: '扎枪', rng: 4.3, arc: .55, hits: 4, mul: 1, dur: .42, hit: .55 },
+  { n: '拦枪', rng: 3.6, arc: 2.0, hits: 4, mul: .8, dur: .44, hit: .55 },
+  { n: '拿枪', rng: 3.6, arc: 2.0, hits: 4, mul: .8, dur: .44, hit: .55 },
+  { n: '崩枪', rng: 3.4, arc: .9, hits: 3, mul: 1, dur: .4, hit: .5, stg: .45 },
+  { n: '点枪', rng: 4.0, arc: .5, hits: 2, mul: .42, dur: .46, hit: .25, peck: 3 },
+  { n: '回马枪', rng: 3.6, arc: 6.3, hits: 6, mul: 1.3, dur: .6, hit: .62, kb: 7 }];
+const SPR_R = SPR_K.map((keys, i) => ({ gR: -.28, gL: .32, dur: SPR_P[i].dur, hit: SPR_P[i].hit, keys }));
+const SPR_BASE = RIG.spear;
+swing = (o => function () {
+  if (S.wp !== 'spear') return o.apply(this, arguments);
+  const i = S.t - SPR.t > 1.3 || SPR.i >= 5 ? 0 : SPR.i + 1; SPR.i = i; SPR.t = S.t; SPR.cur = i; RIG.spear = SPR_R[i];
+  const r = o.apply(this, arguments);
+  const P = SPR_P[i]; if (P.peck) for (let k = 1; k < P.peck; k++) setTimeout(() => { try { if (S.wp === 'spear' && !S.dead && !S.paused) { SPR.cur = 4; swingLand(); } } catch (e) { } }, (S.swingD * P.hit + k * .1) * 1000);
+  try { sprLabel(P.n, i === 5); } catch (e) { }
+  return r; })(swing);
+swingLand = (o => function () {
+  if (S.wp !== 'spear') return o.apply(this, arguments);
+  const W = WEAP.spear, P = SPR_P[SPR.cur] || SPR_P[0], keep = [W.rng, W.arc, W.hits];
+  W.rng = P.rng; W.arc = P.arc; W.hits = P.hits; SPR.on = true;
+  try { return o.apply(this, arguments); } finally { W.rng = keep[0]; W.arc = keep[1]; W.hits = keep[2]; SPR.on = false; try { sprTrail(SPR.cur); } catch (e) { } } })(swingLand);
+dmgRoll = (o => function (z, d) { const r = o.apply(this, arguments); try { if (SPR.on) r.d *= (SPR_P[SPR.cur] || SPR_P[0]).mul; } catch (e) { } return r; })(dmgRoll);
+hurtZombie = (o => function (z, dmg, dx, dz) { const r = o.apply(this, arguments);
+  try { if (SPR.on && z && !z.dead && !z.boss && !z.mirror) { const P = SPR_P[SPR.cur];
+      if (P.stg && !(z.stg > 0)) { z.stg = z.stg0 = P.stg; z.atkT = 0; }
+      if (P.kb) { const ex = z.pos.x - player.pos.x, ez = z.pos.z - player.pos.z, d = Math.hypot(ex, ez) || 1; z.knx = ex / d * P.kb; z.knz = ez / d * P.kb; } } } catch (e) { } return r; })(hurtZombie);
+// a different weapon in hand: the plain rig comes back (other code may read RIG.spear)
+equip = (o => function () { const r = o.apply(this, arguments); try { if (S.wp !== 'spear') { RIG.spear = SPR_BASE; SPR.i = -1; } } catch (e) { } return r; })(equip);
+function sprLabel(n, big) { const PY = typeof fxPY === 'function' ? fxPY() : 0; if (typeof x9Label !== 'function') return;
+  x9Label([[n, big ? '#ffd27a' : '#e8f0ff']], player.pos.x, PY + 2.6, player.pos.z); }
+function sprTrail(i) { const [dx, dz] = aimDir(), f = Math.atan2(dx, dz), x = player.pos.x, z = player.pos.z, y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.15, P = SPR_P[i], c = 0xe8f0ff;
+  const at = (a, r) => [x + Math.sin(f + a) * r, z + Math.cos(f + a) * r];
+  if (i === 0 || i === 4) { const [ex, ez] = at(0, P.rng); fxBeam(x + dx * .6, z + dz * .6, ex, ez, i === 4 ? .07 : .1, .16, c, .85, y, .05); if (i === 0) fxBeam(x + dx * 1.4, z + dz * 1.4, ex + dx * .4, ez + dz * .4, .22, .12, 0x9ac8ff, .45, y, .04); }
+  else if (i === 1 || i === 2) { const s = i === 1 ? -1 : 1; for (let k = 0; k < 6; k++) { const a0 = s * (-.9 + k * .3), a1 = a0 + s * .3, [x1, z1] = at(a0, P.rng * .85), [x2, z2] = at(a1, P.rng * .85); fxBeam(x1, z1, x2, z2, .12, .18 + k * .02, k > 3 ? 0x9ac8ff : c, .8, y + (k - 3) * .03, .06); } }
+  else if (i === 3) { const [ex, ez] = at(0, P.rng * .8); fxBeam(ex - dx * .2, ez - dz * .2, ex, ez, .12, .25, 0xfff0c0, .9, y + .2, 1.6); fxRing(ex, ez, .2, 1.1, .25, c, .6, y - 1); }
+  else if (i === 5) { fxRing(x, z, .6, P.rng, .3, 0xffd27a, .8, y - .6); const [ex, ez] = at(0, P.rng + .6); fxBeam(x, z, ex, ez, .16, .2, 0xffe6a8, .9, y, .06); S.shake = Math.max(S.shake || 0, .14); } }
+
+/* ---------- skill effects ---------- */
+const _spBasic = (c, a) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: a == null ? .8 : a, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+function spearSkillFx(sx, sz, ex, ez, dx, dz) {   // 穿云突刺 · 游龙
+  const y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.15, len = Math.hypot(ex - sx, ez - sz) || 1, nx = -dz, nz = dx, G = new THREE.Group();
+  const helix = (ph, col) => { const pts = []; for (let k = 0; k <= 48; k++) { const f = k / 48, a = ph + f * Math.PI * 6, r = .55 * (1 - f * .4); pts.push(new THREE.Vector3(sx + dx * len * f + nx * Math.cos(a) * r, y + Math.sin(a) * r, sz + dz * len * f + nz * Math.cos(a) * r)); }
+    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, .06, 5), _spBasic(col, .9)); G.add(m); return m; };
+  const h1 = helix(0, 0xbfe2ff), h2 = helix(Math.PI, 0xffe2a0);
+  const rings = []; for (let k = 0; k < 5; k++) { const f = (k + 1) / 6, m = new THREE.Mesh(new THREE.TorusGeometry(.5, .035, 4, 28), _spBasic(0xe8f4ff, .7)); m.position.set(sx + dx * len * f, y, sz + dz * len * f); m.rotation.y = Math.atan2(dx, dz); m.userData.f = f; G.add(m); rings.push(m); }
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(.2, 6, 8, 1, true), _spBasic(0xd8ecff, .75)); cone.rotation.x = Math.PI / 2; const cw = new THREE.Group(); cw.add(cone); cone.position.z = 3; cw.position.set(ex, y, ez); cw.rotation.y = Math.atan2(dx, dz); G.add(cw);
+  const n1 = h1.geometry.index ? h1.geometry.index.count : 0;
+  x9Run(G, .85, k => { const grow = Math.min(1, k / .35), fade = k < .45 ? 1 : 1 - (k - .45) / .55;
+    for (const h of [h1, h2]) { if (n1) h.geometry.setDrawRange(0, Math.floor(n1 * grow / 6) * 6); h.material.opacity = .9 * fade; }
+    rings.forEach(m => { const t = Math.max(0, Math.min(1, (k - m.userData.f * .3) / .5)); m.scale.setScalar(1 + t * 1.6); m.material.opacity = .7 * (1 - t); });
+    const t2 = Math.max(0, (k - .3) / .7); cw.scale.set(1 + t2 * .5, 1 + t2 * .5, .3 + t2 * 1.2); cone.material.opacity = .75 * (1 - t2); });
+  try { burst(ex, y, ez, 0xe0ecff, 22, 7); fxFlash(0xd8ecff, .16, .25); } catch (e) { } }
+function hammerSkillFx(px, pz, dx, dz) {   // 震地 · 撼山
+  const gy = typeof fxPY === 'function' ? fxPY() : 0, tx = px + dx * 1.6, tz = pz + dz * 1.6, face = Math.atan2(dx, dz), G = new THREE.Group();
+  const ph = new THREE.Group(), pm2 = _spBasic(0xffb060, .55); ph.add(new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.3, 1.3), pm2)); const hf = new THREE.Mesh(new THREE.BoxGeometry(.28, 3.2, .28), pm2); hf.position.y = 2.2; ph.add(hf);
+  for (const s of [-1, 1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(.08, 1.4, 1.4), _spBasic(0xfff0c0, .7)); f.position.x = s * 1.5; ph.add(f); }
+  ph.position.set(tx, gy + 7, tz); ph.rotation.y = face + Math.PI / 2; G.add(ph);
+  const sq = (rot) => { const g = new THREE.Group(), m = _spBasic(0xffc070, .85); for (let i = 0; i < 4; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(2, .06, .14), m); const a = i * Math.PI / 2; b.position.set(Math.sin(a) * 1, 0, Math.cos(a) * 1); b.rotation.y = a + Math.PI / 2; g.add(b); }
+    g.position.set(tx, gy + .08, tz); g.rotation.y = face + rot; g.visible = false; G.add(g); return g; };
+  const q1 = sq(0), q2 = sq(Math.PI / 4), q3 = sq(0);
+  const slabs = [], sm = new THREE.MeshLambertMaterial({ color: 0x7a6a58, flatShading: true });
+  for (let i = 0; i < 16; i++) { const r = i < 8 ? 2.2 : 3.6, a = (i % 8) / 8 * Math.PI * 2 + (i < 8 ? 0 : .39), s = new THREE.Mesh(new THREE.BoxGeometry(.95, .32, .95), sm);
+    s.position.set(tx + Math.sin(a) * r, gy - .3, tz + Math.cos(a) * r); s.rotation.y = a; s.userData = { a, r, d: (i < 8 ? 0 : .06) + Math.random() * .04 }; s.visible = false; G.add(s); slabs.push(s); }
+  let hit = false;
+  x9Run(G, 1.2, k => { const T = .2;
+    if (k < T) { const e = k / T; ph.position.y = gy + 7 - 6.35 * e * e; }
+    else { if (!hit) { hit = true; try { burst(tx, gy + .3, tz, 0x8a7a6a, 34, 9); burst(tx, gy + .5, tz, 0xffd27a, 16, 6); fxFlash(0xffe0b0, .28, .3); S.shake = Math.max(S.shake || 0, .55); } catch (e) { } }
+      const t = (k - T) / (1 - T); ph.position.y = gy + .65; pm2.opacity = .55 * Math.max(0, 1 - t * 2.2);
+      [[q1, 0, 9], [q2, .08, 7], [q3, .18, 5]].forEach(([q, d, R]) => { const u = Math.max(0, Math.min(1, (t - d) / .6)); q.visible = u > 0 && u < 1; q.scale.setScalar(.5 + u * R); q.children[0].material.opacity = .85 * (1 - u); });
+      slabs.forEach(s => { const u = Math.max(0, t - s.userData.d), up = u < .25 ? u / .25 : Math.max(0, 1 - (u - .25) / .6); s.visible = up > 0; s.position.y = gy - .3 + up * .55; s.rotation.x = up * .35 * Math.cos(s.userData.a); s.rotation.z = up * .35 * Math.sin(s.userData.a); }); } });
+  try { WSFX.hammer.hit(); } catch (e) { } }
 /* ============ 工作台 2.0 (owner 6 Dec: 合成台的界面需要改，现在要滑来滑去根本不知道能干嘛，要一个一个看) ============
    One window like the 烹饪 2.0 page (reuses its ck2 classes): header with an anvil + 「!」, the two 合成位 always on top,
    category tabs 现在能做 / 子弹·医疗 / 合成材料 / 武器图纸 / 宠物装备 / 首领印记 / 修理 (counts; remembered), every recipe
@@ -37077,4 +37172,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796538309').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796538593').catch(()=>{});</script></body></html>
