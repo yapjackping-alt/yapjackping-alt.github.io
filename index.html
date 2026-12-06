@@ -23479,7 +23479,7 @@ try { if (FASH2_ON && typeof SKIN_P !== 'undefined') {
 
 /* wings keep you fast in water (owner 18 Nov: "带了翅膀不会被水影响速度"): with any wings on — 炽天之翼 / 天穹神裔's crystal wings,
    or a wings item — swimming / wading no longer slows you down */
-const hasWings = () => { try { return !!((typeof wingBlockName === 'function' && wingBlockName()) || (typeof wingActive === 'function' && wingActive()) || (typeof ptFlyRide === 'function' && ptFlyRide())); } catch (e) { return false; } };
+const hasWings = () => { try { return !!((typeof wingBlockName === 'function' && wingBlockName()) || (typeof wingActive === 'function' && wingActive()) || (typeof ptFlyRide === 'function' && ptFlyRide()) || (typeof ptWaterRide === 'function' && ptWaterRide())); } catch (e) { return false; } };
 if (typeof swimMul === 'function') swimMul = (o => function () { if (!hasWings()) return o();
   // the other wrappers (abyss cards…) still count: only the water part is switched off for this call
   const a = typeof SWN !== 'undefined' ? SWN.on : null, b = typeof SW !== 'undefined' ? SW.b : null;
@@ -23498,7 +23498,7 @@ swn2Tick = (o => function (dt) { if (!hasWings()) { WFLY.on = false; return o(dt
   WFLY.on = deep; if (!deep) { WFLY.ly = null; return; }
   /* owner 30 Nov: wings over the island's water use the SAME pose and height as running-flight on land (z_wrun glide: 1.2 m, lean,
      legs trailing) — the sword keeps its own low ride. WFLY.lvl = the water level (ripples / spray) */
-  WFLY.lvl = lvl; const wl = (typeof jswOn === 'function' && jswOn()) ? .35 : (typeof WRUN !== 'undefined' && WRUN.L) || 1.2;
+  WFLY.lvl = lvl; const wl = (typeof ptWaterRide === 'function' && ptWaterRide()) ? 0 : (typeof jswOn === 'function' && jswOn()) ? .35 : (typeof WRUN !== 'undefined' && WRUN.L) || 1.2;
   WFLY.ly = WFLY.ly == null ? .35 : WFLY.ly + (wl - WFLY.ly) * Math.min(1, dt * 5); WFLY.y = lvl + WFLY.ly + Math.sin(S.t * 2.2) * .06;
   const mv = Math.hypot(input.mx || 0, input.mz || 0) > .1; WFLY.bt -= dt;
   if (WFLY.bt <= 0) { WFLY.bt = mv ? .08 : .5; burst(player.pos.x + rand(-.25, .25), lvl + .04, player.pos.z + rand(-.25, .25), mv ? 0xdff6ff : 0xfff0c8, mv ? 3 : 2, mv ? 2 : 1); } })(swn2Tick);
@@ -23507,7 +23507,7 @@ terOff = (o => function () { return WFLY.on ? WFLY.y : o(); })(terOff);
 // ripples the water under you. All wing kinds read WFLY.on and beat at WFLAP_SP with the same clock (performance.now), so
 // the sound and the rings land on the down-stroke of what you see.
 const WFL2 = { k: -1 };
-function wflapTick() { if (!WFLY.on) { WFL2.k = -1; return; }
+function wflapTick() { if (!WFLY.on || (typeof ptWaterRide === 'function' && ptWaterRide())) { WFL2.k = -1; return; }
   const T = performance.now() / 1000, ph = T * WFLAP_SP / (Math.PI * 2) + .25, k = Math.floor(ph);   // +.25: the beat lands as the wing sweeps down
   if (k === WFL2.k) return; const first = WFL2.k < 0; WFL2.k = k; if (first) return;
   const px = player.pos.x, pz = player.pos.z, lvl = WFLY.lvl != null ? WFLY.lvl : WFLY.y - .35, mv = Math.hypot(input.mx || 0, input.mz || 0) > .1;
@@ -34182,12 +34182,14 @@ const ptPsTxt = (K, s) => { const v = K.ps[1] * PT_PSM[s]; return K.ps[2].replac
 const RIDE_BASE = .35, RIDE_ALT = 3.2;
 // riding a winged pet (秃鹫 乌鸦 吸血蝠): always up in the air (owner 30 Nov), over sea, rivers and lakes too (hasWings in z_fash2.js asks this)
 function ptFlyRide() { if (!PT.ride) return false; const P = PETS.get(PT.ride); return !!(P && PTK[ptKind(P.p)].fly); }
+// riding a horse (any stage): it runs ON the water — sea, rivers, lakes, island ponds (owner 7 Dec: 马也应该可以在水上漂)
+function ptWaterRide() { if (!PT.ride) return false; const P = PETS.get(PT.ride); return !!(P && ptKind(P.p) === 'horse'); }
 function ptRideOk(p) { return p && ptCanRide(p) && p.mode === 'follow'; }
 // 王者 and 神兽 can be ridden; a horse already when grown (成年) — it is a riding animal (owner 7 Dec)
 function ptCanRide(p) { return !!p && (ptStg(p) >= 2 || (ptKind(p) === 'horse' && ptStg(p) >= 1)); }
 function ptRideWhy() { if (S.dead) return '倒下了'; if (S.dun) return '副本里不能骑'; if (S.boat) return '在船上'; if ((typeof SW !== 'undefined' && SW.b) || (typeof SWN !== 'undefined' && SWN.on)) return '在水里';
   if (S.up || S.fall || S.climbA || (S.fl | 0)) return '在楼上 / 爬梯'; if (document.body.classList.contains('bOpen') || (typeof GV !== 'undefined' && GV.on)) return '在建造';
-  if ((typeof WFLY !== 'undefined' && WFLY.on && !ptFlyRide()) || (typeof JSW !== 'undefined' && JSW.on)) return '正在飞'; if (typeof pvpIn === 'function' && pvpIn()) return '竞技场里不能骑'; return ''; }
+  if ((typeof WFLY !== 'undefined' && WFLY.on && !ptFlyRide() && !ptWaterRide()) || (typeof JSW !== 'undefined' && JSW.on)) return '正在飞'; if (typeof pvpIn === 'function' && pvpIn()) return '竞技场里不能骑'; return ''; }
 function ptRideToggle() { if (PT.ride) { ptRideOff(true); return; } const P = ptFollowP(); if (!P || !ptRideOk(P.p)) { feed('只有王者阶段（马是成年）、跟着你的宠物才能骑', '#ff9b8a'); return; }
   const w = ptRideWhy(); if (w) { feed('现在不能骑：' + w, '#ff9b8a'); return; }
   PT.ride = P.p.id; PT.seat = P.top || 1; PT.rideK = 0; try { sfx.pick(); } catch (e) { } animalVoice({ pos: P.pos, animal: ptKind(P.p) === 'dog' ? 'dog' : ptKind(P.p), pet: 'dog' }, 'idle'); feed('骑上了 ' + P.p.n, '#ffd27a'); ptRideBtn(); }
@@ -34291,7 +34293,7 @@ function pt3Help() {
   const tame = Object.keys(PTK).filter(k => k !== 'dog').map(k => ptName(k) + (PTK[k].egg ? '（蛋）' : '') + '·' + regionLabel(PTK[k].t)).join('、');
   return '· 同一时间带 1 只宠物出门，它跟你一起打怪，还给你加成（跟随加成）。<br>· 带着它打怪就涨经验，宠物自己升级，不用等你的等级。<br>' +
     '· 到 Lv.10 / Lv.25 / Lv.40 用材料进化：幼年 → 成年 → 王者 → 神兽。王者和神兽可以骑（马成年就能骑），会飞的宠物骑上去能飞过水面。<br>' +
-    '· 每种宠物骑起来快慢不一样，卡片上写着「骑乘速度」；在哪只的页面点「骑上去」就骑哪只。马最快，进化成神兽「神马」最适合跑图。<br>' +
+    '· 每种宠物骑起来快慢不一样，卡片上写着「骑乘速度」；在哪只的页面点「骑上去」就骑哪只。马最快，骑着它还能在海、河、湖和池塘的水面上跑；进化成神兽「神马」最适合跑图。<br>' +
     '· 宠物零食（资源商店 · 宠物）喂了直接涨经验：普通 +300、特级 +1500、传说 +6000。<br>' +
     '· 野外能驯服的动物被打倒时偶尔掉幼崽或蛋（约 5%，成群的 3.5%）。带回海岛，在「孵化」里放进宠物窝，等一会儿就能领。<br>' +
     '· 能驯服的：' + tame + '。狗还是在野外从狗妈妈身边带小狗回家。<br>· 宠物装备在海岛工作台「合成 → 宠物装备」里做。<br>· 宠物窝满了可以点上面的「扩建」。'; }
@@ -34484,6 +34486,18 @@ skinFxTick = (o => function (dt) { o(dt); try {
     else if (RB.lean) { RB.lean = 0; if (pm && pm.body) pm.body.rotation.x = 0; }
   } catch (e) { } })(skinFxTick);
 terOff = (o => function () { const v = o.apply(this, arguments); return PT.ride && S.isl ? v + rideBob() : v; })(terOff);
+
+/* ---- a ridden horse runs on the water (owner 7 Dec: 马也应该可以在水上漂): hasWings() counts it (z_fash2), so the mainland
+   lets you over deep water and the island's WFLY holds you at the water level (wl 0); here the horse's own body is kept ON the
+   surface (gndY / the island wading would sink it) and its hooves throw spray + rings while it runs ---- */
+const HWR = { t: 0 };
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { if (!PT.ride || !ptWaterRide()) return r; const P = PETS.get(PT.ride); if (!P || !P.pos) return r;
+    let lvl = null; if (S.isl) { if (typeof WFLY !== 'undefined' && WFLY.on) lvl = WFLY.lvl; } else if (!S.dun && waterAt(P.pos.x, P.pos.z) > .05 && (typeof bridgeY !== 'function' || bridgeY(P.pos.x, P.pos.z) == null)) lvl = typeof WATER_Y !== 'undefined' ? WATER_Y + .03 : 0;
+    if (lvl == null) return r; P.pos.y = lvl; if (P.g) P.g.position.y = lvl;
+    HWR.t -= dt; const mv = P.mv || 0; if (HWR.t <= 0) { HWR.t = mv > 2 ? .09 : .5;
+      burst(P.pos.x + rand(-.4, .4), lvl + .05, P.pos.z + rand(-.4, .4), 0xdff6ff, mv > 2 ? 4 : 2, mv > 2 ? 2.5 : 1);
+      if (mv > 2 && Math.random() < .35) try { fxRing(P.pos.x, P.pos.z, .2, 1.4, .6, 0xe8fbff, .55, lvl + .03); } catch (e) { } }
+  } catch (e) { } return r; })(petsTick);
 
 /* ---- pet snacks ---- */
 // prices in the old unit; the resource shop's ×5 (GEM_X, owner 7 Dec: 零食太便宜 / 全部要贵很多) makes them 30 / 125 / 450 晶石
@@ -38382,4 +38396,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796584354').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796585051').catch(()=>{});</script></body></html>
