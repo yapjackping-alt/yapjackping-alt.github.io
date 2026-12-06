@@ -35275,6 +35275,101 @@ buildMesh = (o => function (type) {
       const b = new THREE.Mesh(new THREE.BoxGeometry(.12, .13, .12), new THREE.MeshBasicMaterial({ color: 0xffd890 })); b.position.y = .99; g.add(b); lampGlow(g, .99, .9); }
     return g; } catch (e) { console.warn('garden props', e); return o.apply(this, arguments); }
 })(buildMesh);
+/* ============ Q版方块伙伴 (owner 6 Dec item 20: 矮人、精灵改成可爱胖胖的造型 — answers: Q版大头 ≈ 2 heads tall; keep the dwarf's big
+   beard + horned helmet and the elf's pointed ears + green hood; clothes in the class colour; a class prop for every class;
+   big eyes + blush + small mouth; a bouncy hop when walking. A first try with round smooth parts was REJECTED:
+   「不行得符合游戏啊 方块像素」 — everything is built from boxes like the rest of the game, the face is drawn with flat pixel blocks) ============
+   chibiModel(c) builds the same rig the companion code drives ({g, body, head, legL, legR, armL, armR}): a big cube head
+   (≈ half the height), a chubby box body with a lighter belly block, stubby box legs / arms with square hands; the face is
+   square pixel eyes with a white glint (they blink), pink blush blocks and a tiny mouth block; race parts and the class prop
+   are boxes too. compModel is replaced; the walk hop + blink run in a compsTick wrapper. */
+const CHB = { mats: {} };
+function chbM(c, basic) { const k = c + (basic ? 'b' : ''); let m = CHB.mats[k]; if (!m) { m = CHB.mats[k] = basic ? new THREE.MeshBasicMaterial({ color: c }) : new THREE.MeshLambertMaterial({ color: c }); m.userData.keep = 1; } return m; }
+const CHB_BOX = () => CHB.box || (CHB.box = new THREE.BoxGeometry(1, 1, 1));
+function cb(p, w, h, d, col, x, y, z, rx, ry, rz, basic) { const o = new THREE.Mesh(CHB_BOX(), chbM(col, basic)); o.scale.set(w, h, d); o.position.set(x || 0, y || 0, z || 0); o.rotation.set(rx || 0, ry || 0, rz || 0); o.castShadow = true; p.add(o); return o; }
+const chbLt = (c, k) => { const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, f = v => Math.max(0, Math.min(255, Math.round(v * k))); return (f(r) << 16) | (f(g) << 8) | f(b); };
+function chibiModel(c) {
+  const R = COMP_ROLES[c.role] || COMP_ROLES.拾荒者, RC = compRaceOf(c), s = c.seed | 0, elf = c.race === 'elf';
+  const skin = RC.skins[s % RC.skins.length], cloth = R.c, pants = elf ? 0x3a4a34 : [0x3a2e24, 0x2a2a33, 0x4a3a2a][(s >>> 3) % 3];
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  // chubby body: torso + lighter belly + belt with a gold buckle
+  cb(body, .44, .36, .32, cloth, 0, .41, 0); cb(body, .34, .24, .05, chbLt(cloth, 1.18), 0, .38, .175);
+  cb(body, .46, .06, .34, 0x4a3420, 0, .3, 0); cb(body, .08, .07, .02, 0xd8b050, 0, .3, .18);
+  // big cube head
+  const head = new THREE.Group(); head.position.y = .84; body.add(head);
+  cb(head, .52, .48, .48, skin, 0, 0, 0);
+  // pixel face: square eyes with a glint, blush, tiny mouth
+  const eyes = new THREE.Group(); head.add(eyes);
+  for (const sd of [-1, 1]) { const e = new THREE.Group(); e.position.set(sd * .12, -.01, .245); eyes.add(e);
+    cb(e, .1, .12, .015, 0x1e1a24, 0, 0, 0); cb(e, .035, .035, .01, 0xffffff, -.02, .03, .01, 0, 0, 0, 1); cb(e, .02, .02, .01, 0xffffff, .025, -.035, .01, 0, 0, 0, 1);
+    cb(head, .08, .04, .012, 0xff9aa8, sd * .19, -.09, .245, 0, 0, 0, 1); }
+  const mouth = cb(head, .06, .022, .012, 0x7a2a2a, 0, -.12, .245);
+  // stubby legs with dark boots, short arms with square hands
+  const legL = new THREE.Group(), legR = new THREE.Group(); legL.position.set(-.11, .23, 0); legR.position.set(.11, .23, 0); g.add(legL); g.add(legR);
+  for (const L of [legL, legR]) { cb(L, .15, .16, .17, pants, 0, -.08, 0); cb(L, .16, .07, .22, 0x2a2420, 0, -.19, .02); }
+  const armL = new THREE.Group(), armR = new THREE.Group(); armL.position.set(-.29, .55, 0); armR.position.set(.29, .55, 0); body.add(armL); body.add(armR);
+  for (const A of [armL, armR]) { cb(A, .12, .22, .13, cloth, 0, -.1, 0); cb(A, .13, .1, .14, skin, 0, -.25, 0); }
+  if (elf) {
+    // green hood (top, back, sides, a floppy tip), pointed pixel ears, fringe under the hood, short cape
+    const hd = 0x3f7a46, hd2 = 0x2e6a38;
+    cb(head, .58, .1, .54, hd, 0, .28, -.01); cb(head, .58, .52, .08, hd, 0, .03, -.27); for (const sd of [-1, 1]) cb(head, .07, .5, .52, hd, sd * .29, .03, -.01);
+    cb(head, .2, .16, .16, hd, 0, .26, -.34, .5, 0, 0); cb(head, .11, .1, .12, hd, 0, .33, -.44, .9, 0, 0);
+    cb(head, .6, .07, .1, hd2, 0, -.24, .0);
+    for (const sd of [-1, 1]) { cb(head, .1, .1, .08, skin, sd * .36, .0, .05); cb(head, .08, .08, .06, skin, sd * .43, .06, .05); cb(head, .06, .06, .05, skin, sd * .49, .12, .05); }
+    const hc = [0xe8c878, 0xa8643a, 0xd8d8e0][s % 3]; for (const [x, w, h] of [[-.16, .14, .1], [-.03, .14, .13], [.11, .14, .1], [.2, .1, .07]]) cb(head, w, h, .05, hc, x, .225 - h / 2 + .02, .24);
+    cb(body, .4, .34, .04, 0x2e5a34, 0, .4, -.19);
+    // a little pixel bow in the left hand
+    const bow = new THREE.Group(); bow.position.set(0, -.25, .08); armL.add(bow);
+    for (let i = -3; i <= 3; i++) cb(bow, .035, .07, .035, 0x7a5030, 0, i * .065, Math.abs(i) * Math.abs(i) * -.009 + .05);
+    cb(bow, .008, .44, .008, 0xe8e0d0, 0, 0, -.03, 0, 0, 0, 1);
+  } else {
+    // iron helmet with rim, stepped horns; big pixel beard (3 colours by seed), moustache, button nose
+    const ir = 0x8a8f98, ir2 = 0x5a5f68, hn = 0xf0e4c8;
+    cb(head, .56, .16, .52, ir, 0, .24, 0); cb(head, .6, .05, .56, ir2, 0, .15, 0); cb(head, .3, .06, .3, ir, 0, .34, 0); cb(head, .06, .06, .06, 0xd8b050, 0, .4, 0);
+    for (const sd of [-1, 1]) { cb(head, .1, .08, .08, hn, sd * .33, .24, 0); cb(head, .08, .1, .07, hn, sd * .4, .3, 0); cb(head, .06, .1, .06, hn, sd * .44, .39, 0); cb(head, .04, .07, .04, hn, sd * .45, .46, 0); }
+    const bc = [0xb0602e, 0x6a4430, 0xe0d4c0][s % 3];
+    cb(head, .5, .2, .08, bc, 0, -.17, .26); cb(head, .38, .14, .08, bc, 0, -.33, .24); cb(head, .22, .1, .07, bc, 0, -.44, .21); cb(head, .3, .05, .05, chbLt(bc, .85), 0, -.08, .27);
+    for (const sd of [-1, 1]) cb(head, .06, .24, .3, bc, sd * .25, -.13, .1);
+    cb(head, .07, .06, .05, 0xe89a80, 0, -.04, .27); mouth.visible = false; eyes.position.y = .03;
+    // a short pixel blunderbuss in the right hand
+    cb(armR, .07, .07, .36, 0x2a2a30, 0, -.26, .16); cb(armR, .1, .09, .14, 0x6a4426, 0, -.26, -.02); cb(armR, .1, .1, .04, 0x3a3a40, 0, -.26, .34);
+  }
+  chbProp(c.role, body, s);
+  if (c.role === '药师') { cb(body, .1, .03, .02, 0xe0393e, 0, .46, .2, 0, 0, 0, 1); cb(body, .03, .1, .02, 0xe0393e, 0, .46, .2, 0, 0, 0, 1); }
+  return { g, body, head, legL, legR, armL, armR, hip: .23, chibi: 1, eyes };
+}
+// a prop for every class, all boxes (back / belt / head)
+function chbProp(role, body, s) {
+  const wd = 0x7a5030, met = 0x9aa0a8, back = new THREE.Group(); back.position.set(0, .42, -.2); body.add(back);
+  if (role === '猎户') { cb(back, .1, .3, .1, 0x6a4a2a, .08, 0, -.04, 0, 0, .3); for (let i = 0; i < 3; i++) { cb(back, .02, .12, .02, 0xd8d0c0, .02 + i * .035, .18 + i * .01, -.04, 0, 0, .3); cb(back, .045, .04, .02, 0xe04a3a, .0 + i * .035, .25 + i * .01, -.04, 0, 0, .3); } }
+  else if (role === '老兵') { cb(back, .34, .34, .04, 0x5a6a4a, 0, 0, -.03); cb(back, .26, .26, .02, 0x6a7a5a, 0, 0, -.06); cb(back, .08, .08, .03, met, 0, 0, -.08); }
+  else if (role === '药师') { cb(back, .3, .24, .14, 0xf0ece0, 0, 0, -.06); cb(back, .11, .04, .02, 0xe0393e, 0, 0, -.14, 0, 0, 0, 1); cb(back, .04, .11, .02, 0xe0393e, 0, 0, -.14, 0, 0, 0, 1); }
+  else if (role === '铁匠') { cb(back, .04, .4, .04, wd, 0, 0, -.03, 0, 0, .6); cb(back, .2, .1, .1, met, -.12, .16, -.03, 0, 0, .6); }
+  else if (role === '木匠') { cb(back, .04, .42, .04, wd, 0, 0, -.03, 0, 0, -.6); cb(back, .14, .14, .03, met, .13, .14, -.03, 0, 0, -.6); cb(back, .03, .14, .035, 0xd8dce0, .2, .1, -.03, 0, 0, -.6); }
+  else if (role === '拾荒者') { cb(back, .36, .36, .22, 0x8a7a5a, 0, -.02, -.1); cb(back, .14, .08, .12, 0x6a5a3a, 0, .19, -.1); }
+  else if (role === '农夫') { const hat = new THREE.Group(); hat.position.set(0, 1.12, 0); body.add(hat); cb(hat, .76, .04, .72, 0xd8c070, 0, 0, 0); cb(hat, .44, .14, .42, 0xd8c070, 0, .08, 0); cb(hat, .45, .045, .43, 0xb03a2a, 0, .04, 0); }
+  else if (role === '商贩') { cb(back, .34, .32, .18, 0x6a3a4a, 0, 0, -.08); cb(back, .36, .04, .2, 0xd8b050, 0, .1, -.08); cb(body, .1, .12, .08, 0xd8b050, .22, .25, .14); }
+}
+const compModel0 = compModel;
+compModel = function (c) {
+  if (!c.v) compInit(c, true);
+  let h; try { h = chibiModel(c); } catch (e) { console.warn('chibi', e); h = null; }
+  if (!h) return compModel0(c);
+  const RC = compRaceOf(c), sc = c.race === 'elf' ? 1.02 : 1.06; h.g.scale.setScalar(sc);
+  { const lab = labelSprite(RC.n + '·' + c.role + ' ' + c.n, '#bff7c8', .85); lab.position.set(0, 1.55 / sc, 0); lab.scale.x /= sc; lab.scale.y /= sc; h.g.add(lab); }
+  blob(.45, h.g); scene.add(h.g); return h;
+};
+// walk hop + blink + idle sway (owner: 走路一蹦一跳)
+compsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { for (const [, P] of COMPS) { const h = P.h; if (!h || !h.chibi) continue; const w = P.walk || 0, mv = Math.abs(h.legL.rotation.x) > .02;
+      h.body.position.y = mv ? Math.abs(Math.sin(w)) * .09 : 0; h.legL.position.y = h.legR.position.y = .2 + (mv ? Math.abs(Math.sin(w)) * .06 : 0);
+      h.body.scale.y = mv ? 1 - Math.abs(Math.cos(w)) * .05 : 1 + Math.sin(S.t * 2.2 + (P.c.seed | 0)) * .012; h.body.rotation.z = mv ? Math.sin(w) * .06 : 0;
+      P.blT = (P.blT == null ? 1 + Math.random() * 3 : P.blT) - dt; const b = P.blT < .12 && P.blT > 0; if (P.blT <= 0) P.blT = 2 + Math.random() * 3.5;
+      for (const e of h.eyes.children) e.scale.y = b ? .15 : 1; } } catch (e) { }
+  return r; })(compsTick);
+// the gear page puts the player's armour pieces on a human figure; on the block chibi they would sit in the wrong places —
+// the chibi is shown as it is there, gear stays in the 6 slots and its stats count as before
+outfitOn = (o => function (h) { if (h && h.chibi) return; return o.apply(this, arguments); })(outfitOn);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -36355,4 +36450,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796521712').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796526275').catch(()=>{});</script></body></html>
