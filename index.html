@@ -1363,7 +1363,7 @@ function glwInit() {
     GLW.blk = new THREE.MeshBasicMaterial({ color: 0, fog: false });
     const blur = 'uniform sampler2D t;uniform vec2 d;varying vec2 vUv;void main(){vec3 c=texture2D(t,vUv).rgb*.2270;c+=(texture2D(t,vUv+d*1.3846).rgb+texture2D(t,vUv-d*1.3846).rgb)*.3162;c+=(texture2D(t,vUv+d*3.2308).rgb+texture2D(t,vUv-d*3.2308).rgb)*.0703;gl_FragColor=vec4(c,1.);}';
     GLW.m.blur = glwMat(blur, { t: { value: null }, d: { value: new THREE.Vector2() } });
-    GLW.m.add = glwMat('uniform sampler2D a;uniform sampler2D b;uniform float k;varying vec2 vUv;void main(){vec3 c=texture2D(a,vUv).rgb*.6+texture2D(b,vUv).rgb*.8;gl_FragColor=vec4(min(c*k,vec3(.32)),1.);}',
+    GLW.m.add = glwMat('uniform sampler2D a;uniform sampler2D b;uniform float k;varying vec2 vUv;void main(){vec3 c=texture2D(a,vUv).rgb*.6+texture2D(b,vUv).rgb*.8;gl_FragColor=vec4(min(c*k,vec3(.26)),1.);}',
       { a: { value: null }, b: { value: null }, k: { value: GLW.k } }, true);
     return true;
   } catch (e) { GLW.ok = false; return false; }
@@ -1383,14 +1383,26 @@ function glwIs(o, m) {
   if (m.type === 'MeshBasicMaterial' && m.color && !m.map) { const c = m.color, l = c.r * .2126 + c.g * .7152 + c.b * .0722; if (l > .62 && (!m.transparent || m.opacity > .35)) return 1; }
   return 0;
 }
-function glwPrep(sc) {
+/* owner 6 Dec (2nd): with the 九霄游龙枪 skin the whole screen still turned green/bright at night on 高画质. A glowing thing is now judged
+   by how much of the SCREEN it covers, not only by its size: world radius (with every parent's scale) ÷ distance to the camera;
+   anything that would cover more than GLW_SCR of the view height (an effect right in front of the camera, a big halo sprite)
+   is drawn black in the glow image. Sprites go through the same test, and geometry that is rewritten every frame (trails,
+   ribbons, dragon bodies) gets its bounding sphere refreshed when its positions change. */
+const GLW_SCR = .22, _glwP = new THREE.Vector3(), _glwS = new THREE.Vector3();
+function glwBig(o, cam) {
+  try { const g = o.geometry; if (!g) return false; const pa = g.attributes && g.attributes.position;
+    if (!g.boundingSphere || (pa && g.userData._glwv !== pa.version)) { g.computeBoundingSphere(); if (pa) g.userData._glwv = pa.version; }
+    const bs = g.boundingSphere; if (!bs) return false; o.getWorldScale(_glwS); const r = bs.radius * Math.max(Math.abs(_glwS.x), Math.abs(_glwS.y), Math.abs(_glwS.z));
+    if (r > GLW_BIG) return true; _glwP.copy(bs.center).applyMatrix4(o.matrixWorld); const d = Math.max(.1, _glwP.distanceTo(cam.position));
+    const th = Math.tan(((cam.fov || 60) * Math.PI / 180) / 2); return r / (d * th) > GLW_SCR; } catch (e) { return false; } }
+function glwPrep(sc, cam) {
   const H = GLW.hide, W = GLW.swap; H.length = 0; W.length = 0;
   sc.traverseVisible(o => {
     if (o === sc) return; const m = o.material; if (!m) return;
-    if (o.isSprite || o.isPoints || o.isLine) { if (!glwIs(o, m)) { o.visible = false; H.push(o); } return; }
+    if (o.isSprite || o.isPoints || o.isLine) { if (!glwIs(o, m) || (o.isSprite && glwBig(o, cam))) { o.visible = false; H.push(o); } return; }
     if (!o.isMesh) return;
-    if (Array.isArray(m)) { if (!m.some(x => glwIs(o, x))) { W.push(o, m); o.material = GLW.blk; } return; }
-    if (glwIs(o, m)) { const g = o.geometry; if (g && !g.boundingSphere && g.computeBoundingSphere) g.computeBoundingSphere(); if (g && g.boundingSphere && g.boundingSphere.radius * Math.max(o.scale.x, o.scale.y, o.scale.z) > GLW_BIG) { W.push(o, m); o.material = GLW.blk; } return; }
+    if (Array.isArray(m)) { if (!m.some(x => glwIs(o, x)) || glwBig(o, cam)) { W.push(o, m); o.material = GLW.blk; } return; }
+    if (glwIs(o, m)) { if (glwBig(o, cam)) { W.push(o, m); o.material = GLW.blk; } return; }
     if (m.transparent) { o.visible = false; H.push(o); return; }
     W.push(o, m); o.material = GLW.blk;
   });
@@ -1403,7 +1415,7 @@ try { renderer.render = (o => function (sc, cam) {
   if (sc !== scene || !glwOn() || !glwInit()) return r;
   const ac = renderer.autoClear, fog = sc.fog, bg = sc.background, cc = renderer.getClearColor ? renderer.getClearColor(new THREE.Color()) : null, ca = renderer.getClearAlpha ? renderer.getClearAlpha() : 1;
   try {
-    glwSize(); glwPrep(sc); sc.fog = null; sc.background = null;
+    glwSize(); glwPrep(sc, cam); sc.fog = null; sc.background = null;
     renderer.setClearColor(0x000000, 1); renderer.autoClear = true;
     renderer.setRenderTarget(GLW.a); o.call(this, sc, cam);
   } catch (e) { GLW.err++; } finally { glwBack(); sc.fog = fog; sc.background = bg; if (cc) renderer.setClearColor(cc, ca); }
@@ -37937,4 +37949,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796563085').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796567043').catch(()=>{});</script></body></html>
