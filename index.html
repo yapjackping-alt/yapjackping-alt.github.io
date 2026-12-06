@@ -7161,7 +7161,7 @@ function animalVoice(a, kind) {
 // hit by you (or your dog, or a turret)
 function animalHurt(a) {
   const T0 = SPEC[a.animal] || {};
-  if (a.animal === 'rabbit' || T0.flee) a.scared = 5;
+  if (a.animal === 'rabbit' || T0.flee) { if (!(a.scared > 0) && T0.flee) try { animalVoice(a, 'hurt'); } catch (e) { } a.scared = 5; }
   else if (a.animal === 'boar' || T0.terr) { a.angry = 12; if (Math.random() < .5) animalVoice(a); }
   else if (a.animal === 'pup') { for (const m of zombies) if (m === a.mom && !m.dead) { m.angry = 15; } a.scared = 3; }
   else { a.angry = 15; }
@@ -32596,7 +32596,7 @@ animalDie = (o => function (a) { o(a); try { const T = FA2[a.animal]; if (!T) re
   } catch (e) { } })(animalDie);
 // voices: birds caw, wolves howl/snarl, big ones growl, small ones squeak (the old dog / boar / rabbit sounds stay)
 const FA2_V = { gull: 'caw', vult: 'caw', crow: 'caw', bat: 'squeak', rat: 'squeak', cat: 'mew', frog: 'croak', crab: 'click', scorp: 'click', snake: 'hiss', croc: 'hiss', salam: 'hiss',
-  wolf: 'howl', swolf: 'howl', sleop: 'growl', bear: 'growl', mutant: 'growl', camel: 'bleat', goat: 'bleat', deer: 'bleat', rdeer: 'bleat' };
+  wolf: 'howl', swolf: 'howl', sleop: 'growl', bear: 'growl', mutant: 'growl', camel: 'bleat', goat: 'bleat', deer: 'deer', rdeer: 'rdeer' };
 animalVoice = (o => function (a, kind) { const v0 = FA2_V[a && a.animal]; if (!v0) return o.apply(this, arguments);
   try { if (!AC) return; const [v, pan] = earOf(a.pos.x, a.pos.z, 34); if (v < .05) return; const V = v * v;
     if (v0 === 'caw') { sfxNoise(.16, .18 * V, a.animal === 'gull' ? 2400 : 1200, { type: 'bandpass', q: 3, pan }); sfxTone(a.animal === 'gull' ? 1400 : 700, a.animal === 'gull' ? 900 : 500, .18, .05 * V, 'sawtooth', { pan, lp: 2400 }); }
@@ -32607,6 +32607,17 @@ animalVoice = (o => function (a, kind) { const v0 = FA2_V[a && a.animal]; if (!v
     else if (v0 === 'hiss') sfxNoise(.5, .12 * V, 5200, { type: 'highpass', pan });
     else if (v0 === 'howl') { if (kind === 'attack' || Math.random() < .5) playV('snarl', .3 * V, { pan, rate: .9 }) || sfxNoise(.25, .15 * V, 500, { pan }); else sfxTone(380, 620, 1.2, .07 * V, 'sine', { pan, vib: 5, vibD: 12 }); }
     else if (v0 === 'growl') playV('snarl', .45 * V, { pan, rate: a.animal === 'bear' || a.animal === 'mutant' ? .45 : .7, lp: 1200 }) || sfxNoise(.4, .2 * V, 200, { pan });
+    else if (v0 === 'deer') {
+      /* owner 6 Dec: 鹿要有自己的叫声 — a real deer: startled / hurt = a sharp nasal alarm BARK (one or two short coughs with a snort of air);
+         idle = a thin high nasal call that bends down (doe / fawn), now and then a stag's long rising-falling bellow */
+      if (kind === 'attack' || kind === 'hurt' || a.scared > 0 || a.panicT > 0) { const n = Math.random() < .5 ? 2 : 1;
+        for (let i = 0; i < n; i++) { const d = i * .32; sfxNoise(.09, .2 * V, 950, { type: 'bandpass', q: 2.2, pan, delay: d }); sfxTone(620, 330, .1, .07 * V, 'sawtooth', { pan, lp: 1500, delay: d }); sfxNoise(.18, .06 * V, 3200, { type: 'highpass', pan, delay: d + .06 }); } }
+      else if (Math.random() < .2) { sfxTone(180, 420, .55, .06 * V, 'sawtooth', { pan, lp: 900, vib: 7, vibD: 14 }); sfxTone(420, 150, .7, .05 * V, 'sawtooth', { pan, lp: 800, vib: 5, vibD: 10, delay: .5 }); }
+      else { sfxTone(1250, 820, .32, .045 * V, 'triangle', { pan, vib: 11, vibD: 30, lp: 2600 }); sfxNoise(.12, .03 * V, 2400, { type: 'bandpass', q: 3, pan }); } }
+    else if (v0 === 'rdeer') {
+      /* 驯鹿: low pig-like grunts in a row + the famous knee clicks when it walks */
+      const n = 2 + (Math.random() * 3 | 0); for (let i = 0; i < n; i++) sfxTone(140, 95, .13, .09 * V, 'sawtooth', { pan, lp: 520, delay: i * .2 });
+      for (let i = 0; i < 4; i++) sfxNoise(.02, .07 * V, 4200, { type: 'bandpass', q: 8, pan, delay: .1 + i * .28 }); }
     else if (v0 === 'bleat') sfxTone(a.animal === 'camel' ? 260 : 520, a.animal === 'camel' ? 200 : 440, .4, .05 * V, 'sawtooth', { pan, vib: 9, vibD: 20, lp: 1600 });
   } catch (e) { } })(animalVoice);
 
@@ -32626,6 +32637,17 @@ try {
 } catch (e) { console.warn('fauna bestiary', e); }
 // a flying animal that dies falls to the ground instead of hanging in the air
 animalUpdate = (o => function (a, dt) { if (a && a.dead && SPEC[a.animal] && SPEC[a.animal].fly && a.pos.y > 0) { a.pos.y = Math.max(0, a.pos.y - dt * 7); } return o.apply(this, arguments); })(animalUpdate);
+/* owner 6 Dec: 鹿没有自己的叫声 — the timid kinds (flee: deer, 驯鹿, gull, frog, cat…) never called at all: only hunters barked while chasing.
+   Now every wild animal near you calls now and then on its own (12-28 s, within 26 m), and a timid one gives its alarm call
+   the moment it starts to run from you or a zombie (animalHurt also calls it when hit). */
+const FAV = { t: 0 };
+petsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { FAV.t -= dt; if (FAV.t > 0 || !S.started || S.isl) return r; FAV.t = .5;
+    for (const a of zombies) { if (!a.animal || a.dead || a.animal === 'pup' || a.animal === 'dog' || a.animal === 'mom') continue; const T = SPEC[a.animal]; if (!T) continue;
+      const d = Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z); if (d > 26) continue;
+      const run = T.flee && (a.scared > 0 || a.panicT > 0 || d < 7); if (run && !a._ran) { a._ran = 1; animalVoice(a, 'hurt'); a.avT = 6 + Math.random() * 6; continue; } if (!run) a._ran = 0;
+      a.avT = (a.avT == null ? 3 + Math.random() * 12 : a.avT) - .5; if (a.avT <= 0) { a.avT = 12 + Math.random() * 16; animalVoice(a, 'idle'); } } } catch (e) { }
+  return r; })(petsTick);
 /* ============ 神兽 · the 4th pet stage (owner 30 Nov: 超神兽, 麒麟…, 不要卡通, 要超级帅) ============
    Sample first: 麒麟 (the deer's 神兽 form). Built only from THREE (no game helpers) so the modelling bench can load it alone.
    Method: lofted bodies (cross-section rings along a spine, few sides + flat shading = faceted, armour-like surfaces),
@@ -36068,4 +36090,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796519612').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796520190').catch(()=>{});</script></body></html>
