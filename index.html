@@ -7916,7 +7916,7 @@ function petUpdate(P, dt) {
   }
   const ox = P.pos.x, oz = P.pos.z, ex = tx - ox, ez = tz - oz, e = Math.hypot(ex, ez) || 1;
   if (speed > 0 && e > .3) { const st = Math.min(e, speed * dt * (!S.isl && waterAt(ox, oz) > .2 ? .6 : 1)); P.pos.x += ex / e * st; P.pos.z += ez / e * st; collide(P.pos, .35);
-    if (!S.isl && deepAt(P.pos.x, P.pos.z) && !deepAt(ox, oz)) { P.pos.x = ox; P.pos.z = oz; }
+    /* owner 8 Dec: pets swim after you (no deep-water stop) */
     let df = Math.atan2(ex, ez) - P.face; df = Math.atan2(Math.sin(df), Math.cos(df)); P.face += df * Math.min(1, dt * 10); }
   else if (tgt) { let df = Math.atan2(ex, ez) - P.face; df = Math.atan2(Math.sin(df), Math.cos(df)); P.face += df * Math.min(1, dt * 10); }
   { const wd = S.isl ? -1 : waterAt(P.pos.x, P.pos.z); P.pos.y = wd > 0 ? -Math.min(wd, 1) * .45 : 0; }
@@ -10705,7 +10705,7 @@ function compUpdate(P, dt) {
   if (c.role === '药师' && !home && !S.dead) { P.healT -= dt; if (P.healT <= 0 && S.hp < S.maxHp * .9) { P.healT = 6; S.hp = Math.min(S.maxHp, S.hp + S.maxHp * .05); burst(player.pos.x, 1.6, player.pos.z, 0x7fe0a0, 6, 2); refreshHud(); } }
   // move
   if (speed > 0 && tx != null) { const ex = tx - P.pos.x, ez = tz - P.pos.z, e = Math.hypot(ex, ez) || 1, ox = P.pos.x, oz = P.pos.z; if (e > .3) { const st = Math.min(e, speed * dt); P.pos.x += ex / e * st; P.pos.z += ez / e * st; collide(P.pos, .35);
-      if (!S.isl && typeof deepAt === 'function' && deepAt(P.pos.x, P.pos.z)) { P.pos.x = ox; P.pos.z = oz; } if (!tgt) P.face = Math.atan2(ex, ez); P.walk += dt * 9; } }
+      /* owner 8 Dec: they swim after you now (no deep-water stop) */ if (!tgt) P.face = Math.atan2(ex, ez); P.walk += dt * 9; } }
   else P.walk = 0;
   const sw = Math.sin(P.walk) * .55 * (speed > 0 ? 1 : 0); P.h.legL.rotation.x = sw; P.h.legR.rotation.x = -sw; P.h.armR.rotation.x = tgt ? -1.45 : -.2; P.h.armL.rotation.x = tgt ? -1.2 : -sw * .5;
   P.g.rotation.y = P.face;
@@ -19808,10 +19808,15 @@ function islWaterLevel(x, z) {
         if (Math.hypot(HOME.x + s[q] - x, HOME.z + s[q + 1] - z) < r.w / 2 + .3) { const l = (r.l || [])[q / 2]; if (l != null && (lv == null || l > lv)) lv = l; } } } } catch (e) { }
   return lv;
 }
+/* mainland rivers / lakes / sea (owner 8 Dec: 我的角色可以游泳，不应该有「水太深过不去」): the surface is WATER_Y, the bed bedY(depth) + hills;
+   not on bridges, not with wings / a water horse (they fly or run over it), not while riding the flying sword */
+function swLvl(x, z) { if (S.isl) return islWaterLevel(x, z);
+  try { if (typeof bridgeY === 'function' && bridgeY(x, z) != null) return null; if ((typeof _wingW === 'function' && _wingW()) || (typeof JSW !== 'undefined' && JSW.on)) return null; return waterAt(x, z) > .5 ? WATER_Y : null; } catch (e) { return null; } }
+function swGnd(x, z) { if (S.isl) return swGround(x, z); return bedY(waterAt(x, z)) + (typeof hillH === 'function' ? hillH(x, z) : 0); }
 function swn2Tick(dt) {
-  const ok = S.started && S.isl && !S.dun && !S.boat && !S.dead && !(S.fl | 0) && !S.fall && !S.climbA && !(typeof SW !== 'undefined' && SW.b) && !(typeof GV !== 'undefined' && GV.on);
+  const ok = S.started && !S.dun && !S.boat && !S.dead && !(S.fl | 0) && !S.fall && !S.climbA && !(typeof SW !== 'undefined' && SW.b) && !(typeof GV !== 'undefined' && GV.on);
   let want = false, lvl = null;
-  if (ok) { lvl = islWaterLevel(player.pos.x, player.pos.z); if (lvl != null) { const d = lvl - swGround(player.pos.x, player.pos.z); want = SWN.on ? d > .38 : d > .55; } }
+  if (ok) { lvl = swLvl(player.pos.x, player.pos.z); if (lvl != null) { const d = lvl - swGnd(player.pos.x, player.pos.z); want = SWN.on ? d > .38 : d > .55; } }
   if (want && !SWN.on) { SWN.on = true; SWN.arm = [pm.armR.rotation.clone(), pm.armL.rotation.clone()]; gun.visible = false; burst(player.pos.x, lvl + .2, player.pos.z, 0xbfe8ff, 14, 3); try { if (AC) sfxNoise(.35, .16, 1300, { f1: 300 }); } catch (e) { } }
   if (!want && SWN.on) { SWN.on = false; if (!S.dead) pm.g.rotation.x = 0; pm.g.rotation.order = 'XYZ';   // dying in the water: keep the death pose (it used to stand the body back up)
     pm.body.rotation.z = 0; if (SWN.arm) { pm.armR.rotation.copy(SWN.arm[0]); pm.armL.rotation.copy(SWN.arm[1]); } pm.legL.rotation.set(0, 0, 0); pm.legR.rotation.set(0, 0, 0); gun.visible = true; }
@@ -38717,12 +38722,12 @@ function update(dt) {
     const spd = moveSpeed() * (S.reload > 0 ? .85 : 1) * (S.sprint ? 1.7 : 1);
     if (fpOn()) { const f = player.face, fw = -mz, st = mx; mx = Math.sin(f) * fw - Math.cos(f) * st; mz = Math.cos(f) * fw + Math.sin(f) * st; }
     { // water: rivers and streams slow you down (bridges don't), the open sea stops you
-      const ox = player.pos.x, oz = player.pos.z, onBridge = roadDist(ox, oz) < .8, wd = S.isl || S.up || S.stB || S.fall || _wingW() ? -9 : waterAt(ox, oz), wk = !onBridge && wd > .15 ? (wd > 1.6 ? .4 : wd > .8 ? .5 : .7) : 1;
+      const ox = player.pos.x, oz = player.pos.z, onBridge = roadDist(ox, oz) < .8, wd = S.isl || S.up || S.stB || S.fall || _wingW() ? -9 : waterAt(ox, oz), wk = !onBridge && wd > .15 ? (wd > .8 ? .55 : .7) : 1;
       { const step = Math.hypot(mx, mz) * spd * dt * wk, n = S.up || S.fall || (S.stY != null && S.stY > .6) || S.climbA ? 1 : Math.min(40, Math.max(1, Math.ceil(step / .12)));   // fast runners move in small steps so walls stay solid
         for (let i = 0; i < n; i++) { player.pos.x += mx * spd * dt * wk / n; player.pos.z += mz * spd * dt * wk / n; if (n > 1 || !(S.up || S.fall || (S.stY != null && S.stY > .6) || S.climbA)) collide(player.pos, player.r); }
         if (S.up || S.fall || (S.stY != null && S.stY > .6)) upMove(ox, oz); }
       if (!S.isl && !S.dun && Math.hypot(player.pos.x, player.pos.z) > coastR(player.pos.x, player.pos.z) + 350 && !(typeof inDunArea === 'function' && inDunArea(player.pos.x, player.pos.z))) { player.pos.x = ox; player.pos.z = oz; }   /* the edge of the world: open sea */
-      if (!S.isl && !_wingW() && wd <= 1.6 && deepAt(player.pos.x, player.pos.z) && !(roadDist(player.pos.x, player.pos.z) < .8)) { /* you can always swim back toward the shore */ player.pos.x = ox; player.pos.z = oz; S.seaT = (S.seaT || 0) - dt; if (S.seaT <= 0) { S.seaT = 3; feed('水太深了，过不去', '#7de0ff'); } }
+      /* owner 8 Dec: no more 水太深了，过不去 — deep water on the mainland is swum (z_swim2.js swn2Tick) */
       if (wk < 1 && ml > .3) { S.splT = (S.splT || 0) - dt; if (S.splT <= 0) { S.splT = .35; burst(player.pos.x, .3, player.pos.z, 0xbfe6f4, 3, 2); } } }
     if (ml > .05) player.walk += dt * 11 * Math.min(1, ml) * (S.sprint ? 1.35 : 1);
     lockTarget = findTarget();
@@ -38740,7 +38745,7 @@ function update(dt) {
   // every system runs on its own: one that breaks can't stop the others (effects that never vanish, frozen zombies)
   if (S.isl) SF(islandTick, dt); SF(idefTick, dt); SF(regionTick, dt); SF(portTick); SF(benchTick); SF(gearTick, dt); if (!S.isl) SF(villageTick, dt); SF(waterTick, dt); SF(evTick, dt); SF(streakTick); SF(houseTick); SF(zombieAudio, dt); SF(bodyAudio, dt, ml > .05 && !S.paused); SF(shadowTick, dt, player.pos.x, player.pos.z);
   pm.g.position.x = player.pos.x; pm.g.position.z = player.pos.z; pm.g.rotation.y = player.face;
-  if (!S.dead) { const wd = S.isl || S.up || _wingW() || roadDist(player.pos.x, player.pos.z) < .8 ? -1 : waterAt(player.pos.x, player.pos.z), py = playerY(); if (py != null && (S.climbA || Math.abs(pm.g.position.y - py) < .6)) pm.g.position.y = py; else { const hg = py == null && wd <= 0 && typeof hillGy === 'function' ? hillGy() : 0; pm.g.position.y += ((py != null ? py : wd > 0 ? -Math.min(wd, 1.3) * .55 : hg) - pm.g.position.y) * Math.min(1, dt * (hg ? 14 : 8)); } }      // wading: you sink into rivers
+  if (!S.dead) { const wd = S.isl || S.up || _wingW() || roadDist(player.pos.x, player.pos.z) < .8 ? -1 : waterAt(player.pos.x, player.pos.z), py = playerY(); if (py != null && (S.climbA || Math.abs(pm.g.position.y - py) < .6)) pm.g.position.y = py; else { const hg = py == null && wd <= 0 && typeof hillGy === 'function' ? hillGy() : 0; pm.g.position.y += ((py != null ? py : typeof SWN !== 'undefined' && SWN.on && !S.isl ? SWN.y : wd > 0 ? -Math.min(wd, 1.3) * .55 : hg) - pm.g.position.y) * Math.min(1, dt * (hg ? 14 : 8)); } }      // wading: you sink into rivers
   const sw = Math.sin(player.walk) * .75 * Math.min(1, ml);
   if (S.skin === 'seraph' && typeof WFLY !== 'undefined' && WFLY.on) { const b = Math.sin(S.t * 2.2) * .04; pm.legL.rotation.x = .1 + b; pm.legR.rotation.x = .32 - b; pm.body.position.y = .5 + Math.sin(S.t * 2.2) * .08; }   // floating: legs hang still, no walking   // the winged outfit floats, legs hanging
   else { pm.legL.rotation.x = sw; pm.legR.rotation.x = -sw; pm.body.position.y = Math.abs(Math.sin(player.walk)) * .07 * Math.min(1, ml); }
@@ -38795,4 +38800,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796663592').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796664625').catch(()=>{});</script></body></html>
