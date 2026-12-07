@@ -2588,6 +2588,183 @@ propAt = (o => function (L, W, kind, x, z, rr, R) {
 function prStonePile(L, x, z, snow, sv) { const T = prT(snow ? 'rsnow' : 'rgrey', Math.floor(sv(0, PRV)) % PRV), s = sv(.72, .88); L.geo(T, x, 0, z, sv(0, 6.28), s * 1.1, s * sv(1.1, 1.4), s); }
 function prCar(L, x, z, rot, ci, v, snow) { L.geo(prT('car', (ci % 6) + 6 * (v % 2)), x, 0, z, rot, .96, .96, 1.05); if (snow) L.box(x, 1.5, z, 1.5, .08, 1.6, 0xeef4f8, 0, rot, 0); }
 function prLamp(L, W, x, z, ry, broken) { L.geo(prT('lamp', broken ? 1 : 0), x, 0, z, ry, .9, .9, .9); if (!broken) { const c = Math.cos(ry), s = Math.sin(ry); W.box(x + 1.32 * .9 * c, 5.34 * .9, z - 1.32 * .9 * s, .2, .14, .2, 0xffe2a0, 0, ry, 0); } }
+/* ============ 真实树木 (owner 8 Dec: 树要改真实一点，高清画质) ============
+   Replaces the builders PRP.pine / oak / dead / palm of a2p_props.js (same names, same arguments, so propAt, the baked chunk
+   templates prTpl, island rim trees and garden trees all pick them up). Still flat-shaded vertex-coloured merged meshes, but:
+   - trunks are lofted along a curve (taper, buttress roots, bark ridges and crevices in the colours, moss at the foot),
+   - broadleaf crowns = several sub-crowns on limb tips, many small jittered leaf clumps lit as ONE volume (dark inside / under,
+     light on top and outside, a few yellow-green leaves) plus loose leaf shards that break the outline,
+   - conifers = many whorls of drooping branch blades with lighter tips and dark undersides round a dark core,
+   - palms = ringed curved trunk and pinnate fronds with drooping leaflets.
+   Triangle counts stay near 1000-1300 a tree (old oak 726) because every chunk batches many of them. */
+function t3N(x, y, z) { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return s - Math.floor(s); }
+function t3Mix(a, b, t) { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function t3Col(h) { const c = prC(h); return [c.r, c.g, c.b]; }
+/* loft a tube along points; rad(t) radius, lobes {n, amp, fall} adds buttress roots near t = 0 */
+function t3Loft(pts, rad, sides, lobes, rot) {
+  const n = pts.length, rings = [], up = new THREE.Vector3(0, 0, 1), alt = new THREE.Vector3(1, 0, 0);
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], T = new THREE.Vector3().subVectors(b, a).normalize();
+    const ref = Math.abs(T.dot(up)) > .9 ? alt : up, Nn = new THREE.Vector3().crossVectors(T, ref).normalize(), B = new THREE.Vector3().crossVectors(T, Nn).normalize();
+    const t = i / (n - 1), r0 = rad(t), ring = [];
+    for (let j = 0; j < sides; j++) {
+      const an = j / sides * 6.2832 + (rot || 0); let r = r0;
+      if (lobes && t < lobes.fall) { const k = 1 - t / lobes.fall; r *= 1 + lobes.amp * k * k * (.55 + .45 * Math.cos(an * lobes.n)); }
+      ring.push(new THREE.Vector3().copy(pts[i]).addScaledVector(Nn, Math.cos(an) * r).addScaledVector(B, Math.sin(an) * r));
+    }
+    rings.push(ring);
+  }
+  const P = [];
+  for (let i = 0; i < n - 1; i++) for (let j = 0; j < sides; j++) {
+    const a = rings[i][j], b = rings[i][(j + 1) % sides], c = rings[i + 1][j], d = rings[i + 1][(j + 1) % sides];
+    P.push(a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  // winding check: make normals point away from the axis
+  g.computeVertexNormals(); const p = g.attributes.position, nm = g.attributes.normal; let dot = 0;
+  for (let i = 0; i < p.count; i += 3) { const k = Math.min(n - 1, Math.floor(i / 6 / sides)); const c = pts[k]; dot += (p.getX(i) - c.x) * nm.getX(i) + (p.getZ(i) - c.z) * nm.getZ(i); }
+  if (dot < 0) { for (let i = 0; i < p.count; i += 3) { const x = p.getX(i + 1), y = p.getY(i + 1), z = p.getZ(i + 1); p.setXYZ(i + 1, p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2)); p.setXYZ(i + 2, x, y, z); } }
+  return g;
+}
+function t3Curve(a, b, bend, n, R) {   // points from a to b with a gentle sideways bow
+  const o = [], d = new THREE.Vector3().subVectors(b, a), side = new THREE.Vector3(R() - .5, 0, R() - .5).normalize().multiplyScalar(bend * d.length());
+  for (let i = 0; i <= n; i++) { const t = i / n; o.push(new THREE.Vector3().copy(a).addScaledVector(d, t).addScaledVector(side, Math.sin(t * Math.PI) * (1 - t * .3))); }
+  return o;
+}
+/* bark colours: vertical ridges + crevices + moss at the foot */
+function t3Bark(g, base, dark, R, moss) {
+  const a = t3Col(base), b = t3Col(dark), m = t3Col(0x4f6a2e);
+  return prPaint(g, (x, y, z, nx, ny, nz) => {
+    const ang = Math.atan2(z, x), ridge = Math.sin(ang * 6 + Math.sin(y * 2.1 + ang) * 1.6) * .5 + .5, cr = t3N(Math.round(ang * 4), Math.round(y * 5), 1);
+    let c = t3Mix(a, b, .15 + ridge * .35 + cr * .35);
+    if (moss && y < .9 && t3N(Math.round(x * 6), Math.round(z * 6), 7) < .7 - y * .6) c = t3Mix(c, m, .55);
+    const l = .8 + .3 * Math.max(0, nx * .5 + nz * .3 + ny * .3); return [c[0] * l, c[1] * l, c[2] * l];
+  });
+}
+/* leaf clump lit as part of the whole crown. crown = {x,y,z,rx,ry,rz}; pal = [dark, mid, light, yellow] as [r,g,b] */
+function t3Clump(cx, cy, cz, s, crown, pal, R, det) {
+  const ic = new THREE.IcosahedronGeometry(s, det || 0); prJit(ic, s * .55, R); ic.scale(1 + R() * .35, .7 + R() * .2, 1 + R() * .35); ic.rotateY(R() * 6.28); ic.translate(cx, cy, cz);
+  return prPaint(ic, (x, y, z, nx, ny, nz) => {
+    const u = (y - (crown.y - crown.ry)) / (2 * crown.ry), ox = (x - crown.x) / crown.rx, oz = (z - crown.z) / crown.rz, out = Math.min(1, Math.hypot(ox, oz));
+    const lit = Math.max(0, ny * .65 + nx * -.25 + nz * .2), t = u * .62 + lit * .5 + out * .12 + (R() - .5) * .22;
+    let c = t < .5 ? t3Mix(pal[0], pal[1], t / .5) : t3Mix(pal[1], pal[2], (t - .5) / .5);
+    if (R() < .09) c = t3Mix(c, pal[3], .5);
+    const k = .62 + .26 * lit + .1 * u; return [c[0] * k, c[1] * k, c[2] * k];
+  });
+}
+/* a loose leaf shard (two triangles, both sides) pointing out of the crown */
+function t3Shard(x, y, z, dir, len, w, crown, pal, R) {
+  const d = dir.clone().normalize(), s = new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0)); if (s.lengthSq() < .01) s.set(1, 0, 0); s.normalize().multiplyScalar(w);
+  const a = new THREE.Vector3(x, y, z), b = a.clone().addScaledVector(d, len).add(new THREE.Vector3(0, -len * .25, 0)), l = a.clone().addScaledVector(d, len * .45).add(s), r = a.clone().addScaledVector(d, len * .45).sub(s);
+  const P = [a, l, b, a, b, l, a, b, r, a, r, b], g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P.flatMap(v => [v.x, v.y, v.z]), 3));
+  const u = Math.max(0, Math.min(1, (y - (crown.y - crown.ry)) / (2 * crown.ry)));
+  return prPaint(g, () => { const c = t3Mix(t3Mix(pal[0], pal[1], u), pal[2], R() * .6 + u * .25); return [c[0] * .95, c[1] * .95, c[2] * .95]; });
+}
+function t3Pal(p) { const P = p || [0x1f4019, 0x3f7429, 0x7fb248]; return [t3Col(P[0]), t3Col(P[1]), t3Col(P[2]), t3Mix(t3Col(P[2]), t3Col(0xd8c04a), .55)]; }
+
+PRP.oak = function (seed, pal) {
+  const R = prRng(seed), parts = [], H = 2.6 + R() * 1.1, lean = (R() - .5) * .5;
+  // trunk: bowed, tapering, buttress roots, bark ridges
+  const top = new THREE.Vector3(lean, H, (R() - .5) * .4), trunk = t3Curve(new THREE.Vector3(0, -.15, 0), top, .06, 9, R);
+  parts.push(t3Bark(t3Loft(trunk, t => .46 - t * .27 + (t > .85 ? -.04 : 0), 9, { n: 5, amp: .7, fall: .22 }, R() * 6), 0x6d5038, 0x2e2018, R, true));
+  const P3 = t3Pal(pal), crownC = new THREE.Vector3(lean, H + 1.45, top.z), tips = [], nl = 4 + (R() < .5 ? 1 : 0);
+  for (let i = 0; i < nl; i++) {
+    const a = i / nl * 6.283 + R() * .7, up = H * (.58 + R() * .28), st = new THREE.Vector3(lean * up / H, up, top.z * up / H);
+    const tip = new THREE.Vector3(Math.cos(a) * (1.35 + R() * .75), H + .55 + R() * .8, Math.sin(a) * (1.35 + R() * .75)).add(new THREE.Vector3(lean, 0, 0));
+    parts.push(t3Bark(t3Loft(t3Curve(st, tip, .12, 4, R), t => .17 - t * .11, 6), 0x6d5038, 0x2e2018, R)); tips.push(tip);
+    // a short side twig
+    const mid = st.clone().lerp(tip, .55), tw = mid.clone().add(new THREE.Vector3((R() - .5) * 1.2, .5 + R() * .4, (R() - .5) * 1.2));
+    parts.push(t3Bark(t3Loft([mid, tw], t => .07 - t * .04, 5), 0x6d5038, 0x2e2018, R)); tips.push(tw);
+  }
+  tips.push(new THREE.Vector3(lean, H + 1.9, top.z));
+  const crown = { x: crownC.x, y: crownC.y, z: crownC.z, rx: 2.9, ry: 1.9, rz: 2.9 };
+  for (const t of tips) { const n = 4 + Math.floor(R() * 2);
+    for (let j = 0; j < n; j++) { const a = R() * 6.283, e = R() * 2 - .55, rr = .45 + R() * 1.0, s = .62 + R() * .5;
+      parts.push(t3Clump(t.x + Math.cos(a) * rr * (1 - Math.abs(e) * .3), t.y + e * .75 + .2, t.z + Math.sin(a) * rr * (1 - Math.abs(e) * .3), s, crown, P3, R, 0)); } }
+  // loose shards on the outside of the crown
+  for (let i = 0; i < 26; i++) { const a = R() * 6.283, e = (R() - .35) * 1.2, ca = Math.cos(e), dir = new THREE.Vector3(Math.cos(a) * ca, Math.sin(e), Math.sin(a) * ca);
+    const p = new THREE.Vector3(crown.x + dir.x * crown.rx * .82, crown.y + dir.y * crown.ry * .9, crown.z + dir.z * crown.rz * .82);
+    parts.push(t3Shard(p.x, p.y, p.z, dir, .5 + R() * .4, .2 + R() * .12, crown, P3, R)); }
+  return prMesh(prMerge(parts));
+};
+
+/* a drooping branch blade (fan of leaves): from the trunk out along its angle, bending down at the tip; two sloping top faces + underside */
+function t3Branch(base, ang, len, wid, droop, whorlT, snow, R, pal) {
+  const dx = Math.cos(ang), dz = Math.sin(ang), px = -dz, pz = dx, seg = 2, rows = [];
+  for (let i = 0; i <= seg; i++) { const t = i / seg, w = (i === 0 ? .05 : Math.sin(Math.min(1, t * 1.1) * 2.7 + .5) * wid * (1 - t * .5)) + .015 * (i === seg ? 0 : 1);
+    rows.push({ c: [base.x + dx * len * t, base.y - droop * t * t, base.z + dz * len * t], w: i === seg ? .02 : w, t }); }
+  const P = [], tc = [], dk = pal[0], md = pal[1], lt = pal[2], sn = [.94, .97, 1];
+  const tri = (a, b, c, col) => { P.push(...a, ...b, ...c); tc.push(col); };
+  for (let i = 0; i < seg; i++) {
+    const a = rows[i], b = rows[i + 1], ar = [a.c[0] + px * a.w, a.c[1] - .02, a.c[2] + pz * a.w], al = [a.c[0] - px * a.w, a.c[1] - .02, a.c[2] - pz * a.w], br = [b.c[0] + px * b.w, b.c[1] - .02, b.c[2] + pz * b.w], bl = [b.c[0] - px * b.w, b.c[1] - .02, b.c[2] - pz * b.w];
+    const ac = [a.c[0], a.c[1] + .07, a.c[2]], bc = [b.c[0], b.c[1] + .07, b.c[2]];
+    let cu = t3Mix(t3Mix(dk, md, .4 + whorlT * .25), lt, b.t * .75 + R() * .14), cs = t3Mix(cu, dk, .25);
+    if (snow) { cu = t3Mix(cu, sn, .8 + R() * .2 - b.t * .12); cs = t3Mix(cs, sn, .6); }
+    // top, right then left (counter-clockwise seen from above)
+    tri(ac, bc, br, cu); tri(ac, br, ar, cs); tri(ac, al, bl, cs); tri(ac, bl, bc, cu);
+    const ud = t3Mix(dk, [0, 0, 0], .35);   // underside
+    tri(ar, br, bl, ud); tri(ar, bl, al, ud);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals();
+  const co = new Float32Array(P.length); for (let f = 0; f < tc.length; f++) for (let k = 0; k < 3; k++) { const l = .85 + R() * .15; co[(f * 3 + k) * 3] = tc[f][0] * l; co[(f * 3 + k) * 3 + 1] = tc[f][1] * l; co[(f * 3 + k) * 3 + 2] = tc[f][2] * l; }
+  g.setAttribute('color', new THREE.BufferAttribute(co, 3)); return g;
+}
+PRP.pine = function (seed, snow) {
+  const R = prRng(seed), parts = [], H = 8 + R() * 3, lean = (R() - .5) * .35;
+  const pal = snow ? [t3Col(0x35574f), t3Col(0x5b8a7c), t3Col(0x93bcab)] : [t3Col(0x1f4a26), t3Col(0x3c7433), t3Col(0x7db155)];
+  const pts = []; for (let i = 0; i <= 8; i++) { const t = i / 8; pts.push(new THREE.Vector3(lean * t * t * 1.2, -.1 + t * H, 0)); }
+  parts.push(t3Bark(t3Loft(pts, t => .36 * (1 - t * .88) + .02, 8, { n: 4, amp: .55, fall: .12 }, R() * 6), 0x5a4030, 0x241810, R, true));
+  // dark dense core so you never see through the tree
+  const core = new THREE.ConeGeometry(1.35, H * .78, 8, 1, true); core.translate(lean * .4, 1.7 + H * .39, 0);
+  parts.push(prPaint(core, (x, y, z, nx, ny) => { const t = (y - 1.7) / (H * .78); return [pal[1][0] * (.5 + t * .2), pal[1][1] * (.5 + t * .2), pal[1][2] * (.5 + t * .2)]; }));
+  const NW = 12; const start = 1.1, span = H - 1.1 - .9;
+  for (let w = 0; w < NW; w++) {
+    const t = w / (NW - 1), y = start + t * span + (R() - .5) * .25, len = (2.5 - t * 2.05) * (.92 + R() * .16), nb = t > .85 ? 5 : 8, off = R() * 6.28;
+    const cx = lean * (y / H) * (y / H) * 1.2;
+    for (let b = 0; b < nb; b++) { const a = off + b / nb * 6.283 + (R() - .5) * .35;
+      parts.push(t3Branch({ x: cx, y: y, z: 0 }, a, len * (.88 + R() * .24), (.72 - t * .24) * (.9 + R() * .2), .5 + len * .62 * (1 - t * .3), t, snow, R, pal)); }
+  }
+  // leader (the very top)
+  const tip = new THREE.ConeGeometry(.16, 1.2, 5); tip.translate(lean * 1.2, H - .45, 0); parts.push(prPaint(tip, (x, y, z, nx, ny) => t3Mix(pal[1], pal[2], .5 + ny * .4)));
+  return prMesh(prMerge(parts));
+};
+
+PRP.dead = function (seed, burnt) {
+  const R = prRng(seed), parts = [], base = burnt ? 0x2a1d16 : 0x6a5c4e, dk = burnt ? 0x0f0a08 : 0x2e2620;
+  const bk = g => t3Bark(g, base, dk, R, !burnt);
+  function br(a, dir, len, r, lvl) {
+    const b = a.clone().addScaledVector(dir, len); parts.push(bk(t3Loft(t3Curve(a, b, .1, 3, R), t => r * (1 - t * .5), lvl > 1 ? 5 : 7, lvl ? null : { n: 5, amp: .6, fall: .15 })));
+    if (lvl >= 3 || r < .045) return; const n = lvl ? 2 : 3;
+    for (let i = 0; i < n; i++) { const d = dir.clone().add(new THREE.Vector3((R() - .5) * 1.5, .15 + R() * .5, (R() - .5) * 1.5)).normalize(); br(a.clone().lerp(b, .5 + R() * .5), d, len * (.5 + R() * .25), r * .55, lvl + 1); } }
+  br(new THREE.Vector3(0, -.12, 0), new THREE.Vector3((R() - .5) * .25, 1, (R() - .5) * .25).normalize(), 3.4 + R() * 1.4, .34, 0);
+  const g = prMesh(prMerge(parts));
+  if (burnt) { const e = new THREE.Mesh(new THREE.IcosahedronGeometry(.12, 0), new THREE.MeshBasicMaterial({ color: 0xff7a2a })); e.position.set(.1, 2.2, .2); g.add(e); }
+  return g;
+};
+
+PRP.palm = function (seed) {
+  const R = prRng(seed), parts = [], H = 5.5 + R() * 1.5, lean = .5 + R() * .6, seg = 12, pts = [];
+  for (let i = 0; i <= seg; i++) { const t = i / seg; pts.push(new THREE.Vector3(Math.sin(t * 1.3) * lean, t * H, Math.sin(t * 2.2) * .12)); }
+  const tg = t3Loft(pts, t => .27 * (1 - t * .3) + .06 * Math.max(0, 1 - t * 9) + (Math.floor(t * seg) % 2 ? .015 : 0), 8, { n: 3, amp: .35, fall: .1 }, 0);
+  const c1 = t3Col(0xb69468), c2 = t3Col(0x7e6240);
+  parts.push(prPaint(tg, (x, y, z, nx, ny, nz) => { const ring = Math.sin(y / H * seg * 3.1416 * 1.0) * .5 + .5, k = .8 + .3 * Math.max(0, nx * .5 + nz * .3 + ny * .2); const c = t3Mix(c1, c2, ring * .55 + t3N(Math.round(Math.atan2(z, x) * 3), Math.round(y * 5), 3) * .25); return [c[0] * k, c[1] * k, c[2] * k]; }));
+  const top = pts[seg], lc = t3Col(0x255a1d), lc2 = t3Col(0x69a63c), nF = 10;
+  for (let f = 0; f < nF; f++) {
+    const a = f / nF * 6.283 + R() * .3, L = 2.7 + R() * .9, n = 5, spine = [], pos = [], px = -Math.sin(a), pz = Math.cos(a), lift = f % 2 ? .6 : 1.0;
+    for (let k = 0; k <= n; k++) { const t = k / n; spine.push(new THREE.Vector3(top.x + Math.cos(a) * L * t, top.y + .25 + Math.sin(t * 2.2) * .85 * lift - t * t * 1.7 * (1.1 - lift * .3), top.z + Math.sin(a) * L * t)); }
+    for (let k = 0; k < n * 2; k++) { const u0 = k / (n * 2), kk = Math.min(n - 1, Math.floor(u0 * n)), A = spine[kk].clone().lerp(spine[kk + 1], u0 * n - kk), t = u0;
+      const tx = spine[kk + 1].x - spine[kk].x, tz = spine[kk + 1].z - spine[kk].z, tl = Math.hypot(tx, tz) || 1, fx = tx / tl * .16, fz = tz / tl * .16;
+      for (const s of [-1, 1]) { const len = (Math.sin((t + .12) * 2.7) * .72 + .2), dr = .3 + t * .5;
+        const tip = [A.x + px * s * len + fx * 1.5, A.y - dr, A.z + pz * s * len + fz * 1.5], b1 = [A.x + fx, A.y, A.z + fz], b0 = [A.x - fx * .2, A.y + .02, A.z - fz * .2];
+        pos.push(...b0, ...b1, ...tip, ...b0, ...tip, ...b1); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    parts.push(prPaint(g, (x, y, z, nx, ny) => { const d = Math.hypot(x - top.x, z - top.z) / 3.4, c = t3Mix(lc, lc2, .2 + d * .5 + Math.abs(ny) * .25 + (R() - .5) * .18); return [c[0] * .95, c[1] * .95, c[2] * .95]; }));
+    // midrib
+    const rib = t3Loft(spine, t => .035 * (1 - t * .6), 4); parts.push(prPaint(rib, () => t3Mix(c1, lc, .3)));
+  }
+  for (let i = 0; i < 4; i++) { const c = new THREE.IcosahedronGeometry(.17, 0); c.translate(top.x + Math.cos(i * 1.7) * .26, top.y - .18, top.z + Math.sin(i * 1.7) * .26); parts.push(prPaint(c, () => [.36, .26, .12])); }
+  return prMesh(prMerge(parts));
+};
 
 /* ============ explorable buildings: real-world types per biome, hollow walls with a door facing the road,
    furniture inside, and cabinets you can search. Walking in hides the walls/roof (cut-away view). ============ */
@@ -38589,4 +38766,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796661813').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796662806').catch(()=>{});</script></body></html>
