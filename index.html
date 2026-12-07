@@ -7722,7 +7722,7 @@ function petUpdate(P, dt) {
   if (tgt) { tx = tgt.pos.x; tz = tgt.pos.z; speed = 9.5;
     const d = Math.hypot(tx - P.pos.x, tz - P.pos.z);
     if (d < tgt.r + .9) { speed = 0; P.cd -= dt; if (P.cd <= 0) { P.cd = .95; animalLunge(P.h); const dx = (tx - P.pos.x) / (d || 1), dz = (tz - P.pos.z) / (d || 1); const cr = Math.random() < .1; hurtZombie(tgt, petDmg(p) * (cr ? 2 : 1), dx, dz); if (cr) burst(tx, 1.5, tz, 0xffe070, 4, 3);
-        P.barkT -= 1; if (P.barkT <= 0) { P.barkT = rand(2, 4); animalVoice({ pos: P.pos, animal: 'dog', pet: p.pup ? 'pup' : 'dog' }, 'attack'); } } }
+        P.barkT -= 1; if (P.barkT <= 0) { P.barkT = rand(2, 4); animalVoice({ pos: P.pos, animal: (typeof ptKind === 'function' ? ptKind(p) : 'dog'), pet: p.pup ? 'pup' : 'dog', stg: (typeof ptStg === 'function' ? ptStg(p) : 1) }, 'attack'); } } }
     P.hurtCd -= dt; if (P.hurtCd <= 0 && d < tgt.r + 1.2 && !tgt.dead && !(tgt.animal && !tgt.hostile && tgt.animal !== 'boar')) { P.hurtCd = 1.4; p.hp -= (tgt.dmg || 6) * .5; burst(P.pos.x, .8, P.pos.z, 0xb02030, 3, 2);
       if (p.hp <= 0) { p.hp = Math.round(petMax(p) * .3); p.mode = 'home'; petDespawn(p.id); banner(p.n + ' 受了重伤', '它自己跑回海岛养伤了（在「狗狗」里可以再叫它出来）', 3.2); petHud(true); saveGame(); return; } }
   } else if (sit) { p.hp = Math.min(petMax(p), p.hp + petMax(p) * .01 * dt);
@@ -34614,6 +34614,132 @@ petsTick = (o => function (dt) { const r = o.apply(this, arguments); try {
 function hoofRideLift() { try { if (!PT.ride) return 0; const P = PETS.get(PT.ride); return P && P.h && P.h.divine ? HOOF.lift : 0; } catch (e) { return 0; } }
 skinFxTick = (o => function (dt) { o(dt); try { if (!S.isl && PT.ride && pm && pm.g) pm.g.position.y += hoofRideLift(); } catch (e) { } })(skinFxTick);
 terOff = (o => function () { const v = o.apply(this, arguments); return PT.ride && S.isl ? v + hoofRideLift() : v; })(terOff);
+/* PET VOICES (owner 8 Dec: 宠物全部用狗的声音 → 每个宠物要有自己的、真实的声音).
+   Cause: the pet's attack call was hard-wired to the dog (n_food.js passed animal:'dog' for every pet) and the other kinds only had
+   one-oscillator beeps. Now every tameable kind has its own voice built like a real throat: a buzzing source (sawtooth with vibrato
+   and jitter) goes through formant filters (the "vowel" of the animal), plus breath noise and an amplitude wobble for growls / purrs.
+   Moods: idle (call), attack (snarl / hiss / screech), hurt (yelp / squeal). Size by stage: 幼年 higher + lighter, 王者 deeper,
+   神兽 deeper again with a second low layer. Dogs keep their real recorded-style bark (a8_voice synthDog). The same voices are
+   used by wild animals of those kinds. Pets also call by themselves every 16-34 s and cry out when hurt. */
+const PV2 = { ac: null, nb: null, off: 0, last: -99 };
+function pvNoise() { if (PV2.ac === AC && PV2.nb) return PV2.nb; const n = AC.sampleRate | 0, b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; PV2.ac = AC; return (PV2.nb = b); }
+/* one voiced sound. o: f = [[t 0..1, Hz], …] pitch path, dur, vol, d delay, pan, att, rel, type, vib (Hz) + vibD (Hz depth), jit (Hz depth),
+   am [rate, depth] amplitude wobble, nz breath noise level, og source level, form [[Hz | [from, to], Q, gain], …] */
+function pvVoice(o) {
+  if (!AC) return; const t = AC.currentTime + (o.d || 0) + PV2.off, dur = o.dur, vol = o.vol, att = Math.min(o.att || .03, dur * .6), rel = Math.min(o.rel || .12, dur * .7), end = t + dur + .1;
+  const env = AC.createGain(); env.gain.setValueAtTime(.0001, t); env.gain.exponentialRampToValueAtTime(Math.max(.0006, vol), t + att);
+  env.gain.setValueAtTime(Math.max(.0006, vol), t + Math.max(att, dur - rel)); env.gain.exponentialRampToValueAtTime(.0004, t + dur);
+  let tail = env; if (o.am) { const ag = AC.createGain(); ag.gain.value = 1 - o.am[1] * .5; const l = AC.createOscillator(), lg = AC.createGain(); l.frequency.value = o.am[0]; lg.gain.value = o.am[1] * .5; l.connect(lg); lg.connect(ag.gain); l.start(t); l.stop(end); ag.connect(env); tail = ag; }
+  env.connect(out(o.pan));
+  const src = AC.createGain(); src.gain.value = 1;
+  const og = o.og == null ? 1 : o.og;
+  if (og > 0 && o.f) { const osc = AC.createOscillator(); osc.type = o.type || 'sawtooth'; const f = o.f; osc.frequency.setValueAtTime(Math.max(20, f[0][1]), t);
+    for (let i = 1; i < f.length; i++) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f[i][1]), t + f[i][0] * dur);
+    if (o.vib) { const l = AC.createOscillator(), lg = AC.createGain(); l.frequency.value = o.vib; lg.gain.value = o.vibD || 8; l.connect(lg); lg.connect(osc.frequency); l.start(t); l.stop(end); }
+    const j = AC.createOscillator(), jg = AC.createGain(); j.frequency.value = 19 + Math.random() * 9; jg.gain.value = (o.jit == null ? f[0][1] * .012 : o.jit); j.connect(jg); jg.connect(osc.frequency); j.start(t); j.stop(end);
+    const g0 = AC.createGain(); g0.gain.value = og; osc.connect(g0); g0.connect(src); osc.start(t); osc.stop(end); }
+  if (o.nz) { const n = AC.createBufferSource(); n.buffer = pvNoise(); n.loop = true; const g1 = AC.createGain(); g1.gain.value = o.nz; n.connect(g1); g1.connect(src); n.start(t, Math.random()); n.stop(end); }
+  const form = o.form;
+  if (form && form.length) for (const [fr, q, gn] of form) { const b = AC.createBiquadFilter(); b.type = 'bandpass'; b.Q.value = q || 5;
+    if (Array.isArray(fr)) { b.frequency.setValueAtTime(fr[0], t); b.frequency.exponentialRampToValueAtTime(fr[1], t + dur); } else b.frequency.value = fr;
+    const fg = AC.createGain(); fg.gain.value = gn == null ? 1 : gn; src.connect(b); b.connect(fg); fg.connect(tail); }
+  else { const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = o.lp || 4000; src.connect(lp); lp.connect(tail); }
+}
+// a short dry click (claws, shells, scales)
+function pvClick(d, f, q, vol, pan, len) { sfxNoise(len || .03, vol, f, { type: 'bandpass', q: q || 6, pan, delay: d + PV2.off }); }
+const pvR = (a, b) => a + Math.random() * (b - a);
+/* the voices: fn(s = pitch factor, V = loudness 0..1, pan, mood) */
+const PV2_FN = {
+  wolf(s, V, pan, m, big) {
+    if (m === 'attack') { pvVoice({ f: [[0, 125 * s], [1, 82 * s]], dur: .6, vol: .5 * V, pan, att: .03, rel: .25, am: [38, .7], nz: .55, form: [[520, 5, 1], [1400, 4, .6]] });
+      pvVoice({ f: [[0, 430 * s], [.4, 310 * s], [1, 210 * s]], dur: .22, vol: .5 * V, pan, d: .05, att: .01, rel: .1, nz: .25, form: [[720, 6, 1], [1500, 5, .7]] }); }
+    else if (m === 'hurt') for (let i = 0; i < 2; i++) pvVoice({ f: [[0, 900 * s], [.3, 1250 * s], [1, 520 * s]], dur: .3, vol: .45 * V, pan, d: i * .26, att: .02, rel: .12, nz: .12, form: [[950, 6, 1], [2200, 5, .6]] });
+    else if (Math.random() < .3) pvVoice({ f: [[0, 250 * s], [.5, 340 * s], [1, 200 * s]], dur: .75, vol: .4 * V, pan, att: .12, rel: .3, vib: 6, vibD: 6, nz: .12, form: [[600, 8, 1], [1150, 6, .6]] });
+    else { const L = big ? 3.3 : 2.6, F = [[0, 300 * s], [.18, 520 * s], [.5, 560 * s], [.8, 470 * s], [1, 360 * s]], fm = [[650, 10, 1], [1150, 8, .7], [2400, 6, .25]];
+      pvVoice({ f: F, dur: L, vol: .42 * V, pan, att: .4, rel: .8, vib: 5.6, vibD: 8 * s, nz: big ? .14 : .07, form: fm });
+      pvVoice({ f: F.map(p => [p[0], p[1] * 1.017]), dur: L, vol: .26 * V, pan, d: .06, att: .5, rel: .8, vib: 5.1, vibD: 9 * s, nz: .05, form: fm }); } },
+  sleop(s, V, pan, m) {
+    if (m === 'attack') { pvVoice({ f: [[0, 98 * s], [1, 84 * s]], dur: .9, vol: .5 * V, pan, att: .05, rel: .3, am: [30, .8], nz: .4, form: [[400, 4, 1], [1100, 4, .5]] });
+      pvVoice({ og: 0, nz: 1, dur: .5, vol: .22 * V, pan, d: .05, att: .05, rel: .25, form: [[4600, 1.2, 1]] }); }
+    else if (m === 'hurt') pvVoice({ f: [[0, 520 * s], [.3, 880 * s], [1, 420 * s]], dur: .55, vol: .45 * V, pan, att: .03, rel: .2, am: [60, .5], nz: .3, form: [[900, 6, 1], [2000, 5, .6]] });
+    else if (Math.random() < .5) for (let i = 0; i < 3; i++) pvVoice({ og: 0, nz: 1, dur: .26, vol: .3 * V, pan, d: i * .36, att: .05, rel: .15, form: [[320, 2, 1], [750, 2, .7]] });
+    else pvVoice({ f: [[0, 420 * s], [.5, 520 * s], [1, 380 * s]], dur: .8, vol: .38 * V, pan, att: .1, rel: .3, am: [8, .2], nz: .15, form: [[700, 7, 1], [1500, 5, .6]] }); },
+  cat(s, V, pan, m) {
+    if (m === 'attack') { pvVoice({ og: 0, nz: 1, dur: .6, vol: .3 * V, pan, att: .04, rel: .3, form: [[5500, 1, 1]] });
+      pvVoice({ f: [[0, 360 * s], [1, 290 * s]], dur: .6, vol: .4 * V, pan, d: .1, att: .06, rel: .25, am: [30, .6], nz: .3, form: [[700, 5, 1], [1500, 4, .6]] }); }
+    else if (m === 'hurt') pvVoice({ f: [[0, 900 * s], [.2, 1500 * s], [1, 700 * s]], dur: .45, vol: .42 * V, pan, att: .02, rel: .2, nz: .3, form: [[1400, 6, 1], [2800, 5, .6]] });
+    else if (Math.random() < .35) pvVoice({ f: [[0, 112 * s], [1, 105 * s]], dur: 1.5, vol: .3 * V, pan, att: .3, rel: .5, am: [25, .9], nz: .25, form: [[300, 3, 1], [900, 3, .4]] });
+    else pvVoice({ f: [[0, 560 * s], [.25, 780 * s], [.7, 700 * s], [1, 480 * s]], dur: .62, vol: .42 * V, pan, att: .06, rel: .22, nz: .06, vib: 7, vibD: 6, form: [[[500, 1000], 8, 1], [[1700, 2300], 6, .6], [3200, 4, .2]] }); },
+  crab(s, V, pan, m) {
+    if (m === 'attack') { pvClick(0, 1800, 4, .5 * V, pan, .04); pvClick(.13, 2100, 4, .45 * V, pan, .04); sfxNoise(.4, .1 * V, 4200, { type: 'highpass', pan, delay: .05 + PV2.off }); }
+    else if (m === 'hurt') for (let i = 0; i < 9; i++) pvClick(i * .045, pvR(2200, 3400), 7, .25 * V, pan, .03);
+    else { const n = 3 + (Math.random() * 3 | 0); let d = 0; for (let i = 0; i < n; i++) { pvClick(d, pvR(2400, 3300), 7, .3 * V, pan, .025); d += pvR(.05, .13); }
+      for (let i = 0; i < 2; i++) pvVoice({ f: [[0, 500], [1, 950]], dur: .06, vol: .05 * V, pan, d: .1 + i * .18, att: .01, rel: .03, type: 'sine', og: 1, jit: 0 }); } },
+  scorp(s, V, pan, m) {
+    if (m === 'attack' || m === 'hurt') { sfxNoise(.5, .13 * V, 4600, { type: 'highpass', pan, delay: PV2.off }); for (let i = 0; i < 5; i++) pvClick(.04 + i * .07, 3800, 5, .25 * V, pan, .02); }
+    else { const n = 14; let d = 0; for (let i = 0; i < n; i++) { pvClick(d, 3600 + i * 40, 5, .12 * V + i * .006, pan, .018); d += .035 + Math.random() * .02; } } },
+  camel(s, V, pan, m) {
+    if (m === 'attack') { pvVoice({ f: [[0, 150 * s], [1, 95 * s]], dur: .85, vol: .5 * V, pan, att: .05, rel: .3, am: [20, .7], nz: .6, form: [[450, 4, 1], [1000, 4, .6]] }); sfxNoise(.3, .1 * V, 3000, { type: 'highpass', pan, delay: .2 + PV2.off }); }
+    else if (m === 'hurt') pvVoice({ f: [[0, 300 * s], [.4, 380 * s], [1, 200 * s]], dur: .85, vol: .45 * V, pan, att: .05, rel: .3, am: [10, .3], nz: .2, form: [[600, 5, 1], [1300, 4, .6]] });
+    else if (Math.random() < .35) pvVoice({ f: [[0, 90 * s], [1, 80 * s]], dur: .8, vol: .4 * V, pan, att: .08, rel: .3, am: [22, .9], nz: .6, form: [[250, 3, 1], [700, 3, .6]] });
+    else pvVoice({ f: [[0, 170 * s], [.3, 210 * s], [1, 110 * s]], dur: 1.1, vol: .42 * V, pan, att: .1, rel: .4, am: [14, .5], nz: .2, form: [[450, 5, 1], [900, 4, .7], [1800, 3, .2]] }); },
+  goat(s, V, pan, m) {
+    const FM = [[850, 9, 1], [1900, 7, .8], [3200, 5, .3]];
+    if (m === 'attack') pvVoice({ f: [[0, 380 * s], [1, 300 * s]], dur: .4, vol: .42 * V, pan, att: .02, rel: .12, am: [45, .8], nz: .25, form: FM });
+    else if (m === 'hurt') pvVoice({ f: [[0, 560 * s], [.3, 620 * s], [1, 430 * s]], dur: .55, vol: .45 * V, pan, att: .02, rel: .15, vib: 24, vibD: 40, am: [38, .6], nz: .2, form: FM });
+    else { pvVoice({ f: [[0, 420 * s], [.2, 470 * s], [1, 330 * s]], dur: .8, vol: .42 * V, pan, att: .05, rel: .2, vib: 22, vibD: 40, am: [28, .5], nz: .15, form: FM });
+      if (Math.random() < .5) pvVoice({ f: [[0, 400 * s], [.2, 440 * s], [1, 300 * s]], dur: .65, vol: .36 * V, pan, d: .95, att: .05, rel: .2, vib: 22, vibD: 38, am: [30, .5], nz: .15, form: FM }); } },
+  croc(s, V, pan, m) {
+    if (m === 'attack') { sfxNoise(.7, .16 * V, 2300, { type: 'bandpass', q: 1.2, pan, delay: PV2.off }); pvVoice({ f: [[0, 76 * s], [1, 55 * s]], dur: .85, vol: .55 * V, pan, d: .1, att: .05, rel: .3, am: [26, .9], nz: .5, form: [[170, 3, 1], [450, 3, .5]] }); }
+    else if (m === 'hurt') { pvVoice({ f: [[0, 115 * s], [1, 70 * s]], dur: .3, vol: .5 * V, pan, att: .02, rel: .1, nz: .6, form: [[300, 3, 1], [900, 3, .5]] }); sfxNoise(.4, .12 * V, 2400, { type: 'bandpass', q: 1.2, pan, delay: .05 + PV2.off }); }
+    else { pvVoice({ f: [[0, 60 * s], [.5, 70 * s], [1, 50 * s]], dur: 1.4, vol: .55 * V, pan, att: .2, rel: .5, am: [19, .8], nz: .35, form: [[160, 3, 1], [400, 3, .5]] });
+      if (Math.random() < .5) for (let i = 0; i < 4; i++) pvVoice({ f: [[0, 150], [1, 320]], dur: .07, vol: .05 * V, pan, d: .3 + i * .17, att: .01, rel: .04, type: 'sine', jit: 0 }); } },
+  vult(s, V, pan, m) {
+    if (m === 'attack') pvVoice({ f: [[0, 1300 * s], [.3, 1800 * s], [1, 900 * s]], dur: .6, vol: .4 * V, pan, att: .02, rel: .25, am: [90, .5], nz: .5, form: [[1900, 5, 1], [3400, 4, .5]] });
+    else if (m === 'hurt') pvVoice({ f: [[0, 1500 * s], [.2, 2000 * s], [1, 1000 * s]], dur: .4, vol: .4 * V, pan, att: .01, rel: .15, am: [80, .5], nz: .4, form: [[2200, 5, 1], [3600, 4, .5]] });
+    else pvVoice({ f: [[0, 500 * s], [.4, 430 * s], [1, 300 * s]], dur: .5, vol: .38 * V, pan, att: .06, rel: .2, am: [55, .6], nz: .7, form: [[1100, 3, 1], [2400, 3, .6]] }); },
+  crow(s, V, pan, m) {
+    const n = m === 'idle' ? 1 + (Math.random() * 2 | 0) : m === 'attack' ? 3 : 2, FM = [[900, 6, 1], [2000, 5, .7], [3200, 4, .3]];
+    for (let i = 0; i < n; i++) { const hi = m === 'hurt' ? 1.5 : 1, sp = m === 'attack' ? .24 : .34;
+      pvVoice({ f: [[0, 780 * s * hi], [.15, 820 * s * hi], [1, 430 * s * hi]], dur: m === 'attack' ? .2 : .26, vol: .42 * V, pan, d: i * sp, att: .015, rel: .1, am: [70, .4], nz: .3, form: FM }); } },
+  bat(s, V, pan, m) {
+    if (m === 'attack') pvVoice({ f: [[0, 3200 * s], [.3, 4200 * s], [1, 2400 * s]], dur: .3, vol: .22 * V, pan, att: .01, rel: .1, am: [100, .5], type: 'square', lp: 6000 });
+    else if (m === 'hurt') pvVoice({ f: [[0, 2500 * s], [.4, 4500 * s], [1, 2000 * s]], dur: .35, vol: .22 * V, pan, att: .01, rel: .1, type: 'square', lp: 6000 });
+    else { const n = 4 + (Math.random() * 4 | 0); let d = 0; for (let i = 0; i < n; i++) { pvVoice({ f: [[0, 6000 * s], [1, 3200 * s]], dur: .035, vol: .1 * V, pan, d, att: .004, rel: .02, type: 'sine', jit: 0, lp: 7000 }); d += Math.max(.04, .12 - i * .012); }
+      pvVoice({ f: [[0, 3000 * s], [1, 3800 * s]], dur: .14, vol: .06 * V, pan, d: d + .1, att: .02, rel: .06, type: 'sine', vib: 30, vibD: 100, lp: 6000 }); } },
+  salam(s, V, pan, m) {
+    if (m === 'attack' || m === 'hurt') { sfxNoise(.55, .17 * V, 3600, { type: 'highpass', pan, delay: PV2.off }); pvClick(.02, 3000, 3, .5 * V, pan, .04); if (m === 'hurt') pvVoice({ f: [[0, 1800], [1, 1000]], dur: .14, vol: .2 * V, pan, d: .1, att: .01, rel: .06, nz: .2, form: [[1600, 5, 1]] }); }
+    else { sfxNoise(.6, .08 * V, 3500, { type: 'highpass', pan, delay: PV2.off }); for (let i = 0; i < 5; i++) pvClick(Math.random() * .6, pvR(2500, 4200), 4, .22 * V, pan, .02); } },
+  mutant(s, V, pan, m) {
+    if (m === 'attack') { pvVoice({ f: [[0, 112 * s], [.3, 150 * s], [1, 62 * s]], dur: 1.1, vol: .55 * V, pan, att: .05, rel: .4, am: [30, .9], nz: .6, form: [[320, 3, 1], [850, 3, .7]] });
+      pvVoice({ f: [[0, 1600 * s], [1, 700 * s]], dur: .7, vol: .26 * V, pan, d: .1, att: .03, rel: .3, am: [70, .6], nz: .5, form: [[1800, 4, 1], [3000, 3, .5]] }); }
+    else if (m === 'hurt') { pvVoice({ f: [[0, 400 * s], [.4, 700 * s], [1, 240 * s]], dur: .65, vol: .45 * V, pan, att: .02, rel: .25, am: [40, .8], nz: .5, form: [[800, 4, 1], [1900, 4, .6]] }); }
+    else { pvVoice({ f: [[0, 85 * s], [.5, 100 * s], [1, 70 * s]], dur: 1.2, vol: .5 * V, pan, att: .15, rel: .45, am: [22, .8], nz: .5, form: [[300, 3, 1], [800, 3, .7]] });
+      pvVoice({ f: [[0, 900 * s], [1, 500 * s]], dur: .5, vol: .16 * V, pan, d: .3, att: .05, rel: .2, am: [50, .6], nz: .3, form: [[1000, 4, 1]] }); } }
+};
+PV2_FN.swolf = (s, V, pan, m) => PV2_FN.wolf(s * .9, V, pan, m, true);
+/* how loud each kind is, so one does not drown another (checked offline, see qa) */
+const PV2_LV = { wolf: 1, swolf: 1, sleop: 1, cat: 1, crab: 1.8, scorp: 1.5, camel: 1, goat: 1, croc: 1, vult: 1, crow: 1, bat: .75, salam: 1, mutant: .85 };
+const PV2_PITCH = [1.3, 1, .88, .68], PV2_VOL = [.8, 1, 1.1, 1.3];
+function pvPlay(kind, a, mood) {
+  if (!AC) return false; const f = PV2_FN[kind]; if (!f) return false;
+  const [v, pan] = earOf(a.pos.x, a.pos.z, 34); if (v < .05) return true;
+  const nowT = (typeof performance !== 'undefined' ? performance.now() : Date.now()); if (nowT - PV2.last < 110) return true; PV2.last = nowT;
+  const stg = a.pet ? Math.max(0, Math.min(3, a.stg == null ? 1 : a.stg)) : 1, V = v * v * PV2_VOL[stg] * (PV2_LV[kind] || 1);
+  try { PV2.off = 0; f(PV2_PITCH[stg], V, pan, mood); if (stg === 3) { PV2.off = .11; f(PV2_PITCH[stg] * .5, V * .4, pan, mood); } } catch (e) { } PV2.off = 0; return true;
+}
+animalVoice = (o => function (a, kind) {
+  try { if (a && a.animal && PV2_FN[a.animal] && !(a.pet === 'pup')) { const m = kind === 'attack' || kind === undefined ? 'attack' : kind === 'hurt' ? 'hurt' : 'idle'; if (pvPlay(a.animal, a, m)) return; }
+    else if (a && a.pet && a.animal === 'dog' && a.stg === 3 && AC) { const [v, pan] = earOf(a.pos.x, a.pos.z, 30); if (v >= .05) playV('woof', .3 * v * v, { pan, rate: .62, delay: .05 }); } } catch (e) { }
+  return o.apply(this, arguments); })(animalVoice);
+/* pets call by themselves now and then, and cry out when hurt */
+petsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { if (!AC || S.dead) return r; for (const [, P] of PETS) { if (P.fake || !P.p) continue; const p = P.p, k = ptKind(p), stg = ptStg(p), ride = typeof PT !== 'undefined' && PT.ride === p.id;
+      const pet = { pos: P.pos, animal: k, pet: p.pup && stg === 0 && k === 'dog' ? 'pup' : 'dog', stg };
+      if (P._pvhp != null && p.hp < P._pvhp - 1 && S.t - (P._pvh || -9) > 1.4) { P._pvh = S.t; animalVoice(pet, k === 'dog' ? 'whine' : 'hurt'); } P._pvhp = p.hp;
+      P._pvT = (P._pvT == null ? pvR(6, 16) : P._pvT) - dt;
+      if (P._pvT <= 0) { P._pvT = pvR(16, 34); if (!ride && k !== 'dog' && p.mode !== 'home') animalVoice(pet, 'idle'); } } } catch (e) { }
+  return r; })(petsTick);
 /* ============ 小提示 (owner 30 Nov: 任何在屏幕中间的提示词，直接在手机中间上面小提示就行，不用一直这样提示很挡视野) ============
    banner() used to write big glowing text at 26 % (36 % in landscape) of the screen height for 3 s or more — right over the fight.
    Now every banner is a small dark pill at the TOP middle (under the notch), the second line follows on the same pill in a smaller
@@ -38463,4 +38589,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796626226').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796661813').catch(()=>{});</script></body></html>
