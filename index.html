@@ -1483,11 +1483,29 @@ const causTex = (() => {
 const causMat = new THREE.MeshBasicMaterial({ map: causTex, transparent: true, opacity: .32, blending: THREE.AdditiveBlending, depthWrite: false });
 // little fish that circle under the surface
 const FISH_COL = [[0xff8a3a, 0xffffff], [0xffd04a, 0xff6a2a], [0xe8e8f0, 0xff5a3a], [0x9ab0c0, 0x6a8090]];
+const _fishM = new THREE.MeshLambertMaterial({ vertexColors: true });
+function fishGeo(parts) {
+  /* all boxes of one fish in ONE geometry with vertex colours (a fish used to be 6 meshes = 6 draw calls; a lake has ~300 fish) */
+  const P = [], N = [], C = [], I = []; let base = 0;
+  for (const [w, h, d, col, x, y, z] of parts) {
+    const g = new THREE.BoxGeometry(w, h, d), p = g.attributes.position, n = g.attributes.normal, c = new THREE.Color(col);
+    for (let i = 0; i < p.count; i++) { P.push(p.getX(i) + x, p.getY(i) + y, p.getZ(i) + z); N.push(n.getX(i), n.getY(i), n.getZ(i)); C.push(c.r, c.g, c.b); }
+    const ix = g.index.array; for (let i = 0; i < ix.length; i++) I.push(ix[i] + base); base += p.count;
+  }
+  const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); G.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); G.setIndex(I); G.userData.keep = 1; return G;
+}
+const _fishG = {};
 function makeFish(parent, cx, cz, r, y, dark) {
-  const g = new THREE.Group(), c = dark ? [0x3a4a30, 0x2a3424] : FISH_COL[Math.floor(Math.random() * FISH_COL.length)], s = .7 + Math.random() * .5;
-  box(.12, .1, .32, mat(c[0]), 0, 0, 0, g); box(.1, .08, .1, mat(c[1]), 0, .01, .1, g); box(.04, .05, .06, mat(0x111111), .055, .02, .14, g); box(.04, .05, .06, mat(0x111111), -.055, .02, .14, g);
-  const tail = new THREE.Group(); tail.position.z = -.16; g.add(tail); box(.02, .14, .14, mat(c[1]), 0, 0, -.06, tail);
-  box(.02, .07, .1, mat(c[1]), 0, .07, -.02, g);
+  const ci = dark ? -1 : Math.floor(Math.random() * FISH_COL.length), c = dark ? [0x3a4a30, 0x2a3424] : FISH_COL[ci], s = .7 + Math.random() * .5, g = new THREE.Group(); let tail;
+  try {
+    const k = 'f' + ci; if (!_fishG[k]) { _fishG[k] = fishGeo([[.12, .1, .32, c[0], 0, 0, 0], [.1, .08, .1, c[1], 0, .01, .1], [.04, .05, .06, 0x111111, .055, .02, .14], [.04, .05, .06, 0x111111, -.055, .02, .14], [.02, .07, .1, c[1], 0, .07, -.02], [.02, .14, .14, c[1], 0, 0, -.22]]); }
+    /* one mesh per fish: the tail wag is the whole body swaying a little round its middle */
+    tail = new THREE.Group(); g.add(tail); const m = new THREE.Mesh(_fishG[k], _fishM); m.userData.noCast = 1; tail.add(m);
+  } catch (e) {
+    box(.12, .1, .32, mat(c[0]), 0, 0, 0, g); box(.1, .08, .1, mat(c[1]), 0, .01, .1, g); box(.04, .05, .06, mat(0x111111), .055, .02, .14, g); box(.04, .05, .06, mat(0x111111), -.055, .02, .14, g);
+    tail = new THREE.Group(); tail.position.z = -.16; g.add(tail); box(.02, .14, .14, mat(c[1]), 0, 0, -.06, tail);
+    box(.02, .07, .1, mat(c[1]), 0, .07, -.02, g);
+  }
   g.scale.setScalar(s); parent.add(g);
   const f = { g, tail, cx, cz, rx: r * (.35 + Math.random() * .45), rz: r * (.3 + Math.random() * .4), a: Math.random() * 6.28, sp: (.35 + Math.random() * .5) * (Math.random() < .5 ? 1 : -1), y, ph: Math.random() * 6 };
   WATER.fish.push(f); return g;
@@ -1530,14 +1548,17 @@ function makeFall(parent, x, y, z, w, drop, ang, foamY) {
   return m;
 }
 for (const t of [waterNrm, fallTex, causTex, rippleTex]) if (!t.offset) t.offset = { x: 0, y: 0 };
+let _fpx = null, _fpz = null;
 function waterTick(dt) {
+  try { _fpx = pm.g.position.x; _fpz = pm.g.position.z; } catch (e) { _fpx = null; }
   WATER.t += dt; waterNrm.offset.x = (waterNrm.offset.x + dt * .018) % 1; waterNrm.offset.y = (waterNrm.offset.y + dt * .03) % 1;
   fallTex.offset.y = (fallTex.offset.y + dt * 1.3) % 1; rippleTex.offset.x = (rippleTex.offset.x + dt * .02) % 1; rippleTex.offset.y = (rippleTex.offset.y + dt * .035) % 1;
   causTex.offset.x = (causTex.offset.x + dt * .03) % 1; causTex.offset.y = (causTex.offset.y + Math.sin(WATER.t * .4) * dt * .02 + 1) % 1; causMat.opacity = .26 + Math.sin(WATER.t * 1.7) * .06;
   for (let i = WATER.fish.length - 1; i >= 0; i--) { const f = WATER.fish[i]; if (!f.g.parent) { WATER.fish.splice(i, 1); continue; }
+    if (_fpx != null) { const dx = f.cx - _fpx, dz = f.cz - _fpz; const far = dx * dx + dz * dz > (f.rx + 55) * (f.rx + 55); if (far) { f.g.visible = false; continue; } f.g.visible = true; }
     f.a += f.sp * dt * (1 + .4 * Math.sin(WATER.t * .7 + f.ph)); const px = f.cx + Math.cos(f.a) * f.rx, pz = f.cz + Math.sin(f.a) * f.rz;
     const vx = -Math.sin(f.a) * f.rx * f.sp, vz = Math.cos(f.a) * f.rz * f.sp; f.g.position.set(px, f.y + Math.sin(WATER.t * 2 + f.ph) * .015, pz); f.g.rotation.y = Math.atan2(vx, vz);
-    f.tail.rotation.y = Math.sin(WATER.t * 11 + f.ph) * .55; }
+    f.tail.rotation.y = Math.sin(WATER.t * 11 + f.ph) * .16; }
   for (const d of WATER.drops) { d.k += dt * d.sp * (12 / Math.max(4, d.drop)); if (d.k > 1) { d.k -= 1; d.u = (Math.random() - .5) * d.w * .9; } const fall = d.k * d.k * d.drop;
     d.s.position.set(d.x0 + d.ux * d.u, d.y0 - fall, d.z0 + d.uz * d.u); d.s.material.opacity = .55 * (1 - d.k * .6); }
   for (const f of WATER.foam) { const k = Math.sin(WATER.t * 3 + f.p); f.s.scale.setScalar(1.3 + k * .35); f.s.material.opacity = .45 + k * .2; f.s.position.y = f.b + k * .12; }
@@ -2668,6 +2689,8 @@ function t3N(x, y, z) { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719
 function t3Mix(a, b, t) { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
 function t3Col(h) { const c = prC(h); return [c.r, c.g, c.b]; }
 /* loft a tube along points; rad(t) radius, lobes {n, amp, fall} adds buttress roots near t = 0 */
+/* detail level chosen once at start-up from the saved quality (8 Dec lag pass: 中/低 use ~65% of the leaf pieces; changing quality needs a restart for the trees) */
+const T3L = (typeof gq !== 'undefined' && gq === 'high') ? 1 : .65;
 function t3Loft(pts, rad, sides, lobes, rot) {
   const n = pts.length, rings = [], up = new THREE.Vector3(0, 0, 1), alt = new THREE.Vector3(1, 0, 0);
   for (let i = 0; i < n; i++) {
@@ -2745,11 +2768,11 @@ PRP.oak = function (seed, pal) {
   }
   tips.push(new THREE.Vector3(lean, H + 1.9, top.z));
   const crown = { x: crownC.x, y: crownC.y, z: crownC.z, rx: 2.9, ry: 1.9, rz: 2.9 };
-  for (const t of tips) { const n = 4 + Math.floor(R() * 2);
+  for (const t of tips) { const n = Math.max(2, Math.round((4 + Math.floor(R() * 2)) * T3L));
     for (let j = 0; j < n; j++) { const a = R() * 6.283, e = R() * 2 - .55, rr = .45 + R() * 1.0, s = .62 + R() * .5;
       parts.push(t3Clump(t.x + Math.cos(a) * rr * (1 - Math.abs(e) * .3), t.y + e * .75 + .2, t.z + Math.sin(a) * rr * (1 - Math.abs(e) * .3), s, crown, P3, R, 0)); } }
   // loose shards on the outside of the crown
-  for (let i = 0; i < 26; i++) { const a = R() * 6.283, e = (R() - .35) * 1.2, ca = Math.cos(e), dir = new THREE.Vector3(Math.cos(a) * ca, Math.sin(e), Math.sin(a) * ca);
+  for (let i = 0, ns = Math.round(26 * T3L); i < ns; i++) { const a = R() * 6.283, e = (R() - .35) * 1.2, ca = Math.cos(e), dir = new THREE.Vector3(Math.cos(a) * ca, Math.sin(e), Math.sin(a) * ca);
     const p = new THREE.Vector3(crown.x + dir.x * crown.rx * .82, crown.y + dir.y * crown.ry * .9, crown.z + dir.z * crown.rz * .82);
     parts.push(t3Shard(p.x, p.y, p.z, dir, .5 + R() * .4, .2 + R() * .12, crown, P3, R)); }
   return prMesh(prMerge(parts));
@@ -2784,9 +2807,9 @@ PRP.pine = function (seed, snow) {
   // dark dense core so you never see through the tree
   const core = new THREE.ConeGeometry(1.35, H * .78, 8, 1, true); core.translate(lean * .4, 1.7 + H * .39, 0);
   parts.push(prPaint(core, (x, y, z, nx, ny) => { const t = (y - 1.7) / (H * .78); return [pal[1][0] * (.5 + t * .2), pal[1][1] * (.5 + t * .2), pal[1][2] * (.5 + t * .2)]; }));
-  const NW = 12; const start = 1.1, span = H - 1.1 - .9;
+  const NW = Math.round(12 * T3L); const start = 1.1, span = H - 1.1 - .9;
   for (let w = 0; w < NW; w++) {
-    const t = w / (NW - 1), y = start + t * span + (R() - .5) * .25, len = (2.5 - t * 2.05) * (.92 + R() * .16), nb = t > .85 ? 5 : 8, off = R() * 6.28;
+    const t = w / (NW - 1), y = start + t * span + (R() - .5) * .25, len = (2.5 - t * 2.05) * (.92 + R() * .16), nb = Math.round((t > .85 ? 5 : 8) * (T3L < 1 ? .75 : 1)), off = R() * 6.28;
     const cx = lean * (y / H) * (y / H) * 1.2;
     for (let b = 0; b < nb; b++) { const a = off + b / nb * 6.283 + (R() - .5) * .35;
       parts.push(t3Branch({ x: cx, y: y, z: 0 }, a, len * (.88 + R() * .24), (.72 - t * .24) * (.9 + R() * .2), .5 + len * .62 * (1 - t * .3), t, snow, R, pal)); }
@@ -35882,14 +35905,14 @@ zSpecialTick = (o => function (dt) { o(dt);
 /* ============ 画质 高 / 中 / 低 that really differ (owner 5 Dec item 10, his OK on the plan from other games) ============
                       高                          中                         低
    ① 清晰度          the phone's own (≤ 3×)       1.5×                       1×
-   ② 阴影            2048, soft, 55 m round you,  1024, hard edges, 30 m,     none
-                     redrawn every frame          every 2nd frame
+   ②  阴影  1536, soft, 42 m round you, 1024, hard edges, 30 m,     none
+                     every 2nd frame   every 2nd frame
    ③ 视距            9×9 chunks + fog ×1.65       5×5 chunks (as before)      5×5, fog ×.85   (高 widened 6 Dec, owner: 放大屏幕 / 电脑 / 狙击要看得远)
    ④ 草和细节         dense swaying grass / pebbles a light layer               none
    ⑤ 特效            particles ×1.25              ×.6                         ×.35
    ⑥ 发光            glow on glowing things (z_gfx0.js, right after a_world.js)  none   none
    + Settings 帧率 30 / 60 (separate, like other games).  Dungeons keep their own fog and are not made wider. */
-Object.assign(QUALITY.high, { pr: 3, sh: 2048, soft: 1, area: 55, every: 1, lr: 4, fog: 1.65, grass: 1, fx: 1.25, glow: 1 });
+Object.assign(QUALITY.high, { pr: 3, sh: 1536, soft: 1, area: 42, every: 0, lr: 4, fog: 1.65, grass: 1, fx: 1.25, glow: 1 });
 Object.assign(QUALITY.mid, { pr: 1.5, sh: 1024, soft: 0, area: 30, every: 0, lr: 2, fog: 1, grass: 1, fx: .6, glow: 0 });
 Object.assign(QUALITY.low, { pr: 1, sh: 0, soft: 0, area: 30, every: 0, lr: 2, fog: .85, grass: 0, fx: .35, glow: 0 });
 function gfxQ() { return QUALITY[gq] || QUALITY.mid; }
@@ -39306,4 +39329,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796712697').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796716349').catch(()=>{});</script></body></html>
