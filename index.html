@@ -38124,7 +38124,7 @@ try { WSK_SND.moyuan = { fire() { sfxNoise(.2, .09, 520, { type: 'bandpass', f1:
 const moyOn = () => { try { return S.wp === 'spear' && S.wsk && S.wsk.spear === 'moyuan'; } catch (e) { return false; } };
 const moyBasic = (c, a, add) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: a, depthWrite: false, side: THREE.DoubleSide, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending });
 // a brush stroke along a path of [x,y,z]: dark ribbon (tapering like a brush, ragged edge) over a wider violet glow ribbon
-function moyRibbon(pts, w, life, taper) {
+function moyRibbon(pts, w, life, taper, grow) {
   if (typeof x9Run !== 'function' || pts.length < 2) return;
   const mk = (k, add, op, col) => { const pos = [], idx = [], n = pts.length;
     for (let i = 0; i < n; i++) { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], tx = b[0] - a[0], tz = b[2] - a[2], L = Math.hypot(tx, tz) || 1, u = i / (n - 1),
@@ -38132,7 +38132,9 @@ function moyRibbon(pts, w, life, taper) {
       pos.push(pts[i][0] - nx, pts[i][1], pts[i][2] - nz, pts[i][0] + nx, pts[i][1], pts[i][2] + nz); if (i < n - 1) { const q = i * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); const m = new THREE.Mesh(geo, moyBasic(col, op, add)); return m; };
   const G = new THREE.Group(), glow = mk(1.7, false, .6, MOY_V2), dark = mk(1, false, .92, MOY_INK); dark.position.y = .01; G.add(glow); G.add(dark);
-  x9Run(G, life, k => { const f = k < .25 ? 1 : 1 - (k - .25) / .75; dark.material.opacity = .92 * f; glow.material.opacity = .6 * f * f; });
+  const nSeg = pts.length - 1;
+  x9Run(G, life, k => { const f = k < .25 ? 1 : 1 - (k - .25) / .75; dark.material.opacity = .92 * f; glow.material.opacity = .6 * f * f;
+    if (grow) { const rv = Math.min(1, k * life / grow), c = Math.max(1, Math.ceil(nSeg * rv)) * 6; dark.geometry.setDrawRange(0, c); glow.geometry.setDrawRange(0, c); } });
 }
 // ink blot on the ground: one big dark blob with satellites, a violet rim that fades
 function moySplat(x, y, z, r, life) {
@@ -38189,11 +38191,12 @@ killZombie = (o => function (z) { const r = o.apply(this, arguments);
 // skill 穿云突刺 → 泼墨山水 (effects only, the dash and its damage are the base skill's)
 spearSkillFx = (o => function (sx, sz, ex, ez, dx, dz) {
   if (!moyOn()) return o.apply(this, arguments);
-  try { const y = (typeof fxPY === 'function' ? fxPY() : 0), nx = -dz, nz = dx, L = Math.hypot(ex - sx, ez - sz) + 3, pts = [];
-    for (let k = 0; k <= 22; k++) { const s = k / 22, d = -1 + s * L, side = Math.sin(s * Math.PI * 3) * .5; pts.push([sx + dx * d + nx * side, y + 1.1, sz + dz * d + nz * side]); }
-    moyRibbon(pts, 2.4, 1.1, true);
-    for (let k = 0; k < 5; k++) { const s = .22 + k * .17, d = -1 + s * L, side = (k % 2 ? 1 : -1) * (1.7 + (k * 7 % 3) * .3); moyMount(sx + dx * d + nx * side, sz + dz * d + nz * side, 2.2 + (k * 5 % 4) * .5, .9 + (k % 3) * .25, .1 + k * .08); }
-    moySplat(ex, y, ez, 1.4, 1.2); try { burst(ex, y + .8, ez, MOY_V2, 28, 8); burst(ex, y + 1, ez, 0x2a1a4a, 14, 6); fxFlash(0x6a4cb0, .22, .35); S.shake = Math.max(S.shake || 0, .2); sfxNoise(.5, .18, 700, { type: 'lowpass' }); sfxTone(110, 45, .45, .16, 'sine'); } catch (e) { }
+  try { const y = (typeof fxPY === 'function' ? fxPY() : 0), nx = -dz, nz = dx, L = Math.hypot(ex - sx, ez - sz) + 3, pts = []; let L2;
+    const D0 = -2.6; L2 = L + 1.6;
+    for (let k = 0; k <= 26; k++) { const s = k / 26, d = D0 + s * L2, side = Math.sin(s * Math.PI * 3) * .28; pts.push([sx + dx * d + nx * side, y + 1.1, sz + dz * d + nz * side]); }
+    moyRibbon(pts, .85, 1.1, true, .5);
+    for (let k = 0; k < 6; k++) { const s = .14 + k * .14, d = D0 + s * L2, side = (k % 2 ? 1 : -1) * (1.1 + (k * 7 % 3) * .25); moyMount(sx + dx * d + nx * side, sz + dz * d + nz * side, 2.4 + (k * 5 % 4) * .5, .5 + (k % 3) * .12, .08 + s * .5); }
+    moySplat(ex, y, ez, 1.0, 1.2); try { burst(ex, y + .8, ez, MOY_V2, 28, 8); burst(ex, y + 1, ez, 0x2a1a4a, 14, 6); fxFlash(0x6a4cb0, .22, .35); S.shake = Math.max(S.shake || 0, .2); sfxNoise(.5, .18, 700, { type: 'lowpass' }); sfxTone(110, 45, .45, .16, 'sine'); } catch (e) { }
     try { x9Stamp('渊', ex, y, ez, 3); } catch (e) { }
   } catch (e) { console.warn('moyuan skill', e); }
 })(spearSkillFx);
@@ -39730,4 +39733,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796747259').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796747414').catch(()=>{});</script></body></html>
