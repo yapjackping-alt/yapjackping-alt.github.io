@@ -38349,6 +38349,7 @@ try { WSKINS.moyuan.d += '\n【联动 · 墨渊·幽影衣】穿着时：技能�
    Skins: bw_spear 留白·飞白矛, bw_tri 留白·墨竹戟, bw_blade 留白·远山刀 (all mythic, direct sale like 墨渊幽影矛).
    Effects: normal blending only (black ink + white paper), every move is a brush stroke, a hit throws ink drops + a grey wash ring,
    a kill makes a small ink bloom, the skill unrolls a painted scroll (mountains, bamboo, clouds) and fades. Visual only. */
+const BW_RP = 0xee8c94, BW_BP = 0x8fb2ec;
 const BW_INK = 0x0d0d0d, BW_PAP = 0xf4f0e6, BW_WASH = 0x8d8a82, BW_RED = 0xc0392b;
 const bwM = (c, sh) => new THREE.MeshPhongMaterial({ color: c, specular: c === BW_INK || c === 0x1a1a1a || c === 0x2a2a2a ? 0x151515 : 0x303030, emissive: c === BW_PAP ? 0x2e2d28 : 0, shininess: sh == null ? 30 : sh, flatShading: true });
 const bwB = (c, a, side) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: a, depthWrite: false, side: THREE.DoubleSide });
@@ -38462,9 +38463,10 @@ function bwRibbon(pts, w, life, grow, col) {
         ww = w * k * Math.pow(Math.sin(Math.PI * Math.min(.98, Math.max(.02, u))), .55) * (.85 + ((i * 37) % 7) / 24), nx = -tz / L * ww / 2, nz = tx / L * ww / 2;
       pos.push(pts[i][0] - nx, pts[i][1], pts[i][2] - nz, pts[i][0] + nx, pts[i][1], pts[i][2] + nz); if (i < n - 1) { const q = i * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); return new THREE.Mesh(geo, bwB(col, op)); };
-  const G = new THREE.Group(), wash = mk(1.9, .3, BW_WASH), dark = mk(1, .94, col || BW_INK); dark.position.y = .01; G.add(wash); G.add(dark);
+  const acc = col === BW_RP || col === BW_BP, wht = col === BW_PAP, OP = wht ? 1 : acc ? .72 : .94, cc = wht ? 0xffffff : col || BW_INK;
+  const G = new THREE.Group(), wash = mk(wht ? 2.2 : 1.9, wht ? .5 : acc ? .4 : .3, wht ? 0x6f6d66 : acc ? 0xffffff : BW_WASH), dark = mk(1, OP, cc); dark.position.y = .01; G.add(wash); G.add(dark);
   const nSeg = pts.length - 1;
-  x9Run(G, life, k => { const f = k < .25 ? 1 : 1 - (k - .25) / .75; dark.material.opacity = .94 * f; wash.material.opacity = .3 * f * f;
+  x9Run(G, life, k => { const f = k < .25 ? 1 : 1 - (k - .25) / .75; dark.material.opacity = OP * f; wash.material.opacity = (wht ? .5 : acc ? .4 : .3) * f * f;
     if (grow) { const rv = Math.min(1, k * life / grow), c = Math.max(1, Math.ceil(nSeg * rv)) * 6; dark.geometry.setDrawRange(0, c); wash.geometry.setDrawRange(0, c); } });
 }
 // ink thrown up and falling: small black drops on ballistic paths
@@ -38585,11 +38587,21 @@ triFxTurn = (o => function (x, y, z) { if (!bwOn('trident', 'bw_tri')) return o.
 triFxHit = (o => function (x, y, z) { if (!bwOn('trident', 'bw_tri')) return o.apply(this, arguments); bwRipple(x, z, 1.0, .6, 3); bwSha(x, z, .5, 1.6, 3, .5); bwDrops(x, bwY() + .8, z, 5, 3); })(triFxHit);
 
 /* ---- katana: each cut is one curved brush stroke, ink at both ends ---- */
+let _ktAc = 0;
 mythSwing = (orig => function (K) { if (!K || K.key !== 'bw_blade') return orig.apply(this, arguments);
-  try { const [dx, dz] = aimDir(), f = Math.atan2(dx, dz), x = player.pos.x, z = player.pos.z, y = bwY() + 1.2, pts = [], dir = Math.random() < .5 ? 1 : -1;
-    for (let k = 0; k <= 18; k++) { const u = k / 18, a = f + dir * (1.2 - u * 2.4), r = 2.2 + Math.sin(u * Math.PI) * .5; pts.push([x + Math.sin(a) * r, y - Math.sin(u * Math.PI) * .1, z + Math.cos(a) * r]); }
-    bwRibbon(pts, .55, .4); bwRibbon(pts.map(q => [q[0] + Math.sin(f) * .0, q[1] + .22, q[2]]).map((q, k) => [x + (q[0] - x) * .82, q[1], z + (q[2] - z) * .82]), .22, .4, 0, dir > 0 ? 0xe0262a : 0x2f6fd6); bwRibbon(pts.map(q => [x + (q[0] - x) * 1.16, q[1] - .2, z + (q[2] - z) * 1.16]), .2, .4, 0, dir > 0 ? 0x2f6fd6 : 0xe0262a); const e = pts[18], s0 = pts[0]; bwSplat(e[0], y - 1.2, e[2], .26, .7); bwDrops(e[0], y, e[2], 6, 3); bwSplat(s0[0], y - 1.2, s0[2], .14, .5);
-  } catch (e) { console.warn('bw blade swing', e); } })(mythSwing);
+  /* one trail per cut, shaped like the cut that is being swung (KT2.idx: 0 diagonal, 1 rising, 2 level, 3 overhead, 4 thrust); drawn a moment later so the pose has been chosen */
+  setTimeout(() => { try { const [dx, dz] = aimDir(), x = player.pos.x, z = player.pos.z, y0 = bwY(), nx = -dz, nz = dx, ix = (typeof KT2 !== 'undefined' && KT2.idx) || 0, ac = (_ktAc++ % 2) ? BW_BP : BW_RP;
+    const P = (a, d, h) => [x + nx * a + dx * d, y0 + h, z + nz * a + dz * d], N = 16, path = [];
+    const lerp = (A, B) => { for (let k = 0; k <= N; k++) { const u = k / N; path.push(P(A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u + Math.sin(u * Math.PI) * .5, A[2] + (B[2] - A[2]) * u)); } };
+    if (ix === 0) lerp([1.5, 1.1, 2.1], [-1.5, 2.0, .5]);
+    else if (ix === 1) lerp([1.3, 1.2, .3], [-1.3, 1.9, 2.1]);
+    else if (ix === 2) { for (let k = 0; k <= N; k++) { const u = k / N, a = -1.1 + u * 2.2, r = 2.1; path.push(P(-Math.sin(a) * r * -1, Math.cos(a) * r, 1.3 + Math.sin(u * Math.PI) * .15)); } path.reverse(); }
+    else if (ix === 3) { for (let k = 0; k <= N; k++) { const u = k / N; path.push(P(Math.sin(u * 5) * .25, .9 + u * 2.2, 2.7 - u * 2.3)); } }
+    else { for (let k = 0; k <= N; k++) { const u = k / N; path.push(P(Math.sin(u * 7) * .18, .8 + u * 3.6, 1.3 + Math.sin(u * 7) * .08)); } }
+    const off = (q, a, h) => q.map(v => [v[0] + nx * a, v[1] + h, v[2] + nz * a]);
+    bwRibbon(off(path, .14, .05), 1.05, .46, .12, BW_PAP); bwRibbon(off(path, -.12, -.06), .36, .42, .12, BW_INK); bwRibbon(off(path, .5, .16), .6, .46, .12, BW_PAP); bwRibbon(off(path, -.4, -.1), .4, .42, .12, ac);
+    const e = path[N]; bwSha(e[0], e[2], .5, 1.2, 3, .5);
+  } catch (e) { console.warn('bw blade swing', e); } }, 70); })(mythSwing);
 
 /* ---- hits and kills (every bw skin) ---- */
 let _bwHitT = 0;
@@ -38608,7 +38620,8 @@ wsCast = (o => function () { const id = S.wp, before = S.wsCd && S.wsCd[id], x0 
       const ex = player.pos.x, ez = player.pos.z, L = Math.max(4, Math.hypot(ex - x0, ez - z0)), y = bwY() + 1.1, nx = -dz, nz = dx;
       bwShaLine(x0, z0, dx, dz, L, y);
       const wav = (off, dy, ph) => { const pts = []; for (let k = 0; k <= 20; k++) { const u = k / 20; pts.push([x0 + dx * L * u - dz * Math.sin(u * 9 + ph) * .35 + nx * off, y + dy, z0 + dz * L * u + dx * Math.sin(u * 9 + ph) * .35 + nz * off]); } return pts; };
-      bwRibbon(wav(0, 0, 0), .7, 1, .5); bwRibbon(wav(.9, .25, 1), .35, 1, .5, 0xe0262a); bwRibbon(wav(-.9, -.2, 2), .35, 1, .5, 0x2f6fd6);
+      bwRibbon(wav(0, 0, 0), .7, 1, .5); bwRibbon(wav(.35, .15, .6), .6, 1, .5, BW_PAP);
+      const wp = wav(0, 0, 3); for (let sg = 0; sg < 4; sg++) { const seg = wp.slice(sg * 5, sg * 5 + 6).map(q => [q[0] + nx * (sg % 2 ? -.9 : .9), q[1] + (sg % 2 ? -.2 : .25), q[2] + nz * (sg % 2 ? -.9 : .9)]); bwRibbon(seg, .45, 1, .4, sg % 2 ? BW_BP : BW_RP); }
       bwSha(x0, z0, 1.8, 2.6, 6, 1); bwSha(ex, ez, 1.2, 2, 4, .8);
       for (let k = 1; k <= 4; k++) { const u = k / 5; setTimeout(() => bwDrops(x0 + dx * L * u, y, z0 + dz * L * u, 4, 3), k * 60); } }
     } catch (e) { console.warn('bw skill', e); } })(wsCast);
@@ -40168,4 +40181,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796752833').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796754154').catch(()=>{});</script></body></html>
