@@ -22821,6 +22821,86 @@ renderSettings = (o => function () { o(); if (!PERF_ON) return; try { const box 
 } catch (e) { } })(renderSettings);
 try { document.head.appendChild(Object.assign(document.createElement('style'), { textContent:
   '#perfHud{position:fixed;left:50%;top:calc(2px + env(safe-area-inset-top));transform:translateX(-50%);z-index:9500;pointer-events:none;font:700 11px/1.3 ui-monospace,Menlo,monospace;color:#bff7c8;background:rgba(0,0,0,.55);padding:2px 8px;border-radius:8px;white-space:nowrap}' })); } catch (e) { }
+/* ============ 画面自检 (owner 8 Dec: shader problems only showed on his iPhone) ============
+   Every WebGL / shader error the game prints is kept (last 8, saved on the phone) and shown in Settings, so a screenshot
+   of that line tells the developer which material failed on the real device. */
+const GFXL = { list: [], on: false };
+try { GFXL.list = JSON.parse(localStorage.getItem('ember_gfxlog') || '[]'); } catch (e) { GFXL.list = []; }
+function gfxlAdd(msg) {
+  try { msg = String(msg).replace(/\s+/g, ' ').slice(0, 260); if (GFXL.list.some(x => x.m === msg)) return;
+    GFXL.list.push({ m: msg, t: new Date().toLocaleString() }); if (GFXL.list.length > 8) GFXL.list.shift();
+    localStorage.setItem('ember_gfxlog', JSON.stringify(GFXL.list)); } catch (e) { } }
+try { for (const k of ['error', 'warn']) { const o = console[k]; console[k] = function () { try { const s = Array.prototype.slice.call(arguments).map(a => (a && a.message) || a).join(' ');
+    if (/shader|WebGL|THREE\.WebGL|GLSL|program|context lost/i.test(s) && !/fb |Failed to load resource/.test(s)) gfxlAdd(k + ': ' + s); } catch (e) { } return o.apply(this, arguments); }; } } catch (e) { }
+try { document.addEventListener('webglcontextlost', e => gfxlAdd('WebGL 上下文丢失 (显存不够或系统回收)'), true); } catch (e) { }
+renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!box) return;
+  const r = document.createElement('div'); r.className = 'setrow'; r.innerHTML = '<span>画面自检</span>'; const op = document.createElement('div'); op.className = 'opts';
+  const t = document.createElement('span'); t.style.cssText = 'font-size:12px;opacity:.85;margin-right:8px'; t.textContent = GFXL.list.length ? '有 ' + GFXL.list.length + ' 条问题' : '一切正常'; op.appendChild(t);
+  if (GFXL.list.length) { const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '清除'; b.addEventListener('click', () => { GFXL.list = []; try { localStorage.removeItem('ember_gfxlog'); } catch (e) { } renderSettings(); }); op.appendChild(b); }
+  r.appendChild(op); box.appendChild(r);
+  if (GFXL.list.length) { const n = document.createElement('div'); n.className = 'snote'; n.style.whiteSpace = 'pre-wrap'; n.textContent = GFXL.list.map(x => x.t + '  ' + x.m).join('\n') + '\n—— 截图发给开发者'; box.appendChild(n); }
+} catch (e) { } })(renderSettings);
+/* ============ 特效工坊 (owner 8 Dec: 想自己做特效，改颜色/攻击方式，点确认再由 Claude 做进游戏) ============
+   Settings → 特效工坊 opens a small panel at the bottom (the game keeps running above it, so you watch the effect on your
+   own character). Shape / where it lands / two colours / size / count / speed / length; 试放 plays it with the real effect
+   pieces (fxPiece, fxRing); 确认 saves the recipe on the phone (ember_fxlab) and shows its text — paste it to Claude to
+   build it into a skin. Visual only. */
+const FXL = { r: { shape: 'ring', where: 'self', c1: '#ffb347', c2: '#ff4d4d', size: 5, n: 24, life: 1, rep: false }, open: false, tm: 0 };
+const FXL_SHAPES = [['ring', '圆环扩散'], ['burst', '向外爆开'], ['spiral', '螺旋上升'], ['pillar', '光柱'], ['rain', '光雨落下']];
+const FXL_WH = [['self', '身边'], ['f6', '前方 6 米'], ['f12', '前方 12 米']];
+const fxlHex = s => parseInt(String(s).replace('#', ''), 16) || 0xffffff;
+function fxlPlay(r) {
+  try { r = r || FXL.r; const f = player.face || 0, dx = Math.sin(f), dz = Math.cos(f), d = r.where === 'f12' ? 12 : r.where === 'f6' ? 6 : 0;
+    const x = player.pos.x + dx * d, z = player.pos.z + dz * d, y0 = (typeof fxPY === 'function' ? fxPY() : 0) + .15, c1 = fxlHex(r.c1), c2 = fxlHex(r.c2), life = r.life, S = r.size, n = Math.min(50, r.n | 0), G = fxGeo();
+    if (r.shape === 'ring') { if (typeof fxRing === 'function') { fxRing(x, z, .3, S, life, c1, .9, y0); setTimeout(() => fxRing(x, z, .3, S * .65, life * .8, c2, .9, y0 + .02), life * 280); }
+      for (let i = 0; i < n / 2; i++) { const a = i / (n / 2) * 6.283; fxPiece(G.oct, i % 2 ? c1 : c2, x, y0, z, life, (k, m) => { const rr = S * k; m.position.set(x + Math.cos(a) * rr, y0 + .2 + Math.sin(k * 3.1) * .6, z + Math.sin(a) * rr); m.scale.setScalar(5 * (1 - k * .6)); m.material.opacity = 1 - k; }); } }
+    else if (r.shape === 'burst') { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, e = Math.random() * 1.2 + .1, sp = (.5 + Math.random() * .8) * S;
+        fxPiece(G.oct, i % 2 ? c1 : c2, x, y0 + .5, z, life, (k, m) => { const t = k * life, rr = sp * (1 - Math.pow(1 - k, 2)); m.position.set(x + Math.cos(a) * rr * Math.cos(e) * .9, y0 + .5 + Math.sin(e) * rr * .8 - 2 * t * t, z + Math.sin(a) * rr * Math.cos(e) * .9); m.scale.setScalar(6 * (1 - k * .7)); m.material.opacity = 1 - k * k; }); }
+      fxPiece(G.ico, c1, x, y0 + .5, z, life * .4, (k, m) => { m.scale.setScalar(S * .25 * (.5 + k * 1.5)); m.material.opacity = .6 * (1 - k); }); }
+    else if (r.shape === 'spiral') { for (let i = 0; i < n; i++) setTimeout(() => { const a0 = i * .55;
+        fxPiece(G.ico, i % 2 ? c1 : c2, x, y0, z, life * .8, (k, m) => { const a = a0 + k * 5, rr = S * .5 * (.3 + k * .7); m.position.set(x + Math.cos(a) * rr, y0 + k * S * .8, z + Math.sin(a) * rr); m.scale.setScalar(.55 * (1 - k * .5)); m.material.opacity = 1 - k * k; }); }, i * life * 500 / Math.max(1, n)); }
+    else if (r.shape === 'pillar') { fxPiece(G.box, c1, x, y0 + S * .5, z, life, (k, m) => { const w = (.5 + S * .12) * (1 - k * .6); m.scale.set(w, S * (.4 + .6 * Math.min(1, k * 4)), w); m.material.opacity = .75 * (1 - k); });
+      fxPiece(G.box, c2, x, y0 + S * .5, z, life * .8, (k, m) => { const w = (.25 + S * .06) * (1 - k * .5); m.scale.set(w, S * 1.05, w); m.material.opacity = .9 * (1 - k); }); if (typeof fxRing === 'function') fxRing(x, z, .3, S * .5, life * .7, c1, .9, y0);
+      for (let i = 0; i < n / 2; i++) { const a = Math.random() * 6.283, rr = Math.random() * S * .3; fxPiece(G.oct, c2, x + Math.cos(a) * rr, y0, z + Math.sin(a) * rr, life, (k, m) => { m.position.y = y0 + k * S * 1.1; m.scale.setScalar(5 * (1 - k)); m.material.opacity = 1 - k; }); } }
+    else if (r.shape === 'rain') { for (let i = 0; i < n; i++) setTimeout(() => { const a = Math.random() * 6.283, rr = Math.random() * S * .6, px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr, h = 3 + S * .4;
+        fxPiece(G.oct, i % 2 ? c1 : c2, px, y0 + h, pz, life * .55, (k, m) => { m.position.y = y0 + h * (1 - k * k); m.scale.set(4, 9 * (1 - k * .3), 4); m.material.opacity = 1 - k * .5; if (k > .9 && typeof fxRing === 'function' && !m.userData.h) { m.userData.h = 1; fxRing(px, pz, .1, .9, .35, c1, .8, y0); } }); }, Math.random() * life * 450); }
+  } catch (e) { console.warn('fxlab', e); } }
+function fxlText(r) { r = r || FXL.r; const sh = FXL_SHAPES.find(s => s[0] === r.shape), wh = FXL_WH.find(s => s[0] === r.where);
+  return '特效配方：形状=' + (sh ? sh[1] : r.shape) + '，位置=' + (wh ? wh[1] : r.where) + '，颜色1=' + r.c1 + '，颜色2=' + r.c2 + '，大小=' + r.size + ' 米，数量=' + r.n + '，持续=' + r.life + ' 秒  ' + JSON.stringify(r); }
+function fxlClose() { FXL.open = false; clearInterval(FXL.tm); const e = $('fxLab'); if (e) e.remove(); }
+function fxlOpen() {
+  fxlClose(); try { const s = JSON.parse(localStorage.getItem('ember_fxlab_cur') || 'null'); if (s) Object.assign(FXL.r, s); } catch (e) { }
+  if (typeof closePanel === 'function') { try { closePanel('settings'); } catch (e) { } }
+  FXL.open = true; const el = document.createElement('div'); el.id = 'fxLab'; el.setAttribute('data-modal', '1');
+  const sel = (key, list) => '<div class="fxrow">' + list.map(([v, n]) => '<button data-k="' + key + '" data-v="' + v + '" class="fxb' + (FXL.r[key] === v ? ' on' : '') + '">' + n + '</button>').join('') + '</div>';
+  const sl = (key, lab, mn, mx, st) => '<div class="fxs"><span>' + lab + '</span><input type="range" data-k="' + key + '" min="' + mn + '" max="' + mx + '" step="' + st + '" value="' + FXL.r[key] + '"><b id="fxv_' + key + '">' + FXL.r[key] + '</b></div>';
+  el.innerHTML = '<div class="fxh"><b>特效工坊</b><span id="fxX">收起 ✕</span></div>' +
+    '<div class="fxl">形状</div>' + sel('shape', FXL_SHAPES) + '<div class="fxl">放在哪里（你面朝的方向）</div>' + sel('where', FXL_WH) +
+    '<div class="fxs"><span>颜色 1</span><input type="color" data-k="c1" value="' + FXL.r.c1 + '"><span>颜色 2</span><input type="color" data-k="c2" value="' + FXL.r.c2 + '"></div>' +
+    sl('size', '大小', 1, 12, .5) + sl('n', '数量', 4, 50, 2) + sl('life', '持续(秒)', .3, 3, .1) +
+    '<div class="fxrow"><button id="fxGo" class="fxb go">▶ 试放</button><button id="fxRep" class="fxb' + (FXL.r.rep ? ' on' : '') + '">自动重复</button><button id="fxOk" class="fxb ok">确认保存</button></div><div id="fxOut"></div>';
+  document.body.appendChild(el);
+  const upd = () => { try { localStorage.setItem('ember_fxlab_cur', JSON.stringify(FXL.r)); } catch (e) { } };
+  el.querySelectorAll('.fxb[data-k]').forEach(b => b.addEventListener('click', () => { FXL.r[b.dataset.k] = b.dataset.v; el.querySelectorAll('.fxb[data-k="' + b.dataset.k + '"]').forEach(x => x.classList.toggle('on', x === b)); upd(); fxlPlay(); }));
+  el.querySelectorAll('input[data-k]').forEach(i => i.addEventListener('input', () => { const k = i.dataset.k; FXL.r[k] = i.type === 'color' ? i.value : +i.value; const v = $('fxv_' + k); if (v) v.textContent = FXL.r[k]; upd(); }));
+  el.querySelectorAll('input[data-k]').forEach(i => i.addEventListener('change', () => fxlPlay()));
+  $('fxGo').addEventListener('click', () => fxlPlay());
+  $('fxRep').addEventListener('click', e => { FXL.r.rep = !FXL.r.rep; e.currentTarget.classList.toggle('on', FXL.r.rep); upd(); });
+  $('fxX').addEventListener('click', fxlClose);
+  $('fxOk').addEventListener('click', () => { let L = []; try { L = JSON.parse(localStorage.getItem('ember_fxlab') || '[]'); } catch (e) { } L.push(Object.assign({ at: Date.now() }, FXL.r)); try { localStorage.setItem('ember_fxlab', JSON.stringify(L.slice(-20))); } catch (e) { }
+    const o = $('fxOut'); o.innerHTML = '<div class="fxl">已保存。把下面这段文字复制发给 Claude：</div><textarea readonly rows="4"></textarea>'; const ta = o.querySelector('textarea'); ta.value = fxlText(); ta.addEventListener('focus', () => ta.select()); try { navigator.clipboard.writeText(ta.value).catch(() => { }); } catch (e) { } });
+  FXL.tm = setInterval(() => { if (FXL.r.rep && !S.paused) fxlPlay(); }, 1800); setTimeout(() => fxlPlay(), 250);
+}
+renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!box) return; const r = document.createElement('div'); r.className = 'setrow'; r.innerHTML = '<span>特效工坊</span>'; const op = document.createElement('div'); op.className = 'opts';
+  const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '打开'; b.addEventListener('click', fxlOpen); op.appendChild(b); r.appendChild(op); box.appendChild(r); } catch (e) { } })(renderSettings);
+try { document.head.appendChild(Object.assign(document.createElement('style'), { textContent:
+  '#fxLab{position:fixed;left:0;right:0;bottom:0;z-index:9400;max-height:50vh;overflow-y:auto;overflow-x:hidden;background:rgba(18,20,26,.93);color:#eee;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:2px solid #ffb347;border-radius:14px 14px 0 0;box-sizing:border-box;font-size:13px;touch-action:pan-y}' +
+  '#fxLab .fxh{display:flex;justify-content:space-between;font-size:15px;margin-bottom:4px}#fxLab .fxh span{color:#ffb347}' +
+  '#fxLab .fxl{margin:6px 0 3px;opacity:.75;font-size:12px}#fxLab .fxrow{display:flex;flex-wrap:wrap;gap:6px}' +
+  '#fxLab .fxb{background:#2c313c;color:#eee;border:1px solid #444;border-radius:9px;padding:7px 10px;font-size:13px}#fxLab .fxb.on{background:#ffb347;color:#222;border-color:#ffb347}' +
+  '#fxLab .fxb.go{background:#3aa86b;border-color:#3aa86b}#fxLab .fxb.ok{background:#4a7cff;border-color:#4a7cff}' +
+  '#fxLab .fxs{display:flex;align-items:center;gap:8px;margin:6px 0}#fxLab .fxs span{min-width:56px}#fxLab .fxs input[type=range]{flex:1;min-width:0}#fxLab .fxs input[type=color]{width:46px;height:30px;border:0;background:none;padding:0}#fxLab .fxs b{min-width:32px;text-align:right}' +
+  '#fxLab textarea{width:100%;box-sizing:border-box;background:#111;color:#cfe;border:1px solid #444;border-radius:8px;font-size:11px}' })); } catch (e) { }
 /* ============ no sideways drift (owner, again 16 Nov: "the same bug happens in many places") ============
    Windows that scroll up/down (task book, bag, storage, map, vaults, dungeon pages, cards…) were a few pixels wider inside
    than the screen (padding / 100% widths), so on a phone held upright a swipe also slid the whole page left and right.
@@ -39001,4 +39081,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796704168').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796704521').catch(()=>{});</script></body></html>
