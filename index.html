@@ -38030,6 +38030,173 @@ function triSkillFx() { let [dx, dz] = aimDir(); const L = Math.hypot(dx, dz) ||
   try { sfxNoise(.9, .18, 700, { type: 'lowpass' }); } catch (e) { } }
 wsCast = (o => function () { const id = S.wp, before = S.wsCd && S.wsCd[id]; o.apply(this, arguments);
   try { if (id === 'trident' && !psOn() && S.wsCd[id] !== before) triSkillFx(); } catch (e) { console.warn('trident skill fx', e); } })(wsCast);
+/* ============ 墨渊幽影矛 moyuan (owner 9 Dec: 长矛再加一个皮肤，他没灵感，Claude 选了「墨渊」并画草图，他回「可以」) ============
+   Reference (written first, owner's modelling rule): silhouette = a long spear whose head is a BROKEN black ink blade (jagged notched
+   edges, a second blade across it, a few shards floating free round a glowing violet core); three features that make it
+   recognisable: (1) shards turning round the core, (2) violet ink running along the shaft in glowing dashes, (3) see-through ink
+   flames streaming back off the core and the butt. Materials: ink-black Phong metal, violet emissive, dark violet-gold collar.
+   Play: purely visual like the other mythic skins — every spear move leaves a brush stroke of ink (dark ribbon over a violet glow
+   ribbon), hits splash ink on the ground, a kill blooms into an ink flower, the skill 穿云突刺 becomes 泼墨山水 (a great ink stroke
+   along the dash with ink mountains rising out of it). Direct sale like 雷神之锤 / 海神三叉戟 (WSK_DIRECT, mythic price). */
+const MOY_V = 0xb18cff, MOY_V2 = 0x7b5cd0, MOY_INK = 0x0b0714;
+let _moyFT = null;
+function moyFlameTex() {   // transparent canvas (NEVER a black background: icon renderers keep the alpha of additive layers)
+  if (_moyFT !== null) return _moyFT || null;
+  try { const c = document.createElement('canvas'); c.width = 128; c.height = 256; const x = c.getContext('2d'); if (!x || !x.fillRect || !x.createLinearGradient) { _moyFT = false; return null; }
+    x.clearRect(0, 0, 128, 256);
+    for (let i = 0; i < 9; i++) { const cx = 10 + i * 13 + (i % 2) * 4, w = 4 + (i * 7 % 5), y0 = (i * 53) % 90;
+      const g = x.createLinearGradient(0, y0, 0, y0 + 150); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.35, 'rgba(255,255,255,.9)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.strokeStyle = g; x.lineCap = 'round'; x.lineWidth = w; x.beginPath(); x.moveTo(cx, y0); x.bezierCurveTo(cx + 10, y0 + 40, cx - 10, y0 + 90, cx + 3, y0 + 150); x.stroke();
+      x.lineWidth = w * .4; x.beginPath(); x.moveTo(cx + 18, y0 + 100); x.bezierCurveTo(cx + 28, y0 + 140, cx + 8, y0 + 190, cx + 20, y0 + 250); x.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.wrapT = THREE.RepeatWrapping; t.userData = { keep: 1 }; _moyFT = t; return t; } catch (e) { _moyFT = false; return null; } }
+// a flat tapered strip along z (from z0 to z1), width w0 → w1, vertex colours fade to black (= invisible when additive)
+function moyFlameGeo(z0, z1, w0, w1) { const N = 12, pos = [], col = [], uv = [], idx = [];
+  for (let j = 0; j <= N; j++) { const t = j / N, z = z0 + (z1 - z0) * t, w = (w0 + (w1 - w0) * t) / 2, k = Math.pow(1 - t, .9);
+    pos.push(-w, 0, z, w, 0, z); col.push(k, k, k, k, k, k); uv.push(0, t, 1, t); if (j < N) { const a = j * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); return geo; }
+function moyFlames(g, z0, z1, w0, w1, n, col, op) {
+  const tex = moyFlameTex(), m = new THREE.MeshBasicMaterial({ color: col, map: tex || null, vertexColors: true, transparent: true, opacity: op, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), out = [];
+  for (let i = 0; i < n; i++) { const o = new THREE.Mesh(moyFlameGeo(z0, z1, w0, w1), m); o.rotation.z = i * Math.PI / n; g.add(o); out.push(o); }
+  return { m, tex, out }; }
+
+SK4.moyuan = ['spear', g => {
+  const ink = sk4M(0x15101f, 0x140a28, 150), ink2 = sk4M(0x0c0814, 0x0a0618, 150), vio = sk4M(0x6a4cb0, 0x1c1038, 110), gold = sk4M(0xc8a860, 0x2a1e08, 90);
+  const lineMats = [0, 1, 2, 3, 4].map(() => sk4E(MOY_V, .8));
+  const frag = [], core = sk4E(0xe0c8ff, 1), coreGlow = sk4G(MOY_V, .5);
+  // ---- shaft: dark ink-lacquered wood, violet ink running along it in dashes, three violet-gold rings, an ink-drop butt
+  wm2Haft(g, { grip: 0x1b1530, dark: 0x0a0714 }, -.82, .96, .028, 0);
+  for (let a = 0; a < 3; a++) { const ang = a * Math.PI * 2 / 3 + .4; for (let i = 0; i < 5; i++) { const z = -.62 + i * .3 + a * .05; _bx(.008, .008, .12, lineMats[i], Math.cos(ang) * .03, Math.sin(ang) * .03, z, g); } }
+  const ring = z => { const t = new THREE.Mesh(new THREE.TorusGeometry(.034, .008, 5, 16), vio); t.position.z = z; g.add(t); };
+  for (const z of [-.58, -.1, .5]) ring(z);
+  sk4Lz([[0, -1.12], [.018, -1.04], [.036, -.96], [.044, -.88], [.034, -.82]], 8, ink2, g);                   // butt drop
+  { const t = new THREE.Mesh(new THREE.TorusGeometry(.04, .01, 5, 16), gold); t.position.z = -.84; g.add(t); }
+  // ---- collar under the head: dark violet metal swelling into a socket, gold band, three ribbon tails swept back
+  sk4Lz([[.03, .86], [.045, .92], [.06, 1.0], [.07, 1.06], [.05, 1.12], [.025, 1.14]], 8, vio, g);
+  { const t = new THREE.Mesh(new THREE.TorusGeometry(.06, .009, 5, 18), gold); t.position.z = 1.0; g.add(t); }
+  const rib = [];
+  for (let i = 0; i < 3; i++) { const r = new THREE.Group(); r.position.set(0, 0, .9); r.rotation.z = i * 2.09 + .5; g.add(r);
+    const b = _bx(.012, .075, .34, i % 2 ? ink : ink2, 0, .06, -.14, r); b.rotation.x = .45; rib.push([r, b, i]);
+    _bx(.014, .008, .3, sk4E(MOY_V2, .7), 0, .098, -.12, r).rotation.x = .45; }
+  // ---- the blade: a BROKEN ink blade. Side outline with notches (a bite taken out of each edge), plus a shorter blade across it.
+  const up = [[1.12, 0], [1.14, .06], [1.22, .09], [1.27, .16], [1.31, .1], [1.4, .18], [1.46, .11], [1.51, .125], [1.6, .125], [1.67, .07], [1.79, .05], [1.96, 0]];
+  const dn = [[1.78, -.04], [1.7, -.085], [1.63, -.05], [1.56, -.13], [1.48, -.15], [1.4, -.09], [1.34, -.17], [1.25, -.1], [1.14, -.06]];
+  const WK = 1.75, sc = a => a.map(([z, y]) => [z, y * WK]);
+  const bl = wm2Shape(sc(up.concat(dn)), .04, ink, g, 0, .01);
+  const up2 = [[1.12, 0], [1.2, .05], [1.26, .1], [1.34, .08], [1.4, .13], [1.5, .07], [1.62, .05], [1.76, 0]], dn2 = [[1.62, -.04], [1.52, -.09], [1.44, -.05], [1.36, -.11], [1.27, -.06], [1.16, -.04]];
+  const b2 = new THREE.Group(); b2.rotation.z = HALF; g.add(b2); wm2Shape(sc(up2.concat(dn2)), .034, ink2, b2, 0, .008);
+  // violet cutting edges and a glowing line down the middle of each blade
+  try { for (const [m, par] of [[bl, g]]) { const e = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: MOY_V })); m.add(e); } } catch (e) { }
+  _bx(.04, .012, .74, sk4E(0xe0c8ff, 1), 0, 0, 1.52, g); _bx(.012, .05, .56, sk4E(MOY_V, .9), 0, 0, 1.45, g);
+  // ---- the glowing core where the blade is rooted, with a tilted ring
+  sk4Mesh(new THREE.OctahedronGeometry(.045), core, g, 0, 0, 1.12);
+  sk4Mesh(new THREE.SphereGeometry(.085, 10, 8), coreGlow, g, 0, 0, 1.12);
+  const cr = new THREE.Mesh(new THREE.TorusGeometry(.1, .006, 4, 24), sk4G(MOY_V, .8)); cr.position.z = 1.12; cr.rotation.x = 1.1; g.add(cr);
+  // ---- shards that float free round the core and break the outline (each in its own holder so the host can move them)
+  const SH = [[.34, .5, 1.3, .3, 1], [.42, 2.2, 1.5, .36, -1], [.3, 3.6, 1.7, .24, 1], [.46, 5.0, 1.22, .32, -1], [.36, 1.2, 1.98, .22, 1], [.28, 4.2, .98, .26, -1]];
+  for (const [r, a, z, L, d] of SH) { const h = new THREE.Group(); g.add(h);
+    wm2Shape([[-L * .5, 0], [-L * .1, .16 * L], [L * .5, 0], [-L * .1, -.13 * L]], .026, ink, h, 0, .004); wm2Shape([[-L * .4, 0], [L * .3, 0], [-L * .1, .05 * L]], .016, sk4E(MOY_V2, .55), h, .016, 0);
+    h.userData = { r, a, z, d, L }; frag.push(h); }
+  // ---- see-through ink flames: from the core streaming back along the shaft, and a short plume off the butt
+  const F1 = moyFlames(g, 1.1, .15, .1, .7, 3, MOY_V2, 1), F2 = moyFlames(g, 1.12, .45, .08, .4, 3, 0xe0c8ff, .6), F3 = moyFlames(g, -1.04, -1.8, .08, .5, 3, MOY_V2, 1);
+  // ---- host: animates everything from the render callback (no per-frame code anywhere else)
+  const host = new THREE.Mesh(new THREE.BoxGeometry(.001, .001, .001), new THREE.MeshBasicMaterial({ visible: true, transparent: true, opacity: 0 })); g.add(host); let last = 0, lt = 0;
+  host.onBeforeRender = () => { const T = performance.now() / 1000, dt = Math.min(.1, Math.max(0, T - lt)); lt = T;
+    frag.forEach((h, i) => { const u = h.userData, a = u.a + T * (.9 + i * .08) * u.d, rr = u.r + Math.sin(T * 1.6 + i) * .03;
+      h.position.set(Math.cos(a) * rr, Math.sin(a) * rr, u.z + Math.sin(T * 1.2 + i * 2) * .07); h.rotation.set(T * .8 * u.d + i, T * 1.3 + i * .7, a); });
+    lineMats.forEach((m, i) => { m.emissiveIntensity = .5 + .5 * Math.max(0, Math.sin(T * 4 - i * 1.1)); });
+    core.emissiveIntensity = .8 + Math.sin(T * 3) * .25; cr.rotation.z = T * 1.5; cr.rotation.y = Math.sin(T * .7) * .5;
+    rib.forEach(([r, b, i]) => { r.children.forEach(c => { c.rotation.x = .45 + Math.sin(T * 2.2 + i) * .12; }); });
+    for (const F of [F1, F2, F3]) if (F.tex) F.tex.offset.y -= dt * 1.1;
+    for (const F of [F1, F2, F3]) F.out.forEach((o, i) => { o.rotation.z = i * Math.PI / F.out.length + Math.sin(T * 1.5 + i) * .15; });
+    if (T - last > .3) { last = T; try { if (moyInGame(g)) { const p = new THREE.Vector3(); g.getWorldPosition(p); burst(p.x + (Math.random() - .5) * .3, p.y + .15, p.z + (Math.random() - .5) * .3, MOY_V2, 1, .8); } } catch (e) { } } };
+  return 1.96; }];
+function moyInGame(g) { for (let q = g; q; q = q.parent) if (q === scene) return true; return false; }
+
+/* ---------------- registration ---------------- */
+const MOY_STT = '伤害 +12%、暴击率 +4%、暴击伤害 +20%';
+WSKINS.moyuan = { only: 'spear', st: { dmg: .12, crit: .04, critDmg: .2 }, stt: MOY_STT, n: '墨渊幽影矛', r: 5, custom: true,
+  base: 0x15101f, mid: 0x6a4cb0, acc: 0xc8a860, glow: MOY_V, tr: MOY_V, tr2: MOY_V2,
+  d: '一整块破碎的墨色矛头，边缘缺着口子，几片碎刃绕着发光的紫色墨核转，枪杆上流着紫色墨纹，枪缨是半透明的墨焰。每一式枪法都是一笔泼墨：刺是一道浓墨，扫是一弯墨弧，命中溅出墨点，击杀绽开墨花。技能「穿云突刺」变成泼墨山水：一笔墨从身前扫过去，墨山一座座从墨里长出来。' };
+try { if (!WSK_DIRECT.some(q => q[0] === 'moyuan')) WSK_DIRECT.push(['moyuan', 'spear']); } catch (e) { }
+try { WSK_SND.moyuan = { fire() { sfxNoise(.2, .09, 520, { type: 'bandpass', f1: 520, q: .7 }); }, hit() { sfxNoise(.22, .13, 900, { type: 'lowpass' }); sfxTone(150, 70, .22, .12, 'sine'); } }; } catch (e) { }
+
+/* ---------------- ink effects ---------------- */
+const moyOn = () => { try { return S.wp === 'spear' && S.wsk && S.wsk.spear === 'moyuan'; } catch (e) { return false; } };
+const moyBasic = (c, a, add) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: a, depthWrite: false, side: THREE.DoubleSide, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending });
+// a brush stroke along a path of [x,y,z]: dark ribbon (tapering like a brush, ragged edge) over a wider violet glow ribbon
+function moyRibbon(pts, w, life, taper) {
+  if (typeof x9Run !== 'function' || pts.length < 2) return;
+  const mk = (k, add, op, col) => { const pos = [], idx = [], n = pts.length;
+    for (let i = 0; i < n; i++) { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], tx = b[0] - a[0], tz = b[2] - a[2], L = Math.hypot(tx, tz) || 1, u = i / (n - 1),
+        ww = w * k * (taper ? Math.pow(Math.sin(Math.PI * Math.min(.98, Math.max(.02, u))), .55) : 1) * (.88 + ((i * 37) % 7) / 28), nx = -tz / L * ww / 2, nz = tx / L * ww / 2;
+      pos.push(pts[i][0] - nx, pts[i][1], pts[i][2] - nz, pts[i][0] + nx, pts[i][1], pts[i][2] + nz); if (i < n - 1) { const q = i * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); const m = new THREE.Mesh(geo, moyBasic(col, op, add)); return m; };
+  const G = new THREE.Group(), glow = mk(1.7, false, .6, MOY_V2), dark = mk(1, false, .92, MOY_INK); dark.position.y = .01; G.add(glow); G.add(dark);
+  x9Run(G, life, k => { const f = k < .25 ? 1 : 1 - (k - .25) / .75; dark.material.opacity = .92 * f; glow.material.opacity = .6 * f * f; });
+}
+// ink blot on the ground: one big dark blob with satellites, a violet rim that fades
+function moySplat(x, y, z, r, life) {
+  if (typeof x9Run !== 'function') return; const G = new THREE.Group(), dm = moyBasic(MOY_INK, .88), vm = moyBasic(MOY_V2, .6, false);
+  const blob = (bx, bz, br) => { const m = new THREE.Mesh(new THREE.CircleGeometry(br, 9), dm); m.rotation.x = -Math.PI / 2; m.position.set(bx, .03, bz); G.add(m); return m; };
+  blob(0, 0, r); for (let i = 0; i < 6; i++) { const a = Math.random() * 6.28, d = r * (1.1 + Math.random() * 1.1); blob(Math.cos(a) * d, Math.sin(a) * d, r * (.15 + Math.random() * .3)); }
+  const rim = new THREE.Mesh(new THREE.RingGeometry(r * .95, r * 1.25, 18), vm); rim.rotation.x = -Math.PI / 2; rim.position.y = .035; G.add(rim);
+  G.position.set(x, y, z); x9Run(G, life || .9, k => { const s = .6 + Math.min(1, k * 5) * .4; G.scale.set(s, 1, s); dm.opacity = .88 * (k < .5 ? 1 : 1 - (k - .5) / .5); vm.opacity = .6 * Math.max(0, 1 - k * 2.2); });
+}
+// kill: an ink flower — six dark petals open round the body, a violet ring, drops thrown up
+function moyBloom(x, z) {
+  if (typeof x9Run !== 'function') return; const y = (typeof fxPY === 'function' ? fxPY() : 0), G = new THREE.Group(), dm = moyBasic(MOY_INK, .9), pet = [];
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, s = new THREE.Shape(); if (typeof s.moveTo !== 'function') break; s.moveTo(0, 0); s.quadraticCurveTo(.5, .4, 0, 1.5); s.quadraticCurveTo(-.5, .4, 0, 0);
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(s), dm); m.rotation.x = -Math.PI / 2; m.rotation.z = a; m.position.y = .035; G.add(m); pet.push(m); }
+  const rg = new THREE.Mesh(new THREE.RingGeometry(.9, 1.1, 24), moyBasic(MOY_V2, .8, false)); rg.rotation.x = -Math.PI / 2; rg.position.y = .04; G.add(rg);
+  G.position.set(x, y, z); x9Run(G, .8, k => { const s = .5 + Math.min(1, k * 4) * .9; pet.forEach(p => p.scale.set(s, s, s)); rg.scale.setScalar(1 + k * 2.2); dm.opacity = .9 * (k < .45 ? 1 : 1 - (k - .45) / .55); rg.material.opacity = .8 * (1 - k); });
+  try { burst(x, y + .6, z, MOY_V2, 14, 5); burst(x, y + .8, z, 0x2a1a4a, 8, 4); } catch (e) { }
+}
+// ink mountains: dark faceted cones rise out of the stroke, hold, then sink
+function moyMount(x, z, h, r, delay) {
+  if (typeof x9Run !== 'function') return; const y = (typeof fxPY === 'function' ? fxPY() : 0), G = new THREE.Group(), mm = new THREE.MeshLambertMaterial({ color: 0x120c22, flatShading: true, transparent: true, opacity: .95 });
+  const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), mm); m.position.y = h / 2; G.add(m);
+  const m2 = new THREE.Mesh(new THREE.ConeGeometry(r * .6, h * .7, 5), mm); m2.position.set(r * .7, h * .35, r * .25); G.add(m2);
+  const glow = new THREE.Mesh(new THREE.ConeGeometry(r * 1.04, h * 1.02, 6, 1, true), moyBasic(MOY_V2, .35, true)); glow.position.y = h / 2; G.add(glow);
+  G.position.set(x, y - h, z); G.scale.y = .05;
+  const L = 1.5, D = delay || 0; x9Run(G, L + D, k => { const t = k * (L + D) - D; if (t < 0) { G.visible = false; return; } G.visible = true;
+    const rise = Math.min(1, t / .3), fall = t > L - .5 ? (t - (L - .5)) / .5 : 0, e = 1 - Math.pow(1 - rise, 3);
+    G.scale.y = .05 + e * .95; G.position.y = y - h * (1 - e) - fall * h * .4; mm.opacity = .95 * (1 - fall); glow.material.opacity = .35 * (1 - fall); });
+}
+
+/* ---------------- spear moves: every move is one brush stroke (the base violet energy stays under it) ---------------- */
+sprTrail = (o => function (i) {
+  if (!moyOn()) return o.apply(this, arguments);
+  SPR.col = MOY_V2;
+  const r = undefined;
+  try { const [dx, dz] = aimDir(), f = Math.atan2(dx, dz), x = player.pos.x, z = player.pos.z, y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.05, P = SPR_P[i], at = (a, rr) => [x + Math.sin(f + a) * rr, y, z + Math.cos(f + a) * rr];
+    const arc = (a0, a1, rr, w) => { const pts = []; for (let k = 0; k <= 16; k++) pts.push(at(a0 + (a1 - a0) * k / 16, rr)); moyRibbon(pts, w, .45, true); };
+    if (i === 0) { const pts = []; for (let k = 0; k <= 12; k++) pts.push(at(Math.sin(k * .5) * .03, .4 + (P.rng - .4) * k / 12)); moyRibbon(pts, .42, .42, true); const e = at(0, P.rng); moySplat(e[0], y - 1.05, e[2], .35, .8); }
+    else if (i === 1) arc(.25, -1.15, P.rng * .78, .5);
+    else if (i === 2) arc(-.25, 1.15, P.rng * .78, .5);
+    else if (i === 3) { const pts = []; for (let k = 0; k <= 12; k++) pts.push(at(0, .4 + (P.rng * .85 - .4) * k / 12)); moyRibbon(pts, .34, .4, true); const e = at(0, P.rng * .85); moySplat(e[0], y - 1.05, e[2], .5, .9); try { burst(e[0], y, e[2], MOY_V2, 18, 6); burst(e[0], y + .4, e[2], 0x2a1a4a, 10, 5); } catch (er) { } }
+    else if (i === 4) { for (let k = 0; k < 3; k++) { const e = at((Math.random() - .5) * .25, P.rng * (.65 + k * .12)); moySplat(e[0], y - 1.05, e[2], .22, .6); } const pts = []; for (let k = 0; k <= 8; k++) pts.push(at(0, .4 + (P.rng * .85 - .4) * k / 8)); moyRibbon(pts, .16, .22, true); }
+    else if (i === 5) { arc(0, Math.PI * 2, P.rng * .72, .7); moySplat(x, y - 1.05, z, .6, .9); S.shake = Math.max(S.shake || 0, .14); }
+  } catch (e) { console.warn('moyuan trail', e); }
+  return r; })(sprTrail);
+// hit: ink splashes under the monster (at most every .15 s so a crowd does not flood the pool)
+let _moyHitT = 0;
+hurtZombie = (o => function (z, dmg, dx, dz) { const r = o.apply(this, arguments);
+  try { if (z && !z.mirror && typeof WN !== 'undefined' && WN.inM === 'spear' && moyOn()) { const t = performance.now(); if (t - _moyHitT > 150) { _moyHitT = t; moySplat(z.pos.x, (typeof fxPY === 'function' ? fxPY() : 0), z.pos.z, .3, .7); burst(z.pos.x, 1, z.pos.z, MOY_V2, 4, 3); } } } catch (e) { }
+  return r; })(hurtZombie);
+killZombie = (o => function (z) { const r = o.apply(this, arguments);
+  try { if (z && !z.mirror && !z.animal && moyOn()) moyBloom(z.pos.x, z.pos.z); } catch (e) { }
+  return r; })(killZombie);
+// skill 穿云突刺 → 泼墨山水 (effects only, the dash and its damage are the base skill's)
+spearSkillFx = (o => function (sx, sz, ex, ez, dx, dz) {
+  if (!moyOn()) return o.apply(this, arguments);
+  try { const y = (typeof fxPY === 'function' ? fxPY() : 0), nx = -dz, nz = dx, L = Math.hypot(ex - sx, ez - sz) + 3, pts = [];
+    for (let k = 0; k <= 22; k++) { const s = k / 22, d = -1 + s * L, side = Math.sin(s * Math.PI * 3) * .5; pts.push([sx + dx * d + nx * side, y + 1.1, sz + dz * d + nz * side]); }
+    moyRibbon(pts, 2.4, 1.1, true);
+    for (let k = 0; k < 5; k++) { const s = .22 + k * .17, d = -1 + s * L, side = (k % 2 ? 1 : -1) * (1.7 + (k * 7 % 3) * .3); moyMount(sx + dx * d + nx * side, sz + dz * d + nz * side, 2.2 + (k * 5 % 4) * .5, .9 + (k % 3) * .25, .1 + k * .08); }
+    moySplat(ex, y, ez, 1.4, 1.2); try { burst(ex, y + .8, ez, MOY_V2, 28, 8); burst(ex, y + 1, ez, 0x2a1a4a, 14, 6); fxFlash(0x6a4cb0, .22, .35); S.shake = Math.max(S.shake || 0, .2); sfxNoise(.5, .18, 700, { type: 'lowpass' }); sfxTone(110, 45, .45, .16, 'sine'); } catch (e) { }
+    try { x9Stamp('渊', ex, y, ez, 3); } catch (e) { }
+  } catch (e) { console.warn('moyuan skill', e); }
+})(spearSkillFx);
 /* ============ 工作台 2.0 (owner 6 Dec: 合成台的界面需要改，现在要滑来滑去根本不知道能干嘛，要一个一个看) ============
    One window like the 烹饪 2.0 page (reuses its ck2 classes): header with an anvil + 「!」, the two 合成位 always on top,
    category tabs 现在能做 / 子弹·医疗 / 合成材料 / 武器图纸 / 宠物装备 / 首领印记 / 修理 (counts; remembered), every recipe
@@ -39563,4 +39730,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796740486').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796747259').catch(()=>{});</script></body></html>
