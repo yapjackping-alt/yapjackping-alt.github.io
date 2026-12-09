@@ -9291,7 +9291,7 @@ const GUIDE = [
     ['bRecall', '回岛', '在地面上点一下，几秒后坐船回海岛（被打会打断）'],
     ['look', '转视角', '在海岛上用手指在屏幕空白处滑动，可以转头看四周']]],
   ['菜单', [
-    ['status', '角色', '点左上角的血条：看属性、加天赋、打开设置、联机'],
+    ['status', '角色', '点左上角的头像圈：看属性、加天赋、打开设置、联机。圈：红=生命（100 血一格）、土色=饱食、最外圈=经验'],
     ['mapwrap', '雷达 / 地图', '地图跟着你转，箭头永远朝上，橙色「北」指北；左边 ＋/－ 缩放。金色箭头 + 距离 = 任务目标方向。点一下打开大地图，可以放标记'],
     ['bBag', '背包', '物品、装备、武器、外观都在这里，点物品看详情'],
     ['tdTrk', '今日目标', '点任务栏打开任务书 → 今日目标：每天三个小目标，做完就领奖，三个都领了开每日宝箱；任务栏亮红点 = 有东西可以领'],
@@ -33634,10 +33634,10 @@ hillNear = (o => function (x, z, r) { if (TELE_X) for (const T of TELE_X) if (Ma
 const TUI_K = {
   sprint: ['#bSprint', '#staRing'],
   chop: ['#bGather', '#bBag', '#res'],
-  cook: ['#foodRow'],
+  cook: ['#foodRow', '#h4fg'],
   build: ['#bBuild'],
   reach: ['#mapwrap > :not(#qbag)', '#bPort'],   /* the story tracker (#storyTrk) shows from the very first step (owner 29 Nov) */   /* the bag row lives inside #mapwrap at run time */
-  kill: ['#bFire', '#lvTxt', '#cpTxt', '#xpBar', '#tpBadge', '#streak', '#evTxt', '#bSkill'],
+  kill: ['#bFire', '#lvTxt', '#cpTxt', '#xpBar', '#h4rect', '#h4xg', '#tpBadge', '#streak', '#evTxt', '#bSkill'],
   reload: ['#bReload'],
   med: ['#bMed'],
   home: ['#bChat', '#pcRow', '#bTrade', '#bBench', '#keyHint', '#eHint', '#bSwap', '#bFish', '#bBoat', '#chatFeed', '#qbag .viewbtn', '#bInspect'] };
@@ -39429,6 +39429,126 @@ function set2Apply(box) {
   const rs = box.querySelector('.set2rs'); if (rs) rs.style.display = SET2.q ? 'none' : '';
 }
 (function () { const st = document.createElement('style'); st.textContent = '.set2tabs{display:flex;gap:4px}.set2tabs .sbtn{flex:1;min-width:0;padding:8px 2px;font-size:13px;background:transparent;color:var(--ink);border:1px solid var(--line)}.set2tabs .sbtn.on{background:linear-gradient(180deg,#ffd27a,#ff8a3a);color:#2a1408;border-color:transparent}.set2q{width:100%;box-sizing:border-box;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font-size:14px}.set2rs{align-self:center;background:transparent;color:var(--ink);border:1px solid var(--line)}.set2e{text-align:center;opacity:.6;padding:16px}'; (document.head || document.body).appendChild(st); })();
+/* ===== top-left status circle (owner 10 Dec: 左上角改成圆圈 — 大头像、半圈生命(100 血一格)、另一半饱食(土色)、最外圈等级经验;
+   右边长方形 = 等级 + 战力;下面两个圆钮 = 伙伴 / 宠物,带上它们时显示它们的大头贴) =====
+   The old elements (#hpBar #hpTxt #xpBar #fdBar #lvTxt #cpTxt #tpBadge #pcRow …) stay and keep being written by the old code;
+   this file only reads their values every .12 s and draws the ring, so nothing else had to change. */
+const H4 = { sig: '', pimg: '', cache: {}, t: 0, last: {}, fk: '', ck: '', busy: 0, sc: null };
+const H4_C = 31, H4_A = [96, 264];   /* ring radius, arc from/to angle (deg, clockwise on screen from +x) */
+function h4Pt(a, r) { const t = a * Math.PI / 180; return (42 + r * Math.cos(t)).toFixed(2) + ' ' + (42 + r * Math.sin(t)).toFixed(2); }
+function h4Step(mx) { for (const s of [100, 200, 250, 500, 1000, 2000, 5000, 10000]) if (mx / s <= 28) return s; return 20000; }
+
+(() => { try {
+  const st = $('status'); if (!st || !document.createElement) return;
+  const ring = document.createElement('div'); ring.id = 'h4ring';
+  const L = 'M ' + h4Pt(H4_A[0], H4_C) + ' A ' + H4_C + ' ' + H4_C + ' 0 0 1 ' + h4Pt(H4_A[1], H4_C);        // life: bottom -> up the left side
+  const R = 'M ' + h4Pt(180 - H4_A[0], H4_C) + ' A ' + H4_C + ' ' + H4_C + ' 0 0 0 ' + h4Pt(180 - H4_A[1], H4_C);   // hunger: bottom -> up the right side
+  ring.innerHTML = '<svg viewBox="0 0 84 84" aria-hidden="true">' +
+    '<g id="h4xg"><circle cx="42" cy="42" r="39" class="h4tr" stroke-width="4"/><circle id="h4xp" cx="42" cy="42" r="39" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 42 42)" stroke-width="4"/></g>' +
+    '<path class="h4tr" stroke-width="8" d="' + L + '"/><path id="h4lf" pathLength="100" stroke-dasharray="0 100" stroke-width="8" d="' + L + '"/>' +
+    '<path id="h4sh" pathLength="100" stroke-dasharray="0 100" stroke-width="8" d="' + L + '"/>' +
+    '<path id="h4lk" pathLength="100" stroke-dasharray="0 100" stroke-width="8.6" d="' + L + '"/>' +
+    '<g id="h4fg"><path class="h4tr" stroke-width="8" d="' + R + '"/><path id="h4hf" pathLength="100" stroke-dasharray="0 100" stroke-width="8" d="' + R + '"/></g>' +
+    '</svg><div id="h4pic"></div><b id="h4hp"></b>';
+  const rect = document.createElement('div'); rect.id = 'h4rect';
+  const row = st.querySelector('.row'); if (row) rect.appendChild(row);          // the old level / 战力 line moves into the rectangle (its ids keep working)
+  const tp = $('tpBadge');
+  st.insertBefore(rect, st.firstChild); st.insertBefore(ring, st.firstChild);
+  H4.pic = $('h4pic'); H4.pic.innerHTML = typeof EI === 'function' ? EI('user') : '';
+  const css = document.createElement('style'); css.id = 'h4css'; css.textContent =
+    '#left{width:min(58vw,240px)}' +
+    '#status{background:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;padding:0!important;gap:2px 4px!important;display:grid!important;grid-template-columns:84px 1fr;grid-template-rows:auto auto;align-items:start}' +
+    '#status>.row,#status>.hpb,#status>.bar{display:none!important}' +
+    '#h4ring{position:relative;z-index:2;width:84px;height:84px;grid-column:1;grid-row:1/3;pointer-events:auto}' +
+    '#h4ring>svg{position:absolute;inset:0;width:84px;height:84px;overflow:visible}' +
+    '#h4ring svg path,#h4ring svg circle{fill:none;stroke-linecap:butt}' +
+    '#h4ring .h4tr{stroke:rgba(10,4,8,.62)}' +
+    '#h4xp{stroke:#4fb6f0;filter:drop-shadow(0 0 2px rgba(79,182,240,.6))}' +
+    '#h4lf{stroke:#e2343d}#h4sh{stroke:#aab2bd}#h4lk{stroke:#140a10;opacity:.9}' +
+    '#h4hf{stroke:#c0833c}#h4ring.fl #h4hf{stroke:#e0742e;animation:hpPulse .8s infinite}#h4ring.fc #h4hf{stroke:#ff3a2a}' +
+    '#h4ring.low #h4lf{animation:hpPulse .8s infinite}' +
+    '#h4pic{position:absolute;left:17px;top:17px;width:50px;height:50px;border-radius:50%;box-sizing:border-box;background:radial-gradient(circle at 50% 30%,#54424e,#1b1218) center/cover no-repeat;box-shadow:inset 0 0 0 2px rgba(255,214,160,.4),0 0 0 2px rgba(10,4,8,.75);overflow:hidden;display:flex;align-items:center;justify-content:center}' +
+    '#h4pic svg{width:28px;height:28px;opacity:.7}#h4pic.has svg{display:none}' +
+    '#h4hp{position:absolute;left:50%;bottom:-4px;transform:translateX(-50%);padding:1px 6px;border-radius:8px;background:rgba(14,6,10,.88);border:1px solid rgba(255,255,255,.16);font:700 9.5px var(--font-hud);color:#fff;white-space:nowrap;letter-spacing:.02em;pointer-events:none}' +
+    '#h4rect{grid-column:2;grid-row:1;align-self:start;margin:7px 0 0 -10px;padding:4px 9px 5px 15px;border-radius:0 12px 12px 0;background:var(--panel);border:1px solid var(--line);border-left:0;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);pointer-events:auto;min-height:30px;box-sizing:border-box}' +
+    '#h4rect .row{display:flex;flex-direction:column;align-items:flex-start;gap:0;font-size:15px;letter-spacing:.02em;line-height:1.2}' +
+    '#h4rect .row b{font-size:11px;font-weight:600;color:#ffd9a0;letter-spacing:.02em}' +
+    '#tpBadge{right:auto!important;left:60px;top:-5px!important;z-index:5}' +
+    '#status #pcRow{position:static;grid-column:2;grid-row:2;flex-direction:row;justify-content:flex-start;align-items:center;gap:8px;margin:3px 0 0 6px;left:auto;top:auto;bottom:auto;pointer-events:none}' +
+    '#status #pcRow #bPet,#status #pcRow #bComp{width:38px;height:38px;max-height:none;min-height:0;flex:none;border-radius:50%;border:1.5px solid rgba(255,214,160,.45);padding:0;background:rgba(34,26,24,.92) center/cover no-repeat;pointer-events:auto;overflow:visible;box-shadow:0 2px 6px rgba(0,0,0,.4)}' +
+    '#status #pcRow #bPet u{left:7px;right:7px;bottom:5px}' +
+    '#status #pcRow #bPet.h4has svg,#status #pcRow #bPet.h4has span,#status #pcRow #bComp.h4has b{display:none!important}' +
+    '#status #pcRow #bPet.h4has u{left:6px;right:6px;bottom:2px;background:rgba(0,0,0,.55);border-radius:2px}' +
+    '#status #pcRow #bComp[data-n="2"]::before{content:"2";position:absolute;left:-4px;top:-4px;min-width:15px;height:15px;border-radius:8px;background:#2f8a50;color:#fff;font:700 10px/15px var(--font-hud);text-align:center}' +
+    '#status #pcRow #bComp .cdot{top:-2px;right:-2px}';
+  document.head.appendChild(css);
+} catch (e) { console.warn('hud4', e); } })();
+
+function h4Set(el, k, v) { if (el && H4.last[k] !== v) { H4.last[k] = v; el.setAttribute('stroke-dasharray', v); } }
+function h4Tick() { try {
+  if (!S.started || !H4.pic) return;
+  const g = id => $(id), num = (id, d) => { const e = g(id), v = e ? parseFloat(e.style.width) : NaN; return isNaN(v) ? d : Math.max(0, Math.min(100, v)); };
+  const mx = Math.max(1, S.maxHp || 100), hp = num('hpBar', 100), step = h4Step(mx), seg = Math.max(.01, step / mx * 100);
+  h4Set(g('h4lf'), 'lf', hp.toFixed(1) + ' 100');
+  const sh = g('abyShBar'), shv = sh && sh.style.display !== 'none' ? Math.max(0, parseFloat(sh.style.width) || 0) : 0, shl = sh ? Math.max(0, parseFloat(sh.style.left) || 0) : 0;
+  h4Set(g('h4sh'), 'sh', shv > 0 ? '0 ' + shl.toFixed(1) + ' ' + Math.min(shv, 100 - shl).toFixed(1) + ' 100' : '0 100');
+  h4Set(g('h4lk'), 'lk', seg < 100 ? '.8 ' + (seg - .8).toFixed(2) : '0 100');
+  const lk = g('h4lk'); if (lk && H4.last.lko !== 1) { H4.last.lko = 1; lk.setAttribute('stroke-dashoffset', '.4'); }
+  h4Set(g('h4xp'), 'xp', num('xpBar', 0).toFixed(1) + ' 100');
+  const fd = num('fdBar', 100); h4Set(g('h4hf'), 'hf', fd.toFixed(1) + ' 100');
+  const r = g('h4ring'), cls = (S.hp < mx * .3 ? 'low ' : '') + (fd <= 10 ? 'fc' : fd < 30 ? 'fl' : ''); if (H4.last.cls !== cls) { H4.last.cls = cls; r.setAttribute('class', cls); }
+  const ht = g('hpTxt'), tx = ht ? ht.textContent : '', t2 = tx.length > 11 ? tx.split('/')[0].trim() : tx.replace(/\s/g, ''), hh = g('h4hp'); if (hh && H4.last.hp !== t2) { H4.last.hp = t2; hh.textContent = t2; }
+  H4.t -= .12; if (H4.t <= 0) { H4.t = .8; h4Pics(); }
+} catch (e) { } }
+setInterval(h4Tick, 120);
+
+/* ---- head pictures: drawn with the game's own renderer into a render target (a second WebGL context fails on iPhone) ---- */
+function h4Shot(obj, frame) {
+  const R = renderer, W = 96, H = 96; if (!R || !R.readRenderTargetPixels || typeof THREE === 'undefined') return '';
+  if (!H4.sc) { H4.sc = new THREE.Scene(); H4.sc.add(new THREE.HemisphereLight(0xfff4e8, 0x3a3440, 1.1)); const l1 = new THREE.DirectionalLight(0xffffff, .9); l1.position.set(2, 4, 6); H4.sc.add(l1);
+    const l2 = new THREE.DirectionalLight(0xffd0a8, .5); l2.position.set(-3, 2, -2); H4.sc.add(l2); H4.cam = new THREE.PerspectiveCamera(26, 1, .02, 100); H4.rt = new THREE.WebGLRenderTarget(W, H); }
+  const old = R.getRenderTarget(), cc = R.getClearColor(new THREE.Color()).getHex(), ca = R.getClearAlpha(); let url = '';
+  H4.sc.add(obj); obj.updateMatrixWorld(true);
+  try { const f = frame(obj), V = f.V, dist = (V / 2) / Math.tan(13 * Math.PI / 180), d = new THREE.Vector3(Math.sin(f.yaw), f.pit, Math.cos(f.yaw)).normalize();
+    H4.cam.position.copy(f.c).addScaledVector(d, dist); H4.cam.lookAt(f.c);
+    R.setRenderTarget(H4.rt); R.setClearColor(0x000000, 0); R.clear(true, true, true); R.render(H4.sc, H4.cam);
+    const px = new Uint8Array(W * H * 4); R.readRenderTargetPixels(H4.rt, 0, 0, W, H, px);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'), im = x.createImageData(W, H);
+    for (let y = 0; y < H; y++) im.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+    x.putImageData(im, 0, 0); url = cv.toDataURL('image/png');
+  } finally { H4.sc.remove(obj); R.setRenderTarget(old); R.setClearColor(cc, ca); }
+  return url;
+}
+/* the player: a fresh figure dressed like the real one, framed on the head */
+function h4Player() {
+  const h = makeHuman({ skin: 0xe0b090, shirt: 0x2d6f7a, pants: 0x2a2a33 }); dressPlayer(h); outfitOn(h, S.gear);
+  let url = ''; try { url = h4Shot(h.g, o => { const v = new THREE.Vector3(); h.head.getWorldPosition(v); v.y += .02; return { c: v, V: .64, yaw: .12, pit: .06 }; }); } finally { try { memFree(h.g); } catch (e) { } }
+  return url;
+}
+/* a pet / companion: the live model cloned, framed on its head (tall = top part, long animal = front end) */
+function h4Other(src) {
+  if (!src) return ''; const c = src.clone(true), drop = []; c.traverse(o => { if (o.isSprite || (o.material && o.material.transparent && o.material.depthWrite === false)) drop.push(o); }); drop.forEach(o => o.parent && o.parent.remove(o));
+  c.position.set(0, 0, 0); c.rotation.set(0, 0, 0);
+  return h4Shot(c, o => { const bb = new THREE.Box3().setFromObject(o), sz = new THREE.Vector3(); bb.getSize(sz); const cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2, hh = Math.max(.1, sz.y), ln = Math.max(sz.x, sz.z);
+    if (hh > ln * .9) return { c: new THREE.Vector3(cx, bb.max.y - .27 * hh, cz), V: Math.max(.3, .62 * hh), yaw: .3, pit: .08 };
+    return { c: new THREE.Vector3(cx, bb.min.y + .7 * hh, bb.max.z - .2 * sz.z), V: Math.max(.3, hh * .7, sz.z * .34), yaw: .5, pit: .1 }; });
+}
+function h4Pics() {
+  if (H4.busy || S.dead) return; H4.busy = 1; try {
+    /* player */
+    const sig = (S.skin || '') + '|' + (S.wing || '') + '|' + (S.gear ? JSON.stringify(S.gear) : '');
+    if (sig !== H4.sig) { const url = h4Player(); if (url) { H4.sig = sig; H4.pic.style.backgroundImage = 'url(' + url + ')'; H4.pic.classList.add('has'); } else H4.sig = sig; }
+    /* pet / companion buttons */
+    const pb = $('bPet'), cb = $('bComp'), fp = (S.pets || []).find(p => p.mode === 'follow'), fc = (S.comps || []).filter(c => c.mode === 'follow'), c0 = fc[0];
+    const set = (b, key, getter, id) => { if (!b) return; if (!key) { if (H4[id] !== '') { H4[id] = ''; b.style.backgroundImage = ''; b.classList.remove('h4has'); } return; }
+      if (H4[id] === key) return; let url = H4.cache[key]; if (!url) { url = getter(); if (url) H4.cache[key] = url; }
+      if (url) { H4[id] = key; b.style.backgroundImage = 'url(' + url + ')'; b.classList.add('h4has'); } else if (H4[id]) { H4[id] = ''; b.style.backgroundImage = ''; b.classList.remove('h4has'); } };
+    set(pb, fp ? fp.id + '|' + (fp.k || '') + '|' + (fp.stg | 0) + '|' + (fp.pup ? 1 : 0) : '', () => { const P = PETS.get(fp.id); return P && P.g ? h4Other(P.g) : ''; }, 'fk');
+    set(cb, c0 ? c0.id + '|' + (c0.role || '') + '|' + (c0.race || '') + '|' + Object.keys(c0.gear || {}).join() : '', () => { const P = COMPS.get(c0.id); return P && P.g ? h4Other(P.g) : ''; }, 'ck');
+    if (cb) cb.setAttribute('data-n', String(fc.length));
+  } catch (e) { console.warn('hud4 pic', e); } finally { H4.busy = 0; } }
+/* an outfit / skin / gear change redraws the head soon (the 0.8 s poll also notices it) */
+redressPlayer = (o => function () { const r = o.apply(this, arguments); try { H4.t = Math.min(H4.t, .15); } catch (e) { } return r; })(redressPlayer);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -40529,4 +40649,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796836559').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796836706').catch(()=>{});</script></body></html>
