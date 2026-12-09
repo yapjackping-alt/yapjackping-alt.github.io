@@ -8077,7 +8077,7 @@ function cookTick() { const s = cookNear() && !benchNear() && !nearMerchant(); i
     const cb = document.createElement('button'); cb.className = 'btn2'; cb.id = 'bClimb'; H.appendChild(cb); cb.addEventListener('click', () => climbAct());
     const t = document.createElement('button'); t.className = 'btn2'; t.id = 'bTame'; H.appendChild(t); t.addEventListener('click', tameAct);
     const pb = document.createElement('button'); pb.id = 'bPet'; pb.setAttribute('aria-label', '宠物'); const fr = $('foodRow'); if (fr && fr.parentNode && fr.parentNode.insertBefore) fr.parentNode.insertBefore(pb, fr.nextSibling); else H.appendChild(pb);
-    pb.addEventListener('click', () => { if (!S.started || S.dead || S.paused) return; audioInit(); openPanel('pets', renderPets); });
+    let _pbT = 0, _pbL = 0; pb.addEventListener('click', () => { if (!S.started || S.dead || S.paused) return; audioInit(); const n = Date.now(); if (_pbT && n - _pbL < 340) { clearTimeout(_pbT); _pbT = 0; try { ptRideToggle(); } catch (e) { } return; } _pbL = n; _pbT = setTimeout(() => { _pbT = 0; if (!S.started || S.dead || S.paused) return; openPanel('pets', renderPets); }, 300); });
   }
   for (const [id, title, list] of [['cook', '锅炉 · 烹饪', 'cookList'], ['pets', '我的宠物', 'petList']]) {
     const o = document.createElement('div'); o.className = 'overlay scroll'; o.id = id; o.innerHTML = '<h2>' + title + '</h2><div id="' + list + '" class="slist"></div>';
@@ -9298,7 +9298,6 @@ const GUIDE = [
     ['bQuest', '任务', '每日、每周任务和成就，连续登录奖励也在这里'],
     ['bInspect', '检视', '站着不动点一下，把手里的武器拿出来展示一圈（电脑：Y）'],
     ['bPet', '宠物', '血条旁边的狗头 / 爪子：带宠物出门、孵幼崽和蛋、升级进化、给它装备（电脑：O）'],
-    ['bRide', '骑乘', '能骑的宠物（王者、神兽，马成年就行）跟着你时出现：点一下骑上去，再点下来（电脑：9）。想骑哪只，在「宠物」里打开它点「骑上去」'],
     ['bHub', '活动', '签到、周王、赛季、无尽尸潮'],
     ['bMall', '商城', '补给抽奖、赛季手册、晶石']]]
 ];
@@ -33636,7 +33635,7 @@ const TUI_K = {
   chop: ['#bGather', '#bBag', '#res'],
   cook: ['#foodRow', '#h4fg'],
   build: ['#bBuild'],
-  reach: ['#mapwrap > :not(#qbag)', '#bPort'],   /* the story tracker (#storyTrk) shows from the very first step (owner 29 Nov) */   /* the bag row lives inside #mapwrap at run time */
+  reach: ['#mapwrap > :not(#qbag):not(#bBuild)', '#bPort'],   /* the story tracker (#storyTrk) shows from the very first step (owner 29 Nov) */   /* the bag row lives inside #mapwrap at run time */
   kill: ['#bFire', '#lvTxt', '#cpTxt', '#xpBar', '#h4rect', '#h4xg', '#tpBadge', '#streak', '#evTxt', '#bSkill'],
   reload: ['#bReload'],
   med: ['#bMed'],
@@ -35000,14 +34999,10 @@ skinFxTick = (o => function (dt) { o(dt); try {
       pm.legL.rotation.set(-.3, 0, -.5); pm.legR.rotation.set(-.3, 0, .5); if (pm.legL.position) { pm.legL.position.z = 0; pm.legR.position.z = 0; }
     } else if (PT.rideK > 0) { PT.rideK = 0; }
   } catch (e) { } })(skinFxTick);
-// the ride button sits in the bag row (next to 检视), only when a 王者 pet follows you
-const RIDE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13c2-3 5-4 8-4s6 1 8 4l-1.5 2H5.5z" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 15v4M16 15v4M9 9.5c.5-2 1.6-3 3-3s2.5 1 3 3" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>';
-function ptRideBtn() { try { let b = $('bRide'); const q = $('qbag'); if (!b && q) { b = document.createElement('button'); b.id = 'bRide'; b.className = 'bagbtn'; b.setAttribute('aria-label', '骑乘');
-      b.addEventListener('click', () => { if (!S.started || S.paused) return; audioInit(); ptRideToggle(); }); const ins = $('bInspect'); if (ins && ins.parentNode === q) q.insertBefore(b, ins.nextSibling); else q.insertBefore(b, q.firstChild); }
-    if (!b) return; const P = ptFollowP(), show = !!(P && ptRideOk(P.p)) || !!PT.ride; b.style.display = show ? '' : 'none';
-    const t = PT.ride ? '下来' : '骑乘'; if (b._t !== t) { b._t = t; b.innerHTML = RIDE_SVG + '<span>' + t + '</span>'; b.classList.toggle('on', !!PT.ride); } } catch (e) { } }
-setInterval(ptRideBtn, 500);
-try { KEYB.push(['Digit9', '9', 'bRide', T2('骑乘 / 下来（王者宠物）', 'Ride / get off (king pet)')]); if (typeof PC_KEYS !== 'undefined') PC_KEYS.push(['9', '骑乘 / 下来（王者宠物）']); } catch (e) { }
+// riding: double-tap the pet tab (#bPet, n_food.js) or press 9; there is no ride button any more
+window.addEventListener('keydown', e => { if (e.code !== 'Digit9' || e.repeat || !S.started || S.paused || S.dead) return; const t = e.target; if (t && /INPUT|TEXTAREA/.test(t.tagName || '')) return; ptRideToggle(); });
+try { if (typeof PC_KEYS !== 'undefined') PC_KEYS.push(['9', '骑乘 / 下来（连按两下宠物格子也行）']); } catch (e) { }
+function ptRideBtn() { }
 
 /* ---- HUD chip: the following pet's icon + name + level ---- */
 petHud = (o => function (force) { const b = $('bPet'); if (!b) return o.apply(this, arguments); const f = S.pets.find(p => p.mode === 'follow');
@@ -35045,7 +35040,7 @@ try { const st = document.createElement('style'); st.textContent =
   '.pti{flex:0 0 36px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-size:20px;color:#ffd27a}.pti img,.pti svg,.pti .ic{width:34px;height:34px;object-fit:contain}.pti.big{flex-basis:56px;width:56px;height:56px}.pti.big img,.pti.big .ic,.pti.big svg{width:54px;height:54px}' +
   '.ptm{flex:1;min-width:0;text-align:left}.ptm b{font-size:14px;color:#fff0dc}.ptm small{display:block;font-size:11px;opacity:.75;margin-top:2px}' +
   '.ptbar{display:block;height:6px;border-radius:3px;background:rgba(0,0,0,.45);margin-top:4px;overflow:hidden}.ptbar u{display:block;height:100%;background:linear-gradient(90deg,#ffb84a,#ffe08a)}.ptbar.hp u{background:linear-gradient(90deg,#e0393e,#ff8a6a)}.ptbar.xp u{background:linear-gradient(90deg,#4ab8ff,#9fe8ff)}' +
-  '#bRide.on{background:rgba(255,190,80,.35)}';
+  '';
   document.head.appendChild(st); } catch (e) { }
 
 /* ---- save / load (n_food.js foodSave keeps only the old dog fields; ours ride along as fd.p2 / fd.ph) ---- */
@@ -35078,7 +35073,7 @@ function pt3Help() {
   const tame = Object.keys(PTK).filter(k => k !== 'dog').map(k => ptName(k) + (PTK[k].egg ? '（蛋）' : '') + '·' + regionLabel(PTK[k].t)).join('、');
   return '· 同一时间带 1 只宠物出门，它跟你一起打怪，还给你加成（跟随加成）。<br>· 带着它打怪就涨经验，宠物自己升级，不用等你的等级。<br>' +
     '· 到 Lv.10 / Lv.25 / Lv.40 用材料进化：幼年 → 成年 → 王者 → 神兽。王者和神兽可以骑（马成年就能骑），会飞的宠物骑上去能飞过水面。<br>' +
-    '· 每种宠物骑起来快慢不一样，卡片上写着「骑乘速度」；在哪只的页面点「骑上去」就骑哪只。马最快；进化成神兽「神马」最适合跑图，骑着神马还能在海、河、湖和池塘的水面上跑。<br>' +
+    '· 每种宠物骑起来快慢不一样，卡片上写着「骑乘速度」；在哪只的页面点「骑上去」就骑哪只。跟着你的宠物，连按两下左上角的宠物格子就能骑上去 / 下来。马最快；进化成神兽「神马」最适合跑图，骑着神马还能在海、河、湖和池塘的水面上跑。<br>' +
     '· 宠物零食（资源商店 · 宠物）喂了直接涨经验：普通 +300、特级 +1500、传说 +6000。<br>' +
     '· 野外能驯服的动物被打倒时偶尔掉幼崽或蛋（约 5%，成群的 3.5%）。带回海岛，在「孵化」里放进宠物窝，等一会儿就能领。<br>' +
     '· 能驯服的：' + tame + '。狗还是在野外从狗妈妈身边带小狗回家。<br>· 宠物装备在海岛工作台「合成 → 宠物装备」里做。<br>· 宠物窝满了可以点上面的「扩建」。'; }
@@ -39561,6 +39556,14 @@ redressPlayer = (o => function () { const r = o.apply(this, arguments); try { H4
       const pr = b.parentNode.getBoundingClientRect(), k = pr.width / (b.parentNode.offsetWidth || pr.width) || 1; b.classList.add('h4mv');
       const br = b.getBoundingClientRect(), wy = pt ? Math.max(window.innerHeight * .56, 330) : window.innerHeight - 54 - 12, cl = parseFloat(b.style.left) || 0, ct = parseFloat(b.style.top) || 0, dx = 12 - br.left, dy = wy - br.top;
       if (Math.abs(dx) > 1 || Math.abs(dy) > 1) { b.style.left = (cl + dx / k) + 'px'; b.style.top = (ct + dy / k) + 'px'; } } catch (e) { } }, 500); } catch (e) { console.warn('h4bag', e); } })();
+
+/* HUD 4.6 (owner 10 Dec): build hammer = small white misty circle at the radar's left; 检视 beside the place label; no 「背包」 text */
+(() => { try { const st = document.createElement('style'); st.textContent =
+  '#mapwrap #bBuild{position:absolute!important;left:-32px!important;top:46px!important;right:auto!important;bottom:auto!important;width:30px!important;height:30px!important;min-width:0!important;min-height:0!important;padding:0!important;margin:0!important;border-radius:50%;border:0;background:rgba(255,255,255,.82)!important;box-shadow:0 1px 4px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:6}' +
+  '#mapwrap #bBuild.open{background:rgba(255,214,140,.95)!important}#mapwrap #bBuild span,#mapwrap #bBuild small{display:none}#mapwrap #bBuild svg{width:20px;height:20px;display:block}#mapwrap #bBuild svg *{stroke:#2a2a2a}' +
+  '#mapwrap #bInspect{left:-4px!important;top:auto!important;bottom:-27px!important}#bBag small{display:none!important}';
+  document.head.appendChild(st);
+  setInterval(() => { try { const b = document.getElementById('bBuild'), m = document.getElementById('mapwrap'); if (b && m && b.parentNode !== m) m.appendChild(b); } catch (e) { } }, 500); } catch (e) { } })();
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -40661,4 +40664,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796838239').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796838729').catch(()=>{});</script></body></html>
