@@ -27682,7 +27682,7 @@ const sk2Now = () => typeof performance !== 'undefined' ? performance.now() : Da
 wsCast = (o => function () { if (sk2Now() - SKT2.t < 300) return; SKT2.last = sk2Now(); return o.apply(this, arguments); })(wsCast);
 try { document.addEventListener('touchstart', e => { try { const b = $('bSkill'); if (!b || b.style.display === 'none' || !b.getBoundingClientRect) return;
     const q = b.getBoundingClientRect(); if (!q.width) return;
-    for (const t of e.changedTouches || []) if (t.clientX >= q.left - 6 && t.clientX <= q.right + 6 && t.clientY >= q.top - 6 && t.clientY <= q.bottom + 6) {
+    for (const t of e.changedTouches || []) if (typeof ARC6 !== 'undefined' && ARC6.on ? ARC6.hit('bSkill', t.clientX, t.clientY) : (t.clientX >= q.left - 6 && t.clientX <= q.right + 6 && t.clientY >= q.top - 6 && t.clientY <= q.bottom + 6)) {
       if (S.paused || S.dead || !S.started || sk2Now() - (SKT2.last || -1e9) < 300) return; try { audioInit(); } catch (er) { } wsCast(); SKT2.t = sk2Now(); b.classList.add('tap'); setTimeout(() => b.classList.remove('tap'), 160); return; } } catch (er) { } }, { capture: true, passive: true }); } catch (e) { }
 /* ============ 丧尸会绕路找人（owner 21 Nov：副本里的丧尸不会自动寻人，跑去卡墙；海岛也一样）============
    1) 副本：z_dunnav 早就有一张通行图，可是后来 z_deep2 换掉了副本里的目标选择，绕路那一步就再也没跑过。现在它放在所有
@@ -39684,6 +39684,98 @@ redressPlayer = (o => function () { const r = o.apply(this, arguments); try { H4
     const st = document.createElement('style'); st.id = 'btn5Css'; st.textContent = css; document.head.appendChild(st);
   } catch (e) { }
 })();
+/* ATTACK ARC (owner 10 Dec, his sketch IMG_3459): 换 / 治 / 翻 / 技 are four glued glass cells in an arc round the attack key (换 on top,
+   技 at the bottom-left). Each button keeps its own element, handlers and icon; it is only moved onto its cell and its hit area is clipped to the cell.
+   Glass fill + rim are drawn by ONE svg (#arc6) behind the buttons; the arc's two ends tuck into the key with a thin tail line.
+   Angles: 0 = right, counter-clockwise. Key size / button logic are NOT touched. ARC6.hit() is used by the page-wide skill touch (z_fix21). */
+const ARC6 = { on: false, poly: {}, sig: '' };
+(() => {
+  try {
+    const CELLS = [['bReload', 70, 102], ['bMed', 102, 138], ['bRoll', 138, 180], ['bSkill', 180, 216]];
+    const css = '#arc6{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:0}' +
+      '#act .arc6b{background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;margin:0!important;right:auto!important;bottom:auto!important;box-sizing:border-box!important;z-index:2}' +
+      '#act #bSkill.arc6b{background:conic-gradient(rgba(0,0,0,.5) var(--cd,0deg),transparent 0)!important}' +
+      '#act .arc6b:active,#act .arc6b.on,#act #bSkill.arc6b.tap{background:rgba(255,255,255,.3)!important}' +
+      '#act #bReload.arc6b{font-size:0!important}#act #bReload.arc6b .hudIc,#act #bReload.arc6b svg{width:24px;height:24px}' +
+      '#act #bSkill.arc6b b{font-size:8px!important;max-width:none!important;white-space:nowrap;line-height:1.05}#act #bSkill.arc6b small{font-size:9px!important;margin-top:0!important}' +
+      '#act #bSkill.arc6b.cool small{font-size:12px!important}' +
+      '#act .arc6x{position:absolute;z-index:3;pointer-events:none;margin:0!important}' +
+      '#arc6 .c{fill:rgba(255,255,255,.12);stroke:rgba(255,255,255,.72);stroke-width:1.5;stroke-linejoin:round}' +
+      '#arc6 .t{fill:none;stroke:rgba(255,255,255,.5);stroke-width:1.5;stroke-linecap:round}';
+    const st = document.createElement('style'); st.id = 'arc6Css'; st.textContent = css; document.head.appendChild(st);
+    const NS = 'http://www.w3.org/2000/svg';
+    const rad = d => d * Math.PI / 180;
+    const inPoly = (p, x, y) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const a = p[i], b = p[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+    ARC6.hit = (id, x, y) => { const p = ARC6.poly[id]; return !!p && inPoly(p, x, y); };
+    const mid = 143;
+    const thick = (T, a) => T * (1 - .38 * Math.pow(Math.abs(a - mid) / 75, 2));
+    function build() {
+      const act = document.getElementById('act'), key = document.getElementById('bFire');
+      if (!act || !key) return false;
+      const kr = key.getBoundingClientRect(), ar = act.getBoundingClientRect();
+      if (!kr.width || !ar.width) { off(); return false; }
+      const r = kr.width / 2, cx = kr.left + r - ar.left, cy = kr.top + r - ar.top, T = r * .68;
+      const sig = [cx, cy, r, ar.left, ar.top].map(v => Math.round(v)).join(',');
+      if (sig === ARC6.sig && ARC6.on) return true;
+      ARC6.sig = sig;
+      let svg = document.getElementById('arc6');
+      if (!svg) { svg = document.createElementNS(NS, 'svg'); svg.id = 'arc6'; act.insertBefore(svg, act.firstChild); }
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+      const P = (rho, a) => [cx + rho * Math.cos(rad(a)), cy - rho * Math.sin(rad(a))];
+      ARC6.poly = {}; ARC6.cen = {};
+      CELLS.forEach(([id, a0, a1]) => {
+        const pts = []; const n = 14;
+        for (let i = 0; i <= n; i++) pts.push(P(r + thick(T, a0 + (a1 - a0) * i / n), a0 + (a1 - a0) * i / n));
+        for (let i = n; i >= 0; i--) pts.push(P(r, a0 + (a1 - a0) * i / n));
+        const am = (a0 + a1) / 2, cc = P(r + thick(T, am) / 2, am);
+        const el = document.createElementNS(NS, 'path'); el.setAttribute('class', 'c'); el.setAttribute('data-id', id);
+        el.setAttribute('d', 'M' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L') + 'Z'); svg.appendChild(el);
+        const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+        const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+        const b = document.getElementById(id); if (!b) return;
+        const sp = (k, v) => b.style.setProperty(k, v, 'important');
+        b.classList.add('arc6b');
+        sp('left', x0.toFixed(1) + 'px'); sp('top', y0.toFixed(1) + 'px'); sp('width', (x1 - x0).toFixed(1) + 'px'); sp('height', (y1 - y0).toFixed(1) + 'px');
+        const dx = cc[0] - (x0 + x1) / 2, dy = cc[1] - (y0 + y1) / 2;
+        sp('padding', (dy < 0 ? 0 : 2 * dy) + 'px ' + (dx > 0 ? 0 : -2 * dx) + 'px ' + (dy < 0 ? -2 * dy : 0) + 'px ' + (dx > 0 ? 2 * dx : 0) + 'px');
+        sp('clip-path', 'polygon(' + pts.map(p => (p[0] - x0).toFixed(1) + 'px ' + (p[1] - y0).toFixed(1) + 'px').join(',') + ')');
+        ARC6.poly[id] = pts.map(p => [p[0] + ar.left, p[1] + ar.top]); ARC6.cen[id] = cc;
+      });
+      /* thin tails: each end of the arc bends round and tucks into the key */
+      [[70, -1], [216, 1]].forEach(([a, dir]) => {
+        const t0 = thick(T, a), tail = [];
+        for (let i = 0; i <= 10; i++) { const u = i / 10; tail.push(P(r + t0 * Math.pow(1 - u, 1.6), a + dir * u * 34)); }
+        const el = document.createElementNS(NS, 'path'); el.setAttribute('class', 't');
+        el.setAttribute('d', 'M' + tail.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join('L')); svg.appendChild(el);
+      });
+      /* badges (ammo, spare weapon, medkit count) sit outside the clip so they are not cut off */
+      const badge = (id, pos, css2) => { const e = document.getElementById(id); if (!e) return; if (e.parentNode !== act) act.appendChild(e); e.classList.add('arc6x'); e.style.cssText += css2; e.style.setProperty('left', pos[0].toFixed(1) + 'px', 'important'); e.style.setProperty('top', pos[1].toFixed(1) + 'px', 'important'); e.style.setProperty('right', 'auto', 'important'); e.style.setProperty('bottom', 'auto', 'important'); };
+      const cm = ARC6.cen.bMed, cr = ARC6.cen.bReload;
+      badge('medTxt', [cm[0] - 4 - 6, cm[1] + 8], 'min-width:16px;height:16px;border-radius:8px;background:rgba(20,10,16,.9);border:1px solid rgba(255,255,255,.5);color:#fff;font-size:9.5px;display:flex;align-items:center;justify-content:center;padding:0 3px;box-sizing:border-box;');
+      badge('ammoTxt', [cx - 28, cy + 24], 'width:56px;text-align:center;color:rgba(255,255,255,.9);font-size:12px;font-weight:700;text-shadow:0 1px 2px rgba(0,0,0,.8);');
+      badge('swapIc', [cr[0] - 14, cr[1] - 14 - 22], 'width:28px;height:28px;border-radius:50%;background:rgba(20,10,16,.88);border:1.5px solid rgba(255,214,170,.6);display:flex;align-items:center;justify-content:center;overflow:hidden;');
+      ARC6.on = true; return true;
+    }
+    function off() {
+      if (!ARC6.on) return; ARC6.on = false; ARC6.sig = ''; ARC6.poly = {};
+      const s = document.getElementById('arc6'); if (s) s.remove();
+      CELLS.forEach(c => { const b = document.getElementById(c[0]); if (!b) return; b.classList.remove('arc6b'); ['left', 'top', 'width', 'height', 'padding', 'clip-path'].forEach(k => b.style.removeProperty(k)); });
+    }
+    function sync() {
+      const svg = document.getElementById('arc6'); if (!svg) return;
+      svg.querySelectorAll('.c').forEach(p => {
+        const b = document.getElementById(p.getAttribute('data-id')); if (!b) return;
+        const cs = getComputedStyle(b); const hid = cs.display === 'none' || cs.visibility === 'hidden';
+        p.style.display = hid ? 'none' : ''; p.style.opacity = hid ? 0 : (b.classList.contains('off') || b.classList.contains('cool') && b.id === 'bRoll' ? .45 : cs.opacity);
+        p.style.fill = b.matches(':active') || b.classList.contains('on') ? 'rgba(255,255,255,.3)' : '';
+      });
+    }
+    const tick = () => { try { build(); sync(); } catch (e) { } };
+    setInterval(tick, 150);
+    window.addEventListener('resize', () => { ARC6.sig = ''; setTimeout(tick, 60); });
+    window.addEventListener('orientationchange', () => { ARC6.sig = ''; setTimeout(tick, 300); });
+  } catch (e) { }
+})();
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -40794,4 +40886,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796905784').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796908319').catch(()=>{});</script></body></html>
