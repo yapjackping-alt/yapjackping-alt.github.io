@@ -19259,16 +19259,12 @@ function shoreWaveInit() {
       pos.push(Math.cos(a) * (R0 + wob - w), Math.sin(a) * (R0 + wob - w), 0, Math.cos(a) * (R0 + wob + w), Math.sin(a) * (R0 + wob + w), 0); }
     for (let i = 0; i < N; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, vertexColors: true, blending: THREE.AdditiveBlending }));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(new Array((N + 1) * 6).fill(1), 3));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
     m.rotation.x = -Math.PI / 2; m.renderOrder = 4; m.userData.noCast = 1; islandG.add(m); SHWAVE.r.push(m); }
 }
 function shoreWaveTick(dt) {
   if (!SHWAVE.r.length) shoreWaveInit(); SHWAVE.t += dt; const on = S.isl && !S.dun;
-  const ws = (typeof WIND !== 'undefined') ? WIND.s : .3; SHWAVE.ph = (SHWAVE.ph || 0) + dt * (.09 + .2 * ws);
-  if (on && typeof WIND !== 'undefined' && (SHWAVE.wa === undefined || Math.abs(SHWAVE.wa - WIND.a) > .03 || Math.abs((SHWAVE.ws || 0) - ws) > .05)) { SHWAVE.wa = WIND.a; SHWAVE.ws = ws; const dx = Math.cos(WIND.a), dz = Math.sin(WIND.a);
-    SHWAVE.r.forEach(m => { const c = m.geometry.attributes.color, n = c.count / 2; for (let i = 0; i < n; i++) { const a = i / (n - 1) * Math.PI * 2, f = Math.max(0, -(Math.cos(a) * dx + (-Math.sin(a)) * dz)), v = (.18 + .82 * f) * (.55 + .6 * ws); for (let q = 0; q < 2; q++) c.setXYZ(i * 2 + q, v, v, v); } c.needsUpdate = true; }); }
-  SHWAVE.r.forEach((m, k) => { m.visible = on; if (!on) return; const ph = (SHWAVE.ph + k / 3) % 1, e = 1 - Math.pow(1 - ph, 2), R0 = ISL_R + 10;
+  SHWAVE.r.forEach((m, k) => { m.visible = on; if (!on) return; const ph = (SHWAVE.t * .16 + k / 3) % 1, e = 1 - Math.pow(1 - ph, 2), R0 = ISL_R + 10;
     const s = ((ISL_R + 13.5) + ((ISL_R + 9.3) - (ISL_R + 13.5)) * e) / R0; m.scale.set(s, s, 1); m.position.y = -.27 + .13 * e; m.material.opacity = Math.sin(ph * Math.PI) * (ph > .8 ? (1 - ph) * 5 * .6 : .6); });
 }
 petsTick = (o => function (dt) { const r = o(dt); try { shoreWaveTick(dt); } catch (e) { } return r; })(petsTick);
@@ -36378,25 +36374,23 @@ wclSet();
    - surface: drifting glints from summed sines in WORLD space (same on every material, no tiling seams) + a fresnel term (grazing view = sky reflection)
    - fish rings: up to WC2.max rings (uW2R, x z age amp). Every fish swimming near you (mainland WATER.fish, island pond fish PF.objs, PF.sea)
      pushes a ring every 1-2.5 s at its position; rings expand ~1.2 m/s and fade in 2.6 s, in the shader as a thin bright band + a faint inner one. */
-const WC2 = { t: 0, ph: 0, max: 8, rp: [], u: null, done: new WeakSet(), nx: 0 };
+const WC2 = { t: 0, max: 8, rp: [], u: null, done: new WeakSet(), nx: 0 };
 (function () { const V = (typeof THREE.Vector4 === 'function') ? () => new THREE.Vector4(0, 0, 9, 0) : () => ({ x: 0, y: 0, z: 9, w: 0 });
-  for (let i = 0; i < WC2.max; i++) WC2.rp.push(V()); WC2.u = { uW2T: { value: 0 }, uW2P: { value: 0 }, uW2S: { value: 0 }, uW2R: { value: WC2.rp } }; })();
+  for (let i = 0; i < WC2.max; i++) WC2.rp.push(V()); WC2.u = { uW2T: { value: 0 }, uW2R: { value: WC2.rp } }; })();
 const WC2_FS = [
-  'varying vec3 vW2;', 'uniform float uW2T;', 'uniform float uW2P;', 'uniform float uW2S;', 'uniform float uWvK;', 'varying float vWh;', 'uniform float uWx;', 'uniform float uWz;', 'uniform float uWs;', 'uniform vec4 uW2R[8];',
+  'varying vec3 vW2;', 'uniform float uW2T;', 'uniform float uWx;', 'uniform float uWz;', 'uniform float uWs;', 'uniform vec4 uW2R[8];',
   'float wc2H(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }',
   'float wc2N(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wc2H(i), wc2H(i + vec2(1.0, 0.0)), f.x), mix(wc2H(i + vec2(0.0, 1.0)), wc2H(i + vec2(1.0, 1.0)), f.x), f.y); }',
-  'float wc2Wave(vec2 p, float t) { vec2 d = vec2(uWx, uWz); vec2 e = vec2(-d.y, d.x); float a = dot(p, d), b = dot(p, e); return (sin(a * 1.6 - t * 1.4) + 0.8 * sin(a * 2.9 + b * 0.6 - t * 1.9) + 0.6 * sin(a * 4.6 - b * 1.1 - t * 2.6) + 0.4 * sin(b * 1.3 + a * 0.5 - t * 0.9)) * 0.333 * (0.45 + 0.55 * uWs); }'].join('\n');
+  'float wc2Wave(vec2 p, float t) { vec2 d = vec2(uWx, uWz); vec2 e = vec2(-d.y, d.x); float a = dot(p, d), b = dot(p, e); float sp = 0.6 + uWs; return (sin(a * 1.6 - t * 1.4 * sp) + 0.8 * sin(a * 2.9 + b * 0.6 - t * 1.9 * sp) + 0.6 * sin(a * 4.6 - b * 1.1 - t * 2.6 * sp) + 0.4 * sin(b * 1.3 + a * 0.5 - t * 0.9)) * 0.333 * (0.45 + 0.55 * uWs); }'].join('\n');
 const WC2_BODY = [
   '{ float wd = 0.5;', '#ifdef USE_COLOR', '  wd = clamp((0.435 - vColor.r) / 0.313, 0.0, 1.0);', '#endif',
-  '  vec2 p = vW2.xz; float h = wc2Wave(p, uW2P);',
-  '  vec3 cS = mix(vec3(0.02, 0.44, 0.38), vec3(0.24, 0.30, 0.12), uW2S), cD = vec3(0.02, 0.20, 0.45);',
+  '  vec2 p = vW2.xz; float h = wc2Wave(p, uW2T);',
+  '  vec3 cS = vec3(0.02, 0.44, 0.38), cD = vec3(0.02, 0.20, 0.45);',
   '  float dk = 0.0;',
-  '  vec3 col = mix(cS, cD, dk); float al = mix(0.62, 0.80, dk); al = mix(al, 0.9, uW2S);',
+  '  vec3 col = mix(cS, cD, dk); float al = mix(0.62, 0.80, dk);',
   '  float gl = smoothstep(0.62, 1.0, h) * 0.5; col += gl * 0.05; col -= (0.5 - h) * 0.03;',
-  '  float t2 = uW2T; vec2 wdv = normalize(vec2(uWx, uWz) + vec2(0.0001)); vec2 wev = vec2(-wdv.y, wdv.x); float wsp = 1.0; float wa = dot(p, wdv), wb = dot(p, wev); float s1 = wc2N(vec2(wa * 0.8 - uW2P * 0.45, wb * 4.2)); float s2 = wc2N(vec2(wa * 1.9 - uW2P * 0.8, wb * 7.5)); float st = s1 * 0.6 + s2 * 0.4; col += smoothstep(0.58, 0.88, st) * (0.12 + 0.16 * uWs); col += smoothstep(0.82, 1.0, h) * uWs * uWs * 0.07; col -= smoothstep(0.42, 0.12, st) * 0.08;',
-  '  float sp = wc2N(vec2(wa * 16.0 - uW2P * 1.6, wb * 34.0)) * wc2N(vec2(wa * 21.0 - uW2P * 1.2, wb * 18.0 + t2 * 0.3)); float spk = smoothstep(0.50, 0.62, sp); col += spk * 0.75; al += spk * 0.2;',
-  '  float cr = smoothstep(0.62, 0.95, vWh); float fz = wc2N(vec2(wa * 2.6 - uW2P * 0.7, wb * 5.0)) * 0.6 + wc2N(vec2(wa * 7.0 - uW2P * 1.1, wb * 13.0)) * 0.4;',
-  '  float foam = cr * smoothstep(0.35, 0.7, fz) * (0.3 + 0.7 * uWs) * min(uWvK, 1.0); col *= mix(0.84, 1.06, vWh); col = mix(col, vec3(0.92, 0.98, 0.98), foam * 0.85); al = max(al, foam * 0.9);',
+  '  float t2 = uW2T; vec2 q2 = p - vec2(uWx, uWz) * t2 * (0.3 + 0.6 * uWs); float s1 = wc2N(vec2(q2.x * 0.8 + q2.y * 0.35 + t2 * 0.30, q2.y * 4.2 - q2.x * 1.1 - t2 * 0.45)); float s2 = wc2N(vec2(q2.x * 1.9 - q2.y * 0.6 - t2 * 0.55, q2.y * 7.5 + q2.x * 0.9 + t2 * 0.6)); float st = s1 * 0.6 + s2 * 0.4; col += smoothstep(0.58, 0.88, st) * (0.12 + 0.16 * uWs); col += smoothstep(0.82, 1.0, h) * uWs * uWs * 0.07; col -= smoothstep(0.42, 0.12, st) * 0.08;',
+  '  float sp = wc2N(vec2(p.x * 16.0 + t2 * 1.2, p.y * 34.0 - t2 * 0.8)) * wc2N(vec2(p.x * 21.0 - t2 * 0.9, p.y * 18.0 + t2 * 1.4)); float spk = smoothstep(0.50, 0.62, sp); col += spk * 0.75; al += spk * 0.2;',
   '  float fr = pow(1.0 - abs(normalize(cameraPosition - vW2).y), 3.0);',
   '  col = mix(col, vec3(0.50, 0.64, 0.70), fr * 0.35); al += fr * 0.12;',
   '  float ring = 0.0;',
@@ -36404,45 +36398,22 @@ const WC2_BODY = [
   '    float a = exp(-((d - r) * 6.0) * ((d - r) * 6.0)) + 0.5 * exp(-((d - r * 0.62) * 6.0) * ((d - r * 0.62) * 6.0)); ring += a * q.w * (1.0 - q.z / 2.6); } }',
   '  col += ring * 0.45; al += ring * 0.30;',
   '  diffuseColor.rgb = col; diffuseColor.a = clamp(al, 0.06, 0.92); }'].join('\n');
-const WC2_VS = [
-  'varying vec3 vW2;', 'varying float vWh;', 'uniform float uWx;', 'uniform float uWz;', 'uniform float uWs;', 'uniform float uW2P;', 'uniform float uWvK;', 'uniform float uWvL;',
-  'void wvW(vec2 p, float lam, float ang, float w, float ph, float spd, inout float h, inout vec2 g) {',
-  '  vec2 d = normalize(vec2(uWx, uWz) + vec2(0.0001)); float c = cos(ang), s = sin(ang); vec2 dr = vec2(d.x * c - d.y * s, d.x * s + d.y * c);',
-  '  float k = 6.2832 / (lam * uWvL); float om = sqrt(9.81 * k) * spd; float f = k * dot(p, dr) - om * uW2P + ph;',
-  '  float sn = 0.5 + 0.5 * sin(f); h += w * (2.0 * pow(sn, 2.2) - 1.0); g += dr * (w * 2.2 * pow(sn, 1.2) * cos(f) * k); }'].join('\n');
-const WC2_NRM = [
-  'vec2 wvWp = (modelMatrix * vec4(position, 1.0)).xz; float wvH = 0.0; vec2 wvG = vec2(0.0);',
-  'float wvAm = uWvK * (0.12 + 0.30 * uWs) * (1.0 - smoothstep(90.0, 260.0, distance(wvWp, cameraPosition.xz)));',
-  '#ifdef USE_COLOR', 'wvAm *= mix(0.35, 1.0, clamp((0.435 - color.r) / 0.313, 0.0, 1.0));', '#endif',
-  'wvW(wvWp, 18.0, 0.0, 1.0, 0.0, 0.62, wvH, wvG); wvW(wvWp, 10.4, 0.45, 0.6, 1.7, 0.62, wvH, wvG); wvW(wvWp, 6.1, -0.6, 0.35, 3.1, 0.62, wvH, wvG); wvW(wvWp, 3.5, 1.1, 0.18, 4.4, 0.62, wvH, wvG);',
-  'wvH /= 2.13; wvG /= 2.13; vWh = wvH * 0.5 + 0.5; vec2 wvN = wvG * wvAm * 2.5;',
-  '#ifdef WVLOC', 'objectNormal = normalize(vec3(-wvN.x, wvN.y, 1.0));', '#else', 'objectNormal = normalize(vec3(-wvN.x, 1.0, -wvN.y));', '#endif'].join('\n');
-function wc2Patch(m, K, L, loc) {
+function wc2Patch(m) {
   if (!m || WC2.done.has(m)) return m; WC2.done.add(m);
   const o = m.onBeforeCompile, ok = m.customProgramCacheKey;
   m.onBeforeCompile = function (sh, r) {
     if (typeof o === 'function') o.call(this, sh, r);
     Object.assign(sh.uniforms, WIND.u); sh.uniforms.uW2T = WC2.u.uW2T; sh.uniforms.uW2R = WC2.u.uW2R;
-    sh.uniforms.uW2P = WC2.u.uW2P; sh.uniforms.uW2S = WC2.u.uW2S; sh.uniforms.uWvK = { value: (gq === 'low' ? .5 : 1) * (K == null ? 1 : K) }; sh.uniforms.uWvL = { value: L || 1 };
-    sh.vertexShader = (loc ? '#define WVLOC\n' : '') + WC2_VS + '\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + WC2_NRM)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef WVLOC\ntransformed.z += wvH * wvAm;\n#else\ntransformed.y += wvH * wvAm;\n#endif\nvW2 = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.vertexShader = 'varying vec3 vW2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW2 = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = WC2_FS + '\n' + sh.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n' + WC2_BODY);
   };
-  m.customProgramCacheKey = () => (ok ? ok.call(m) : '') + '|wc3' + (loc ? 'L' : '');
+  m.customProgramCacheKey = () => (ok ? ok.call(m) : '') + '|wc2';
   m.needsUpdate = true; return m;
 }
 try { wc2Patch(waterSurfMat); } catch (e) { }
-try { wc2Patch(tpWaterMat(), .3, .5); } catch (e) { }
-try { if (typeof trivMat === 'function') trivMat = (o => function () { return wc2Patch(o.apply(this, arguments), .12, .4); })(trivMat); } catch (e) { }
-function wvSeaGeo() {
-  const R = []; for (let r = 62; r < 140; r += 2.5) R.push(r); for (let r = 140; r < 900; r *= 1.12) R.push(r); R.push(900);
-  const A = 192, P = [], N = [], U = [], I = [];
-  for (const r of R) for (let j = 0; j <= A; j++) { const t = j / A * Math.PI * 2, x = r * Math.cos(t), y = r * Math.sin(t); P.push(x, y, 0); N.push(0, 0, 1); U.push(x / 1600 + .5, y / 1600 + .5); }
-  for (let i = 0; i < R.length - 1; i++) for (let j = 0; j < A; j++) { const a = i * (A + 1) + j, b = a + A + 1; I.push(a, b, a + 1, a + 1, b, b + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I);
-  g.parameters = { width: 1600, height: 1600 }; return g;
-}
-function wc2Sea() { try { if (typeof islandG === 'undefined' || !islandG) return; for (const c of islandG.children) if (c.isMesh && c.geometry && c.geometry.parameters && c.geometry.parameters.width === 1600) { if (!c.userData.wvGeo) { c.userData.wvGeo = 1; c.geometry.dispose(); c.geometry = wvSeaGeo(); c.frustumCulled = false; } wc2Patch(c.material, 1, 1, true); } } catch (e) { } }
+try { wc2Patch(tpWaterMat()); } catch (e) { }
+try { if (typeof trivMat === 'function') trivMat = (o => function () { return wc2Patch(o.apply(this, arguments)); })(trivMat); } catch (e) { }
+function wc2Sea() { try { if (typeof islandG === 'undefined' || !islandG) return; for (const c of islandG.children) if (c.isMesh && c.geometry && c.geometry.parameters && c.geometry.parameters.width === 1600) wc2Patch(c.material); } catch (e) { } }
 function wc2Emit(x, z, amp) {
   const lim = gq === 'low' ? 3 : WC2.max; let k = -1, best = -1;
   for (let i = 0; i < lim; i++) { const q = WC2.rp[i]; if (q.w <= 0) { k = i; break; } if (q.z > best) { best = q.z; k = i; } }
@@ -36456,7 +36427,7 @@ petsTick = (o => function (dt) {
   const r = o(dt);
   try {
     if (!WC2.sea) { WC2.nx -= dt; if (WC2.nx <= 0) { WC2.nx = 3; wc2Sea(); if (typeof islandG !== 'undefined' && islandG && islandG.children.length > 5) WC2.sea = 1; } }
-    WC2.t += dt; WC2.u.uW2T.value = WC2.t; WC2.ph += dt * (.5 + 1.2 * WIND.s); WC2.u.uW2P.value = WC2.ph; { const tg = (!S.isl && !S.dun && typeof tierAt === 'function' && tierAt(player.pos.x, player.pos.z) === 4) ? 1 : 0, u = WC2.u.uW2S; u.value += (tg - u.value) * Math.min(1, dt * .8); }
+    WC2.t += dt; WC2.u.uW2T.value = WC2.t;
     for (const q of WC2.rp) if (q.w > 0) { q.z += dt; if (q.z > 2.6) q.w = 0; }
     const px = player.pos.x, pz = player.pos.z;
     if (typeof WATER !== 'undefined') wc2Fish(dt, px, pz, WATER.fish);
@@ -41070,4 +41041,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796995981').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796996286').catch(()=>{});</script></body></html>
