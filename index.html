@@ -19258,12 +19258,16 @@ function shoreWaveInit() {
       pos.push(Math.cos(a) * (R0 + wob - w), Math.sin(a) * (R0 + wob - w), 0, Math.cos(a) * (R0 + wob + w), Math.sin(a) * (R0 + wob + w), 0); }
     for (let i = 0; i < N; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, vertexColors: true, blending: THREE.AdditiveBlending }));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(new Array((N + 1) * 6).fill(1), 3));
     m.rotation.x = -Math.PI / 2; m.renderOrder = 4; m.userData.noCast = 1; islandG.add(m); SHWAVE.r.push(m); }
 }
 function shoreWaveTick(dt) {
   if (!SHWAVE.r.length) shoreWaveInit(); SHWAVE.t += dt; const on = S.isl && !S.dun;
-  SHWAVE.r.forEach((m, k) => { m.visible = on; if (!on) return; const ph = (SHWAVE.t * .16 + k / 3) % 1, e = 1 - Math.pow(1 - ph, 2), R0 = ISL_R + 10;
+  const ws = (typeof WIND !== 'undefined') ? WIND.s : .3; SHWAVE.ph = (SHWAVE.ph || 0) + dt * (.09 + .2 * ws);
+  if (on && typeof WIND !== 'undefined' && (SHWAVE.wa === undefined || Math.abs(SHWAVE.wa - WIND.a) > .03 || Math.abs((SHWAVE.ws || 0) - ws) > .05)) { SHWAVE.wa = WIND.a; SHWAVE.ws = ws; const dx = Math.cos(WIND.a), dz = Math.sin(WIND.a);
+    SHWAVE.r.forEach(m => { const c = m.geometry.attributes.color, n = c.count / 2; for (let i = 0; i < n; i++) { const a = i / (n - 1) * Math.PI * 2, f = Math.max(0, -(Math.cos(a) * dx + (-Math.sin(a)) * dz)), v = (.18 + .82 * f) * (.55 + .6 * ws); for (let q = 0; q < 2; q++) c.setXYZ(i * 2 + q, v, v, v); } c.needsUpdate = true; }); }
+  SHWAVE.r.forEach((m, k) => { m.visible = on; if (!on) return; const ph = (SHWAVE.ph + k / 3) % 1, e = 1 - Math.pow(1 - ph, 2), R0 = ISL_R + 10;
     const s = ((ISL_R + 13.5) + ((ISL_R + 9.3) - (ISL_R + 13.5)) * e) / R0; m.scale.set(s, s, 1); m.position.y = -.27 + .13 * e; m.material.opacity = Math.sin(ph * Math.PI) * (ph > .8 ? (1 - ph) * 5 * .6 : .6); });
 }
 petsTick = (o => function (dt) { const r = o(dt); try { shoreWaveTick(dt); } catch (e) { } return r; })(petsTick);
@@ -36373,8 +36377,8 @@ const WC2_BODY = [
   '  float dk = 0.0;',
   '  vec3 col = mix(cS, cD, dk); float al = mix(0.62, 0.80, dk);',
   '  float gl = smoothstep(0.62, 1.0, h) * 0.5; col += gl * 0.05; col -= (0.5 - h) * 0.03;',
-  '  float t2 = uW2T; vec2 q2 = p - vec2(uWx, uWz) * t2 * (0.3 + 0.6 * uWs); float s1 = wc2N(vec2(q2.x * 0.8 + q2.y * 0.35 + t2 * 0.30, q2.y * 4.2 - q2.x * 1.1 - t2 * 0.45)); float s2 = wc2N(vec2(q2.x * 1.9 - q2.y * 0.6 - t2 * 0.55, q2.y * 7.5 + q2.x * 0.9 + t2 * 0.6)); float st = s1 * 0.6 + s2 * 0.4; col += smoothstep(0.58, 0.88, st) * (0.12 + 0.16 * uWs); col += smoothstep(0.82, 1.0, h) * uWs * uWs * 0.07; col -= smoothstep(0.42, 0.12, st) * 0.08;',
-  '  float sp = wc2N(vec2(p.x * 16.0 + t2 * 1.2, p.y * 34.0 - t2 * 0.8)) * wc2N(vec2(p.x * 21.0 - t2 * 0.9, p.y * 18.0 + t2 * 1.4)); float spk = smoothstep(0.50, 0.62, sp); col += spk * 0.75; al += spk * 0.2;',
+  '  float t2 = uW2T; vec2 wdv = normalize(vec2(uWx, uWz) + vec2(0.0001)); vec2 wev = vec2(-wdv.y, wdv.x); float wsp = 0.5 + 1.2 * uWs; float wa = dot(p, wdv), wb = dot(p, wev); float s1 = wc2N(vec2(wa * 0.8 - t2 * 0.45 * wsp, wb * 4.2)); float s2 = wc2N(vec2(wa * 1.9 - t2 * 0.8 * wsp, wb * 7.5)); float st = s1 * 0.6 + s2 * 0.4; col += smoothstep(0.58, 0.88, st) * (0.12 + 0.16 * uWs); col += smoothstep(0.82, 1.0, h) * uWs * uWs * 0.07; col -= smoothstep(0.42, 0.12, st) * 0.08;',
+  '  float sp = wc2N(vec2(wa * 16.0 - t2 * 1.6 * wsp, wb * 34.0)) * wc2N(vec2(wa * 21.0 - t2 * 1.2 * wsp, wb * 18.0 + t2 * 0.3)); float spk = smoothstep(0.50, 0.62, sp); col += spk * 0.75; al += spk * 0.2;',
   '  float fr = pow(1.0 - abs(normalize(cameraPosition - vW2).y), 3.0);',
   '  col = mix(col, vec3(0.50, 0.64, 0.70), fr * 0.35); al += fr * 0.12;',
   '  float ring = 0.0;',
@@ -40972,4 +40976,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796991471').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796991530').catch(()=>{});</script></body></html>
