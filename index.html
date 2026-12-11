@@ -36453,22 +36453,25 @@ petsTick = (o => function (dt) {
    each fly drifts slowly on its own sine path inside a 40 m box that wraps round the player, and blinks on its own rhythm.
    Only on 高 quality, only at night (DN.night), not in dungeons / PvP. Density by place: swamp 腐沼 (land 4) most, forest 枯木林 (2),
    灰港 grass (1) a few, the island only near your own ponds / rivers (a few elsewhere). Ground height = the player's ground (fxPY). */
-const FF = { N: 120, pts: null, u: null, k: 0 };
+const FF = { N: 130, NC: 10, pts: null, u: null, k: 0 };
 function ffBuild() {
-  const N = FF.N, P = new Float32Array(N * 3), S0 = new Float32Array(N * 4);
-  for (let i = 0; i < N; i++) { S0[i * 4] = Math.random(); S0[i * 4 + 1] = Math.random(); S0[i * 4 + 2] = Math.random(); S0[i * 4 + 3] = Math.random(); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('sd', new THREE.BufferAttribute(S0, 4));
+  const N = FF.N, NC = FF.NC, P = new Float32Array(N * 3), S0 = new Float32Array(N * 4), CL = new Float32Array(N * 4), cs = [];
+  for (let c = 0; c < NC; c++) cs.push([Math.random(), Math.random(), Math.random(), (c + .5) / NC]);
+  for (let i = 0; i < N; i++) { for (let k = 0; k < 4; k++) S0[i * 4 + k] = Math.random(); const c = cs[i % NC]; for (let k = 0; k < 4; k++) CL[i * 4 + k] = c[k]; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('sd', new THREE.BufferAttribute(S0, 4)); g.setAttribute('cl', new THREE.BufferAttribute(CL, 4));
   FF.u = { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uK: { value: 0 }, uS: { value: 800 } };
   const m = new THREE.ShaderMaterial({ uniforms: FF.u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: ['attribute vec4 sd; uniform float uT; uniform vec3 uC; uniform float uK; uniform float uS; varying float vA;',
+    vertexShader: ['attribute vec4 sd; attribute vec4 cl; uniform float uT; uniform vec3 uC; uniform float uK; uniform float uS; varying float vA;',
       'void main() {',
-      '  float B = 40.0; vec3 base = vec3(sd.x, sd.y, sd.z) * B;',
-      '  vec3 dr = vec3(sin(uT * 0.21 + sd.w * 31.0) * 3.0 + sin(uT * 0.07 + sd.x * 17.0) * 5.0, sin(uT * 0.33 + sd.y * 23.0) * 0.5, cos(uT * 0.17 + sd.w * 13.0) * 3.0 + cos(uT * 0.09 + sd.z * 19.0) * 5.0);',
-      '  vec3 q = base + dr; vec2 w = mod(q.xz - uC.xz + B * 0.5, B) - B * 0.5;',
-      '  float h = 0.5 + sd.y * 1.9 + dr.y; vec3 wp = vec3(uC.x + w.x, uC.y + h, uC.z + w.y);',
+      '  float B = 64.0; vec3 cb = vec3(cl.x * B, cl.y, cl.z * B);',
+      '  cb.x += sin(uT * 0.05 + cl.z * 20.0) * 4.0; cb.z += cos(uT * 0.04 + cl.x * 20.0) * 4.0;',
+      '  vec2 w = mod(cb.xz - uC.xz + B * 0.5, B) - B * 0.5;',
+      '  float ang = sd.w * 6.2832 + uT * (0.15 + 0.3 * sd.y); float r = 0.5 + sd.x * 2.8;',
+      '  vec3 off = vec3(cos(ang) * r, sin(uT * 0.4 + sd.z * 9.0) * 0.7 + sd.z * 0.8, sin(ang) * r) + vec3(sin(uT * 0.7 + sd.x * 30.0), sin(uT * 0.9 + sd.y * 30.0) * 0.3, cos(uT * 0.6 + sd.z * 30.0)) * 0.5;',
+      '  vec3 wp = vec3(uC.x + w.x + off.x, uC.y + 0.7 + cl.y * 1.1 + off.y, uC.z + w.y + off.z);',
       '  float bl = smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(uT * (0.9 + sd.z * 1.6) + sd.w * 40.0));',
-      '  float on = step(sd.x * 0.37 + sd.w * 0.63, uK);',
-      '  float edge = 1.0 - smoothstep(14.0, 20.0, length(w));',
+      '  float on = step(cl.w, uK);',
+      '  float edge = 1.0 - smoothstep(20.0, 30.0, length(w));',
       '  vA = bl * on * edge; vec4 mv = viewMatrix * vec4(wp, 1.0); gl_Position = projectionMatrix * mv;',
       '  gl_PointSize = clamp(1.1 * uS / max(0.5, -mv.z), 3.0, 40.0) * (0.5 + 0.5 * bl); }'].join('\n'),
     fragmentShader: ['varying float vA; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0 || vA < 0.01) discard;',
@@ -36487,7 +36490,7 @@ petsTick = (o => function (dt) {
   try {
     if (gq !== 'high' || typeof DN === 'undefined') { if (FF.pts) FF.pts.visible = false; return r; }
     if (!FF.pts) ffBuild();
-    const night = Math.max(0, Math.min(1, (DN.night - .45) / .25)), tg = ffDensity() * night;
+    const night = Math.max(0, Math.min(1, (DN.night - .45) / .25)), tg = ffDensity() * night * .8;
     FF.k += (tg - FF.k) * Math.min(1, dt * .6);
     FF.pts.visible = FF.k > .02;
     if (FF.pts.visible) {
@@ -41051,4 +41054,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796992217').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1796992414').catch(()=>{});</script></body></html>
