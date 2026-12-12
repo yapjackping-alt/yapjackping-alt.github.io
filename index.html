@@ -41735,18 +41735,113 @@ function mkiSign(txt, bg, fg) {
   return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c) });
 }
 /* ---- the island: an irregular, angular outline (owner: 不要太规矩，有棱有角) + a little town of streets ---- */
-const MKI_POLY = [[-26, -4], [-22, -13], [-14, -15], [-9, -20], [0, -17], [7, -21], [15, -16], [24, -14], [28, -6], [25, 2], [29, 9], [22, 15], [13, 14], [6, 20], [-3, 16], [-11, 18], [-18, 12], [-24, 8], [-22, 2]];
+const MKI_POLY = [[-26, -4], [-22, -13], [-14, -15], [-9, -20], [0, -18], [7, -23], [16, -21], [25, -27], [36, -25], [46, -19], [52, -9], [49, 0], [55, 8], [48, 17], [38, 21], [29, 19], [21, 24], [11, 22], [3, 25], [-5, 20], [-12, 21], [-19, 14], [-24, 8], [-22, 2]];
 const MKI_J0 = [-24, -1];   // the jetty starts here (island coords) and runs toward the home island
 const MKI_ST = [   // streets: main street from the jetty, a cross street through the square, a side lane
   { w: 4, p: [[-23, -1], [-12, 0], [0, -2], [12, 1], [22, 0]] },
   { w: 3.4, p: [[0, -16], [-1, -2], [2, 13]] },
-  { w: 3, p: [[12, 1], [14, -11]] }];
+  { w: 3, p: [[12, 1], [14, -11]] },
+  { w: 3.4, p: [[22, 0], [30, 5]] },                 // to the warehouse yard
+  { w: 2.2, p: [[30, 5], [44, 8.5], [50, 6]] }];    // footpath to the lighthouse
 const MKI_SQ = [0, -2, 5];   // little square where the streets meet
 /* each shop: island coords + the way its counter faces (toward its street) */
 const MKI_SHOP = [[-15, -5, 0], [-8, -5.5, .05], [-14, 4.2, Math.PI], [-6, 4.5, Math.PI + .05], [6, -6.5, 0], [7, 5, Math.PI], [-5, -11, Math.PI / 2], [4.5, -11, -Math.PI / 2], [-3.5, 9, Math.PI / 2], [17.5, -6, -Math.PI / 2]];
-const MKI_R = 31;   // farthest point of the outline from the centre
+const MKI_R = Math.max(...MKI_POLY.map(([x, z]) => Math.hypot(x, z)));   // farthest point of the outline from the centre
+/* hills behind the town (scenery: you walk round them), houses and warehouses */
+const MKI_HILL = [{ x: 39, z: -7, r: 13.5, h: 14 }, { x: 27, z: -18.5, r: 6.5, h: 4.6 }];
+const MKI_HOUSE = [[-17, -10, 0, 4, 3.6], [-10, -13.6, 0, 3.6, 3.2], [9, -15, 0, 4, 3.4], [19, -11, 0, 3.6, 3.2], [-16, 10, Math.PI, 4, 3.4], [-9, 13, Math.PI, 3.8, 3.4], [8, 12, Math.PI, 4, 3.4], [15, 9, Math.PI, 3.4, 3.2], [5, 18.5, Math.PI, 3.6, 3]];
+const MKI_WARE = [[26, 12.5, Math.PI], [37, 14.5, Math.PI]];
+function mkiHillY(x, z) { let y = 0; for (const h of MKI_HILL) { const d = Math.hypot(x - h.x, z - h.z) / h.r; if (d < 1) y = Math.max(y, h.h * Math.pow(1 - d * d, 1.5) * (1 + .1 * Math.sin(x * .7 + z * .3) * Math.cos(z * .5))); } return y; }
 function mkiIn(P, x, z, k) { let ins = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const xi = P[i][0] * k, zi = P[i][1] * k, xj = P[j][0] * k, zj = P[j][1] * k; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) ins = !ins; } return ins; }
 function mkiShape(k) { const s = new THREE.Shape(); MKI_POLY.forEach(([x, z], i) => { if (i) s.lineTo(x * k, -z * k); else s.moveTo(x * k, -z * k); }); return s; }
+/* ---- the town round the shops: hills with pines and a windmill, houses, warehouses, trees, gardens ---- */
+function mkiTown(G, W, L, lam) {
+  const HX = (x, z) => [HOME.x + MKI.lx + x, HOME.z + MKI.lz + z];
+  let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const pr = typeof prOk === 'function' && prOk();
+  const tree = (kind, x, z, y, h, tint) => { const [px, pz] = L(x, z);
+    if (pr) { const T = prT(kind, Math.floor(rnd() * PRV) % PRV), k = h / T.h; W.geo(T, px, y, pz, rnd() * 6.28, k, k * (.92 + rnd() * .16), k, tint); return; }
+    W.box(px, y + h * .25, pz, .3, h * .5, .3, 0x6a4a30); W.box(px, y + h * .65, pz, h * .45, h * .55, h * .45, 0x4f7a38, 0, rnd() * 3, 0); };
+  // hills: a faceted mound, grass below, rock above
+  for (const H of MKI_HILL) {
+    const NR = 7, NS = 20, P = [], C = [], V = [];
+    for (let i = 0; i <= NR; i++) for (let j = 0; j < NS; j++) { const a = j / NS * 6.2832 + (i % 2) * .16, rr = H.r * 1.06 * i / NR * (i && i < NR ? .92 + rnd() * .14 : 1), x = H.x + Math.cos(a) * rr, z = H.z + Math.sin(a) * rr; V.push([x, i === NR ? -.35 : mkiHillY(x, z) + (i && i < NR ? (rnd() - .5) * .5 : 0), z]); }
+    const col = (y, k) => { const t = y / H.h; const c = t < .4 ? [.37, .54, .26] : t < .78 ? [.45 + k * .06, .5, .36] : [.6, .58, .53]; return c.map(v => v * (.88 + k * .2)); };
+    const tri = (a, b, c) => { const k = rnd(), yc = (a[1] + b[1] + c[1]) / 3, cc = col(yc, k); for (const v of [a, b, c]) { const [px, pz] = L(v[0], v[2]); P.push(px, v[1], pz); C.push(...cc); } };
+    const at = (i, j) => V[i * NS + (j % NS)];
+    for (let i = 0; i < NR; i++) for (let j = 0; j < NS; j++) { tri(at(i, j), at(i + 1, j + 1), at(i + 1, j)); tri(at(i, j), at(i, j + 1), at(i + 1, j + 1)); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })); m.receiveShadow = true; m.castShadow = true; G.add(m);
+    { const [wx, wz] = HX(H.x, H.z); addCircle(wx, wz, H.r * .88); }
+    // pines and rocks on the slopes
+    const nT = Math.round(H.r * 1.1); for (let k = 0; k < nT; k++) { const a = rnd() * 6.28, d = H.r * (.25 + rnd() * .55), x = H.x + Math.cos(a) * d, z = H.z + Math.sin(a) * d; tree('pine', x, z, mkiHillY(x, z) - .15, 4.5 + rnd() * 3); }
+    for (let k = 0; k < 6; k++) { const a = rnd() * 6.28, d = H.r * (.2 + rnd() * .7), x = H.x + Math.cos(a) * d, z = H.z + Math.sin(a) * d, [px, pz] = L(x, z), r = .6 + rnd() * .9; W.box(px, mkiHillY(x, z) + r * .2, pz, r * 1.4, r, r * 1.1, 0x8e8a82, rnd(), rnd() * 3, rnd() * .4); }
+  }
+  // windmill on the small hill
+  { const H = MKI_HILL[1], [px, pz] = L(H.x, H.z), y0 = H.h - .4;
+    for (let k = 0; k < 5; k++) W.box(px, y0 + .6 + k * 1.1, pz, 2.4 - k * .25, 1.15, 2.4 - k * .25, k % 2 ? 0xe8e0d0 : 0xd8d0c0);
+    W.box(px, y0 + 6.2, pz, 2.1, .9, 2.1, 0x8a3a2a, 0, .785, 0); W.box(px, y0 + .8, pz + 1.22, .8, 1.4, .1, 0x6a4a30);
+    const fy = Math.atan2(-H.x, -2 - H.z), sl = new THREE.Group(); sl.position.set(px + Math.sin(fy) * 1.3, y0 + 5.6, pz + Math.cos(fy) * 1.3); sl.rotation.y = fy; const wm = lam(0xf0ead8), fm = lam(0x6a4a30);
+    for (let k = 0; k < 4; k++) { const b = new THREE.Group(); b.rotation.z = k * Math.PI / 2; const arm = new THREE.Mesh(new THREE.BoxGeometry(.16, 4.4, .12), fm); arm.position.y = 2.2; b.add(arm); const sail = new THREE.Mesh(new THREE.BoxGeometry(.9, 3.4, .05), wm); sail.position.set(.5, 2.5, .04); b.add(sail); sl.add(b); }
+    G.add(sl); MKI.mill = sl; }
+  // houses: walls, gable roof, door, windows, chimney, flower box
+  const WALLS = [0xe8dcc0, 0xd8c8a8, 0xc8d8d0, 0xe0c8b8, 0xd0d8e0, 0xe8e0c8, 0xd8b8a0, 0xc8c0d8, 0xe0d0b0], ROOFS = [0x8a3a2a, 0x3a5a7a, 0x6a4a30, 0x4a6a4a, 0x9a5a30, 0x5a3a4a, 0x7a3a2a, 0x3a4a5a, 0x8a6a3a];
+  MKI_HOUSE.forEach(([x, z, rot, w, d], n) => {
+    const c = Math.cos(rot), s = Math.sin(rot), H = 2.8, a = .52, hd = d / 2, rise = hd * Math.tan(a), wall = WALLS[n % 9], roof = ROOFS[n % 9];
+    const B = (lx, ly, lz, sw, sh, sdp, col, rx, rz) => { const [px, pz] = L(x + lx * c + lz * s, z - lx * s + lz * c); W.box(px, ly, pz, sw, sh, sdp, col, rx || 0, rot, rz || 0); };
+    B(0, .08, 0, w + .3, .16, d + .3, 0x9a9488); B(0, H / 2 + .1, 0, w, H, d, wall);
+    B(0, .2, 0, w + .06, .24, d + .06, 0x8a8478);
+    for (const sg of [1, -1]) B(0, H + .1 + rise / 2, sg * hd / 2, w + .5, .14, hd / Math.cos(a) + .35, roof, sg * a);
+    for (const sx of [1, -1]) for (let i = 0; i < 4; i++) B(sx * (w / 2 - .02), H + .1 + (i + .5) * rise / 4, 0, .1, rise / 4 + .02, d * (1 - (i + .5) / 4), wall);
+    B(w * .26, H + rise * .9, -hd * .4, .45, 1.3, .45, 0x7a6a5a); B(w * .26, H + rise * .9 + .7, -hd * .4, .55, .12, .55, 0x5a4a3a);
+    B(-w * .22, 1.05, hd + .03, .85, 1.85, .06, 0x6a4a30); B(-w * .22, 2.08, hd + .05, 1.05, .12, .12, 0xf0e8d8); B(-w * .22, .2, hd + .3, 1.1, .12, .5, 0x9a9488);
+    B(w * .2, 1.55, hd + .03, .9, .8, .05, 0x3a5068); B(w * .2, 1.55, hd + .05, 1.04, .08, .05, 0xf0e8d8); B(w * .2, 1.12, hd + .14, 1.0, .18, .26, 0x6a4a30);
+    for (let k = 0; k < 3; k++) B(w * .2 - .3 + k * .3, 1.28, hd + .16, .2, .18, .16, [0xd84a4a, 0xf0d040, 0xe878b8][k]);
+    B(0, 1.55, -hd - .03, .8, .7, .05, 0x3a5068); for (const sx of [1, -1]) B(sx * (w / 2 + .03), 1.55, 0, .05, .7, .8, 0x3a5068);
+    const [wx, wz] = HX(x, z), qx = Math.abs(c) > .5 ? w / 2 + .15 : d / 2 + .15, qz = Math.abs(c) > .5 ? d / 2 + .15 : w / 2 + .15; addBox(wx, wz, qx, qz);
+    // back yard: a small fence and a bush or a washing line
+    for (let k = 0; k < 7; k++) B(-w / 2 + k * w / 6, .45, -hd - 1.6, .1, .9, .1, 0xe8e0d0); B(0, .7, -hd - 1.6, w, .08, .06, 0xe8e0d0);
+    if (n % 2) { B(-w / 2 + .2, 1.1, -hd - .9, .08, 2.2, .08, 0x5e4128); B(w / 2 - .2, 1.1, -hd - .9, .08, 2.2, .08, 0x5e4128); B(0, 2.1, -hd - .9, w - .4, .02, .02, 0xd8d0c0); for (let k = 0; k < 3; k++) B(-w / 4 + k * w / 4, 1.8, -hd - .9, .5, .6, .03, [0xd84a4a, 0x4a8ad8, 0xf0e8d8][k]); }
+    else for (let k = 0; k < 2; k++) B(-w / 3 + k * w * .66, .45, -hd - .9, .9, .9, .9, 0x4f8a3a, 0, k);
+  });
+  // warehouses behind the town: corrugated walls, roller door, number sign, crates and barrels round them
+  MKI_WARE.forEach(([x, z, rot], n) => {
+    const c = Math.cos(rot), s = Math.sin(rot), w = 8, d = 6, H = 4.2, a = .26, hd = d / 2, rise = hd * Math.tan(a);
+    const B = (lx, ly, lz, sw, sh, sdp, col, rx, rz) => { const [px, pz] = L(x + lx * c + lz * s, z - lx * s + lz * c); W.box(px, ly, pz, sw, sh, sdp, col, rx || 0, rot, rz || 0); };
+    const wc = n ? 0x7a8a90 : 0x9a8a6a, wd = n ? 0x6a7a80 : 0x8a7a5a;
+    B(0, .1, 0, w + .6, .2, d + .6, 0x8a8478); B(0, H / 2, 0, w, H, d, wc);
+    for (let k = 0; k <= 16; k++) for (const sz of [1, -1]) B(-w / 2 + k * w / 16, H / 2, sz * (hd + .03), .12, H, .05, wd);
+    for (let k = 0; k <= 12; k++) for (const sx of [1, -1]) B(sx * (w / 2 + .03), H / 2, -hd + k * d / 12, .05, H, .12, wd);
+    for (const sg of [1, -1]) B(0, H + rise / 2, sg * hd / 2, w + .6, .12, hd / Math.cos(a) + .4, 0x5a5a5e, sg * a);
+    for (const sx of [1, -1]) for (let i = 0; i < 3; i++) B(sx * (w / 2), H + (i + .5) * rise / 3, 0, .1, rise / 3 + .02, d * (1 - (i + .5) / 3), wc);
+    B(0, 1.65, hd + .05, 3.8, 3.3, .08, 0x4a4a4e); for (let k = 0; k < 11; k++) B(0, .2 + k * .3, hd + .1, 3.8, .04, .04, 0x6a6a70);
+    B(0, 3.6, hd + .06, 4.2, .2, .1, 0xd8a840); B(2.9, 1.2, hd + .04, .8, 2.1, .06, 0x6a4a30);
+    const sg = new THREE.Mesh(new THREE.PlaneGeometry(1.7, .6), mkiSign('仓库 ' + (n + 1), '#2a3a4a', '#ffe08a')); { const [px, pz] = L(x + 0 * c + (hd + .12) * s, z + (hd + .12) * c); sg.position.set(px, 4.0, pz); } sg.rotation.y = rot; G.add(sg);
+    const [wx, wz] = HX(x, z), qx = Math.abs(c) > .5 ? w / 2 + .2 : d / 2 + .2, qz = Math.abs(c) > .5 ? d / 2 + .2 : w / 2 + .2; addBox(wx, wz, qx, qz);
+    for (let k = 0; k < 5; k++) { const lx = -w / 2 - 1.1 + (k % 2) * .2, lz = hd - .6 - k * 1.1, h = .9; B(lx, h / 2, lz, .95, h, .95, k % 2 ? 0x9a7450 : 0x8a6644, 0, (k * .4) % .5); if (k < 2) B(lx, h * 1.5, lz, .85, h, .85, 0x9a7450, 0, .2); }
+    for (let k = 0; k < 3; k++) B(w / 2 + .9, .5, hd - .5 - k * .8, .65, 1.0, .65, [0x3a6a8a, 0x8a3a2a, 0x3a6a8a][k]);
+    { const [px, pz] = HX(x + (-w / 2 - 1.1) * c + (hd - 2.8) * s, z - (-w / 2 - 1.1) * s + (hd - 2.8) * c); addCircle(px, pz, 1.4); }
+  });
+  // yard by the warehouses: pallets, a hand cart, a crane arm
+  { const [px, pz] = L(31, 6); W.box(px, .1, pz, 1.2, .14, 1.0, 0x9a7450); W.box(px + 1.4, .1, pz + .3, 1.2, .14, 1.0, 0x9a7450, 0, .3, 0); W.box(px + 1.4, .55, pz + .3, .9, .8, .9, 0x8a6644, 0, .3, 0); }
+  // trees in every free spot: palms near the shore, round trees inland, bushes and flower beds between
+  const shopNear = (x, z, r) => MKI_SHOP.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < r);
+  const segD = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); };
+  const free = (x, z, m) => mkiIn(MKI_POLY, x, z, .93) && !shopNear(x, z, 3.2 + m) && !MKI_HOUSE.some(([hx, hz, , w, d]) => Math.abs(x - hx) < w / 2 + 1 + m && Math.abs(z - hz) < d / 2 + 2.3 + m)
+    && !MKI_WARE.some(([hx, hz]) => Math.abs(x - hx) < 6.2 + m && Math.abs(z - hz) < 4.8 + m) && !MKI_HILL.some(H => Math.hypot(x - H.x, z - H.z) < H.r + 1 + m)
+    && !MKI_ST.some(S0 => S0.p.some((q, i) => i && segD(x, z, S0.p[i - 1], q) < S0.w / 2 + 1.2 + m)) && Math.hypot(x - MKI_SQ[0], z - MKI_SQ[1]) > 6.5 + m && Math.hypot(x - MKI_J0[0], z - MKI_J0[1]) > 4 && Math.hypot(x - 50, z - 5) > 3;
+  const used = [];
+  for (let gx = -24; gx <= 54; gx += 3.2) for (let gz = -26; gz <= 25; gz += 3.2) { const x = gx + (rnd() - .5) * 2, z = gz + (rnd() - .5) * 2; if (!free(x, z, .3) || used.some(([ux, uz]) => Math.hypot(x - ux, z - uz) < 3.4)) continue;
+    const coast = !mkiIn(MKI_POLY, x, z, .78), roll = rnd(); used.push([x, z]); const [wx, wz] = HX(x, z);
+    if (coast) { if (roll < .7) { tree('palm', x, z, 0, 5.5 + rnd() * 2); addCircle(wx, wz, .4); } else { const [px, pz] = L(x, z); W.box(px, .3, pz, 1.2, .7, 1, 0x8e8a82, .3, rnd() * 3, .2); addCircle(wx, wz, .6); } }
+    else if (roll < .55) { tree('oak', x, z, 0, 4.2 + rnd() * 2.2); addCircle(wx, wz, .5); }
+    else if (roll < .72) { tree('pine', x, z, 0, 4.5 + rnd() * 2); addCircle(wx, wz, .45); }
+    else { const [px, pz] = L(x, z); for (let k = 0; k < 6; k++) { const a = k / 6 * 6.28; W.box(px + Math.cos(a) * .9, .15, pz + Math.sin(a) * .9, .7, .3, .25, 0x9a9488, 0, -a + 1.57, 0); }
+      W.box(px, .22, pz, 1.5, .2, 1.5, 0x5a4030); for (let k = 0; k < 7; k++) W.box(px + (rnd() - .5) * 1.2, .42, pz + (rnd() - .5) * 1.2, .22, .22, .22, [0xd84a4a, 0xf0d040, 0xe878b8, 0xf0f0f0, 0x9a6ad0][k % 5]); }
+  }
+  // benches round the square
+  for (let k = 0; k < 4; k++) { const a = k * 1.5708 + .785, [px, pz] = L(MKI_SQ[0] + Math.cos(a) * 4.4, MKI_SQ[1] + Math.sin(a) * 4.4); W.box(px, .45, pz, 1.6, .1, .5, 0x8a6644, 0, -a + 1.57, 0); W.box(px, .22, pz, 1.4, .44, .3, 0x5e4128, 0, -a + 1.57, 0); }
+}
 (function mkiBuild() { try {
   const G = new THREE.Group(); islandG.add(G); MKI.g = G; const H = new THREE.Group(); islandG.add(H); MKI.hg = H;
   const lam = (c, o) => new THREE.MeshLambertMaterial(Object.assign({ color: c }, o || {}));
@@ -41783,16 +41878,17 @@ function mkiShape(k) { const s = new THREE.Shape(); MKI_POLY.forEach(([x, z], i)
   MKI.glows = glows;
   // rocks on the sharp points of the coast, palms between them
   MKI_POLY.forEach(([x, z], i) => { const d = Math.hypot(x, z), ux = x / d, uz = z / d;
-    if (i % 2 === 0) for (let k = 0; k < 3; k++) { const r = .7 + ((i * 7 + k * 3) % 5) * .25, [px, pz] = L(x * 1.08 + uz * (k - 1) * 1.4, z * 1.08 - ux * (k - 1) * 1.4); W.box(px, r * .3 - .3, pz, r * 1.4, r, r * 1.1, k % 2 ? 0x7a7670 : 0x8e8a82, .3 * k, i + k, .2 * (k - 1)); }
-    else { const [px, pz] = L(x * .88, z * .88), h = 4 + (i % 4) * .4, lean = ((i * 13) % 5 - 2) * .06;
+    if (i % 2 === 0) for (let k = 0; k < (MKI_HILL.some(H => Math.hypot(x - H.x, z - H.z) < H.r + 3) ? 5 : 3); k++) { const r = .7 + ((i * 7 + k * 3) % 5) * .25, [px, pz] = L(x * 1.08 + uz * (k - 1) * 1.4, z * 1.08 - ux * (k - 1) * 1.4); W.box(px, r * .3 - .3, pz, r * 1.4, r, r * 1.1, k % 2 ? 0x7a7670 : 0x8e8a82, .3 * k, i + k, .2 * (k - 1)); }
+    else if (!MKI_HILL.some(H => Math.hypot(x * .88 - H.x, z * .88 - H.z) < H.r + 2)) { const [px, pz] = L(x * .88, z * .88), h = 4 + (i % 4) * .4, lean = ((i * 13) % 5 - 2) * .06;
       for (let k = 0; k < 6; k++) W.box(px + lean * k * .35 * ux, h / 12 + k * h / 6, pz + lean * k * .35 * uz, .3 - k * .02, h / 6 + .02, .3 - k * .02, k % 2 ? 0x8a6a48 : 0x7a5a3a);
       const tx = px + lean * 2.1 * ux, tz = pz + lean * 2.1 * uz; for (let k = 0; k < 6; k++) { const b = k / 6 * 6.28; W.box(tx + Math.cos(b) * 1.0, h - .15, tz + Math.sin(b) * 1.0, 2.1, .06, .5, k % 2 ? 0x4f8a3a : 0x6aa04a, 0, -b, -.35); }
       addCircle(HOME.x + px, HOME.z + pz, .4); } });
-  // a small lighthouse on the east point, net racks and crates by the jetty
-  { const [lx, lz] = L(23.5, 4); for (let k = 0; k < 6; k++) W.box(lx, .5 + k * .9, lz, 1.6 - k * .12, .9, 1.6 - k * .12, k % 2 ? 0xc8402a : 0xf0ece0); W.box(lx, 6.1, lz, 1.1, .8, 1.1, 0xfff0b0); W.box(lx, 6.65, lz, 1.4, .3, 1.4, 0x3a3a40); addCircle(HOME.x + lx, HOME.z + lz, 1);
+  // the lighthouse on the east point, net racks and crates by the jetty
+  { const [lx, lz] = L(50, 5); for (let k = 0; k < 6; k++) W.box(lx, .5 + k * .9, lz, 1.6 - k * .12, .9, 1.6 - k * .12, k % 2 ? 0xc8402a : 0xf0ece0); W.box(lx, 6.1, lz, 1.1, .8, 1.1, 0xfff0b0); W.box(lx, 6.65, lz, 1.4, .3, 1.4, 0x3a3a40); addCircle(HOME.x + lx, HOME.z + lz, 1);
     const s = new THREE.Sprite(gm); s.position.set(lx, 6.1, lz); s.scale.set(2.4, 2.4, 1); G.add(s); glows.push(s); }
   for (const [x, z, a] of [[-20, -6, .3], [-19.5, 5.5, -.2]]) { const [px, pz] = L(x, z); for (const s of [-1.2, 1.2]) W.box(px + Math.cos(a) * s, .9, pz - Math.sin(a) * s, .1, 1.8, .1, 0x5e4128); W.box(px, 1.6, pz, 2.6, .06, .06, 0x5e4128, 0, a + Math.PI / 2, 0); W.box(px, 1.15, pz, 2.4, .9, .03, 0x6a8a7a, 0, a + Math.PI / 2, 0); addCircle(HOME.x + px, HOME.z + pz, .9); }
   for (let i = 0; i < 6; i++) { const [px, pz] = L(-21 + (i % 3) * .8, (i < 3 ? -3 : 2.5) + (i % 2) * .5); W.box(px, .35, pz, .7, .7, .7, i % 3 ? 0x9a7450 : 0x6a8aa0, 0, i, 0); }
+  mkiTown(G, W, L, lam);
   // ten shops along the streets
   MKI_M.forEach((M, i) => {
     const [sx, sz, fa] = MKI_SHOP[i], [cx, cz] = L(sx, sz), co = Math.cos(fa), si = Math.sin(fa);
@@ -41878,7 +41974,7 @@ islandTick = (o => function (dt) { const px = player.pos.x, pz = player.pos.z, r
   return r; })(islandTick);
 toggleBuild = (o => function () { if (!buildOpen && mkiHere()) { feed('海上集市不能建造，回你的海岛再盖吧', '#ffb48a'); return; } return o.apply(this, arguments); })(toggleBuild);
 /* ---- the fishing boat: docks at the jetty, you step off onto the planks ---- */
-function mkiDock() { return S.boat && Math.hypot(player.pos.x - MKI.x, player.pos.z - MKI.z) < MKI_R + 16; }
+function mkiDock() { if (!S.boat) return false; const [ax, az] = mkiJ0(), ex = ax + MKI.jx * MKI_JL, ez = az + MKI.jz * MKI_JL; return Math.hypot(player.pos.x - ex, player.pos.z - ez) < 14; }
 function mkiDockPos() { const [ax, az] = mkiJ0(), t = MKI_JL + 1.4, s = 2.7; return { x: ax + MKI.jx * t + MKI.jz * s, z: az + MKI.jz * t - MKI.jx * s }; }
 function mkiLeaveBoat() { try { fishStop(); } catch (e) { } const D = mkiDockPos(), [ax, az] = mkiJ0(); S.boat = false; BOAT.x = D.x; BOAT.z = D.z; BOAT.r = MKI.ja + Math.PI;
   const t = MKI_JL - .6; player.pos.x = ax + MKI.jx * t; player.pos.z = az + MKI.jz * t; player.face = MKI.ja + Math.PI;
@@ -41899,6 +41995,7 @@ function mkiTick(dt) {
   if (S.isl && !S.dun && !S.boat && !S.dead) for (const s of MKI.st) { if (s.ph < 1 || (s.ph === 2) !== here) continue; const d = Math.hypot(player.pos.x - s.fx, player.pos.z - s.fz); if (d < bd) { bd = d; best = s.i; } }
   MKI.near = best; if (best >= 0) MKI.cur = best;
   if (!S.isl) return;
+  if (here && MKI.mill) MKI.mill.rotation.z -= dt * .7;
   if (here && MKI.ban) MKI.ban.forEach((m, i) => { m.rotation.z = Math.sin(MKI.t * 2.2 + i) * .08; });
   for (const s of MKI.st) { if (s.ph < 1 || (s.ph === 2) !== here) continue; const h = s.h, wx = HOME.x + h.g.position.x, wz = HOME.z + h.g.position.z, dx = player.pos.x - wx, dz = player.pos.z - wz, d = Math.hypot(dx, dz);
     let want = 0; if (d < 12) { want = Math.atan2(dx, dz) - s.fa; while (want > Math.PI) want -= 2 * Math.PI; while (want < -Math.PI) want += 2 * Math.PI; want = Math.max(-1, Math.min(1, want)); }
@@ -41934,6 +42031,9 @@ regionHud = (o => function () { if (S.isl && !S.dun && mkiZone(player.pos.x, pla
 drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && typeof mctx !== 'undefined') { const c = mctx, k = _mapK || 2, x = tx(MKI.x), z = tz(MKI.z), sc = Math.abs(tx(MKI.x + 10) - x) / 10;
       const poly = (kk, col) => { c.fillStyle = col; c.beginPath(); MKI_POLY.forEach(([px, pz], i) => { const X = tx(MKI.x + px * kk), Z = tz(MKI.z + pz * kk); if (i) c.lineTo(X, Z); else c.moveTo(X, Z); }); c.closePath(); c.fill(); };
       poly(1.1, '#d8c08a'); poly(.9, '#56803f');
+      for (const H of MKI_HILL) { c.fillStyle = '#4a6a38'; c.beginPath(); c.arc(tx(MKI.x + H.x), tz(MKI.z + H.z), H.r * sc, 0, 7); c.fill(); c.fillStyle = '#7a7a68'; c.beginPath(); c.arc(tx(MKI.x + H.x), tz(MKI.z + H.z), H.r * .4 * sc, 0, 7); c.fill(); }
+      c.fillStyle = '#b89a78'; for (const [hx, hz, , w, d] of MKI_HOUSE) c.fillRect(tx(MKI.x + hx) - w / 2 * sc, tz(MKI.z + hz) - d / 2 * sc, w * sc, d * sc);
+      c.fillStyle = '#8a8a8e'; for (const [hx, hz] of MKI_WARE) c.fillRect(tx(MKI.x + hx) - 4 * sc, tz(MKI.z + hz) - 3 * sc, 8 * sc, 6 * sc);
       c.strokeStyle = '#c8b89a'; c.lineCap = 'round'; for (const S0 of MKI_ST) { c.lineWidth = Math.max(1.2 * k, S0.w * sc); c.beginPath(); S0.p.forEach(([px, pz], i) => { const X = tx(MKI.x + px), Z = tz(MKI.z + pz); if (i) c.lineTo(X, Z); else c.moveTo(X, Z); }); c.stroke(); }
       const [ax, az] = mkiJ0(); c.strokeStyle = '#9a7450'; c.lineWidth = Math.max(1.5 * k, 3 * sc); c.beginPath(); c.moveTo(tx(ax), tz(az)); c.lineTo(tx(ax + MKI.jx * MKI_JL), tz(az + MKI.jz * MKI_JL)); c.stroke();
       for (const s of MKI.st) { c.fillStyle = s.ph === 2 ? '#ffd27a' : '#6a6058'; c.beginPath(); c.arc(tx(s.isl.fx), tz(s.isl.fz), Math.max(1.6 * k, 1.2 * sc), 0, 7); c.fill(); }
@@ -43498,4 +43598,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797070209').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797071444').catch(()=>{});</script></body></html>
