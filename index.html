@@ -5967,7 +5967,7 @@ let _tradeShown = false;
 function merchTick(dt) {
   { const d = traderFace(homeM, dt, homeM.x, homeM.z); homeM.near = d < 5 && !S.dead; }
   const show = nearMerchant() !== null;
-  const lbl = nearMerchant() === 'vil' ? '和' + nearVil.role + nearVil.name + '交易' : '与商人交易'; if (show !== _tradeShown || lbl !== $('bTrade').textContent) { _tradeShown = show; $('bTrade').style.display = show ? 'block' : 'none'; $('bTrade').textContent = lbl; }
+  const lbl = nearMerchant() === 'vil' ? '和' + nearVil.role + nearVil.name + '交易' : '和福叔交易'; if (show !== _tradeShown || lbl !== $('bTrade').textContent) { _tradeShown = show; $('bTrade').style.display = show ? 'block' : 'none'; $('bTrade').textContent = lbl; }
 }
 function nearMerchant() { return homeM.near ? 'home' : (!S.isl && nearVil) ? 'vil' : null; }
 
@@ -9214,7 +9214,7 @@ fixAdd({ id: 'pot', n: '锅炉', rem: false, r: 1, get x() { return ISL_POT.x; }
   set(x, z) { ISL_POT.x = x; ISL_POT.z = z; ISL_POT.g.position.set(x, 0, z); if (ISL_POT.o) removeObstacle(ISL_POT.o); ISL_POT.o = addCircle(x, z, .9); } });
 fixAdd({ id: 'bench', n: '工作台', rem: false, r: 1.5, get x() { return HOME.x + ISLW.bench.x; }, get z() { return HOME.z + ISLW.bench.z; }, get g() { return ISLW.bench.g; },
   set(x, z) { const B = ISLW.bench; B.x = x - HOME.x; B.z = z - HOME.z; B.g.position.set(B.x, 0, B.z); if (B.o) removeObstacle(B.o); B.o = addBox(x, z, 1.4, .7); } });
-fixAdd({ id: 'merch', n: '家园商人', rem: false, r: 2.4, get x() { return homeM.x; }, get z() { return homeM.z; }, get g() { return homeM.g; },
+fixAdd({ id: 'merch', n: '福叔的杂货铺', rem: false, r: 2.4, get x() { return homeM.x; }, get z() { return homeM.z; }, get g() { return homeM.g; },
   set(x, z) { homeM.x = x; homeM.z = z; homeM.g.position.set(x, 0, z); (homeM.obs || []).forEach(o => removeObstacle(o)); homeM.obs = [addCircle(x, z, 1.2, { pass: true }), addBox(x + 2.2, z + .4, 1.4, .7, { pass: true })]; } });
 fixAdd({ id: 'tent', n: '帐篷', rem: false, r: 2, get x() { return HOME_TENT.x; }, get z() { return HOME_TENT.z; }, get g() { return HOME_TENT.g; },
   set(x, z) { HOME_TENT.x = x; HOME_TENT.z = z; HOME_TENT.g.position.set(x, 0, z); if (HOME_TENT.o) removeObstacle(HOME_TENT.o); HOME_TENT.o = addCircle(x, z, 2); } });
@@ -41358,6 +41358,263 @@ mapPin = (o => function (c, x, y, r, fill, txt, k) {
   for (const [b, d] of [[bp, -1], [bm, 1]]) { b.addEventListener('click', go(d)); b.addEventListener('pointerdown', e => e.stopPropagation()); }
   upd();
 })();
+/* ============ 海岛商人 2.0 · 福叔（owner 10 Dec：太大个、没有眼睛嘴巴、傻傻站在摊位、摊位也要改）============
+   外形：普通人大小的中年商人（makeNpc，有眼睛眉毛嘴巴），草帽、眼镜、围裙、小胡子；不再背大箱子，没有 14 米光柱。
+   摊位：海边小木铺「福记杂货」——木地台、背墙货架、斜铁皮屋顶、柜台、招牌、小灯笼。占地和旧摊位一样（障碍物不变）。
+   动作：你走近时挥手打招呼，平时会擦柜台、数钱、东张西望。 */
+const FUS = { name: '福叔', role: '杂货商人', wave: 0, idle: 0, act: 0, near0: false };
+function fusSign() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 72; const x = c.getContext('2d');
+  x.fillStyle = '#3b2616'; x.fillRect(0, 0, 256, 72); x.fillStyle = '#5a3a22'; x.fillRect(5, 5, 246, 62);
+  x.fillStyle = '#ffd27a'; x.font = 'bold 40px "PingFang SC","Microsoft YaHei",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('福记杂货', 128, 38);
+  const t = new THREE.CanvasTexture(c); return new THREE.MeshBasicMaterial({ map: t });
+}
+function fusKiosk() {
+  const k = new THREE.Group(), W = 0x8a6440, Wd = 0x5e4128, Wl = 0xa98154, R = 0x6f7f86, Rd = 0x56646a;
+  const B = (w, h, d, c, x, y, z, rx, ry, rz) => { const m = box(w, h, d, typeof c === 'number' ? mat(c) : c, x, y, z, k); if (rx || ry || rz) m.rotation.set(rx || 0, ry || 0, rz || 0); return m; };
+  // deck + posts
+  B(2.9, .14, 1.6, Wd, 0, .07, 0); for (let i = 0; i < 6; i++) B(.42, .02, 1.58, i % 2 ? W : Wl, -1.2 + i * .48, .15, 0);
+  for (const [px, pz] of [[-1.38, -.72], [1.38, -.72], [-1.38, .72], [1.38, .72]]) B(.12, pz < 0 ? 3.25 : 2.95, .12, Wd, px, pz < 0 ? 1.62 : 1.48, pz);
+  // back wall planks + two shelves with goods
+  for (let i = 0; i < 7; i++) B(.4, 3.1, .06, i % 2 ? W : Wl, -1.2 + i * .4, 1.6, -.74);
+  for (const sy of [1.35, 2.05]) { B(2.6, .06, .32, Wd, 0, sy, -.58); }
+  const goods = [0xc94f3c, 0x4a8fc9, 0xe0b040, 0x6aa84f, 0xd98a3a, 0x9a6ad0, 0xe8e0d0];
+  for (let i = 0; i < 9; i++) { const c = goods[i % goods.length], h = .16 + (i * 37 % 5) * .03; B(.16, h, .16, c, -1.1 + i * .27, 1.38 + h / 2, -.6); }
+  for (let i = 0; i < 6; i++) { const c = goods[(i + 3) % goods.length]; B(.22, .2, .2, c, -1.0 + i * .4, 2.18, -.6); }
+  // counter (front, waist high) with a till, coin jar and a scale
+  B(2.7, .95, .4, W, 0, .62, .55); B(2.85, .07, .5, Wl, 0, 1.12, .55);
+  for (let i = 0; i < 5; i++) B(.04, .8, .01, Wd, -1.1 + i * .55, .62, .755);
+  B(.36, .2, .28, 0x3a3a40, -.85, 1.25, .5); B(.3, .06, .2, 0xd8c070, -.85, 1.37, .46);
+  const jar = new THREE.Mesh(new THREE.CylinderGeometry(.09, .1, .22, 10), new THREE.MeshLambertMaterial({ color: 0xbfe6f0, transparent: true, opacity: .55 })); jar.position.set(.1, 1.27, .55); k.add(jar);
+  B(.12, .06, .12, 0xe8c040, .1, 1.2, .55);
+  B(.04, .3, .04, 0x8a8a90, .75, 1.3, .55); B(.5, .03, .04, 0x8a8a90, .75, 1.45, .55); B(.14, .02, .14, 0xc0a060, .52, 1.36, .55); B(.14, .02, .14, 0xc0a060, .98, 1.36, .55);
+  // fruit crates on the deck in front of the counter
+  B(.5, .32, .38, Wl, -1.15, .32, 1.02); for (let i = 0; i < 4; i++) B(.1, .1, .1, i % 2 ? 0xe05a3a : 0xf0b030, -1.3 + i * .1, .52, 1.0);
+  B(.44, .3, .36, W, 1.18, .31, 1.0); for (let i = 0; i < 3; i++) B(.12, .1, .12, 0x7ab84a, 1.05 + i * .13, .5, 1.0);
+  // slanted corrugated tin roof
+  const roof = new THREE.Group(); roof.position.set(0, 3.12, 0); roof.rotation.x = .2; k.add(roof);
+  for (let i = 0; i < 9; i++) { const m = box(.36, .05, 2.05, mat(i % 2 ? R : Rd), -1.44 + i * .36, 0, .05, roof); m.rotation.z = (i % 2 ? .06 : -.06); }
+  // sign board under the roof edge
+  const sg = new THREE.Mesh(new THREE.PlaneGeometry(1.7, .48), fusSign()); sg.position.set(0, 2.78, .79); k.add(sg);
+  B(1.8, .56, .04, Wd, 0, 2.78, .765);
+  // hanging lantern with a small warm glow
+  B(.02, .3, .02, 0x2a2a2a, 1.2, 2.75, .78); B(.16, .2, .16, 0xc8402a, 1.2, 2.52, .78);
+  const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,236,170,1)', 'rgba(255,140,40,.7)'), blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  lamp.position.set(1.2, 2.52, .82); lamp.scale.set(.9, .9, 1); k.add(lamp); FUS.lamp = lamp;
+  return k;
+}
+function fusModel() {
+  const h = makeNpc({ sex: 'm', age: 'adult', skin: NPC_SKIN[2], hairC: 0x3a2a20, top: 0x3f6d8a, bottom: 0x4a3c30, trim: 0x2a2018, hat: 'straw', hatC: 0xd8b86a, acc: ['apron'] });
+  /* friendly face: nose, curled moustache, smile, rosy cheeks (owner: 没有眼睛嘴巴 / 傻傻的) */
+  const b = h.body, hy = 2.05, fz = .224, M = 0x3a2a20;
+  npcBox(.07, .07, .05, 0xb87a56, 0, hy - .05, fz + .02, b);
+  for (const sd of [-1, 1]) { npcBox(.11, .035, .03, M, sd * .055, hy - .1, fz + .012, b, 0, 0, sd * -.25); npcBox(.04, .04, .03, M, sd * .12, hy - .085, fz + .012, b); }
+  npcBox(.1, .025, .02, 0x6a3030, 0, hy - .155, fz + .006, b); for (const sd of [-1, 1]) npcBox(.03, .025, .02, 0x6a3030, sd * .062, hy - .142, fz + .006, b);
+  for (const sd of [-1, 1]) npcBox(.07, .04, .01, 0xe89a88, sd * .14, hy - .07, fz + .004, b);
+  return h;
+}
+(function fusBuild() {
+  try {
+    if (homeM.g) { scene.remove(homeM.g); memFree && memFree(homeM.g); }
+  } catch (e) { }
+  const root = new THREE.Group(), h = fusModel(); root.add(h.g);
+  const k = fusKiosk(); k.position.set(2.2, 0, .4); root.add(k);
+  /* he stands INSIDE his shop, behind the counter (owner: not beside the stall) */
+  h.g.position.set(2.2, .14, -.12); FUS.home = { x: 2.2, z: -.12 };
+  const tag = npcLabel(FUS.name, FUS.role, '#ffd27a'); tag.position.set(0, 3.55, 0); h.g.add(tag);
+  blob(.8, root);
+  root.position.set(homeM.x, 0, homeM.z); scene.add(root);
+  homeM.g = root; homeM.h = h; homeM.k = k; h.g.rotation.y = 0;
+})();
+
+/* faces you only within the shop's front (never turns to the back wall); waves when you walk up, wipes the counter / counts coins when idle */
+merchTick = (o => function (dt) {
+  const r = o(dt);
+  try {
+    const h = homeM.h, wx = homeM.x + FUS.home.x, wz = homeM.z + FUS.home.z, dx = player.pos.x - wx, dz = player.pos.z - wz, d = Math.hypot(dx, dz);
+    let want = d < 14 ? Math.atan2(dx, dz) : 0; want = Math.max(-1.0, Math.min(1.0, want));
+    FUS.ry = (FUS.ry || 0) + (want - (FUS.ry || 0)) * Math.min(1, dt * 4); h.g.rotation.y = FUS.ry;
+    const near = d < 7 && !S.dead;
+    if (near && !FUS.near0) { FUS.wave = 1.6; try { if (typeof AC !== 'undefined' && AC) sfxTone(620, .08, .05, { type: 'triangle' }); } catch (e) { } }
+    FUS.near0 = near;
+    const aR = h.armR, aL = h.armL; FUS.idle -= dt;
+    if (FUS.wave > 0) { FUS.wave -= dt; aR.rotation.set(-.3, 0, 2.5 + Math.sin(S.t * 14) * .35); aL.rotation.set(0, 0, 0); }
+    else {
+      if (FUS.idle <= 0) { FUS.idle = 5 + Math.random() * 5; FUS.act = Math.random() < .5 ? 1 : 2; FUS.actT = 2.2; }
+      FUS.actT = (FUS.actT || 0) - dt;
+      if (FUS.actT > 0 && FUS.act === 1) { aL.rotation.set(-1.1, 0, Math.sin(S.t * 6) * .35); aR.rotation.set(0, 0, 0); }
+      else if (FUS.actT > 0 && FUS.act === 2) { aR.rotation.set(-.9, 0, 0); aL.rotation.set(-.9 + Math.sin(S.t * 9) * .12, 0, 0); h.head.rotation.x = .25; }
+      else { aR.rotation.set(0, 0, 0); aL.rotation.set(0, 0, 0); h.head.rotation.x = 0; }
+    }
+  } catch (e) { }
+  return r;
+})(merchTick);
+
+/* ============ 福记杂货 · 交易页 2.0（owner 10 Dec：交易页面、卖的东西、收购都要改；像老钱一样有名字有脸有表情；每日特价）============
+   福叔的脸（会换表情）+ 一句话；标签 购买 / 出售 / 玩家市集；介绍放在「!」里（owner 规则）。
+   购买：今日特价 3 件（每天马来西亚时间 0 点换）= 2 件常卖货打折 + 1 件平时不卖的「限定」货，每件每天限购；下面是常卖货。
+   出售：今日求购 2 样，福叔出 1.5 倍价（每天只收一定数量），下面是背包里能卖的东西。
+   价格规则：特价 / 限定 都不低于 晶石价 ÷ 0.85（再加满「讨价还价」天赋也不会比晶石便宜）；求购价永远低于晶石价（econGem）。 */
+const FU3 = { tab: 'buy', sel: null, x: 'idle', say: '', sayT: 0, t: null, dd: -1, sp: [], rq: [] };
+const fusDay = () => Math.floor((Date.now() / 1000 / 3600 + 8) / 24);
+const FU3_EXP = {
+  idle: { e: '<circle cx="25" cy="33" r="2.5"/><circle cx="39" cy="33" r="2.5"/>', m: '<path d="M27 47q5 3 10 0" stroke-width="2" fill="none"/>' },
+  blink: { e: '<path d="M22 33h6M36 33h6" stroke-width="2.4"/>', m: '<path d="M27 47q5 3 10 0" stroke-width="2" fill="none"/>' },
+  happy: { e: '<path d="M22 34q3-4 6 0M36 34q3-4 6 0" stroke-width="2.4" fill="none"/>', m: '<path d="M25 46q7 8 14 0z" fill="#8a2a1e" stroke-width="1.4"/>' },
+  wink: { e: '<circle cx="25" cy="33" r="2.5"/><path d="M36 34q3-4 6 0" stroke-width="2.4" fill="none"/>', m: '<path d="M26 46q6 5 12-1" stroke-width="2" fill="none"/>' },
+  money: { e: '<circle cx="25" cy="33" r="4" fill="#ffd24a" stroke="#8a5a10" stroke-width="1.2"/><circle cx="39" cy="33" r="4" fill="#ffd24a" stroke="#8a5a10" stroke-width="1.2"/><path d="M25 30.5v5M39 30.5v5" stroke="#8a5a10" stroke-width="1.3"/>', m: '<path d="M25 46q7 7 14 0" stroke-width="2.2" fill="none"/>' },
+  wow: { e: '<circle cx="25" cy="33" r="3.3" fill="#fff" stroke-width="1.6"/><circle cx="39" cy="33" r="3.3" fill="#fff" stroke-width="1.6"/><circle cx="25" cy="33" r="1.4"/><circle cx="39" cy="33" r="1.4"/>', m: '<ellipse cx="32" cy="49" rx="2.6" ry="3.2" fill="#8a2a1e" stroke-width="1.2"/>' }
+};
+function fu3Svg(x) { const E = FU3_EXP[x] || FU3_EXP.idle;
+  return '<svg viewBox="0 0 64 64" width="58" height="58" aria-hidden="true">' +
+    '<ellipse cx="32" cy="38" rx="17" ry="18" fill="#e3ac80" stroke="#8a5432" stroke-width="1.4"/>' +                        // face
+    '<ellipse cx="14.5" cy="37" rx="3" ry="4.2" fill="#d99c72" stroke="#8a5432" stroke-width="1"/><ellipse cx="49.5" cy="37" rx="3" ry="4.2" fill="#d99c72" stroke="#8a5432" stroke-width="1"/>' +   // ears
+    '<path d="M18 22q14-20 28 0z" fill="#e2c272" stroke="#8a6a2a" stroke-width="1.2"/><rect x="18" y="18.5" width="28" height="3.6" fill="#b8402c"/>' +   // straw crown + red band
+    '<ellipse cx="32" cy="23" rx="27" ry="5" fill="#d8b860" stroke="#8a6a2a" stroke-width="1.2"/><path d="M9 23h46" stroke="#b9963e" stroke-width=".8" stroke-dasharray="2 2"/>' +   // brim
+    '<g fill="#22160e" stroke="#22160e" stroke-linecap="round">' + E.e + '</g>' +
+    '<path d="M21.5 28q3.5-2 7 0M35.5 28q3.5-2 7 0" stroke="#3a2a20" stroke-width="2.2" fill="none" stroke-linecap="round"/>' +   // brows
+    '<circle cx="20" cy="41" r="3.3" fill="#f08c80" opacity=".55"/><circle cx="44" cy="41" r="3.3" fill="#f08c80" opacity=".55"/>' +   // cheeks
+    '<ellipse cx="32" cy="38.5" rx="3" ry="3.6" fill="#cf9068"/>' +                                                               // nose
+    '<path d="M32 42q-5-2-9 .5q-3 2-5-.5q1 4 5 3.5q5-.5 9-2q4 1.5 9 2q4 .5 5-3.5q-2 2.5-5 .5q-4-2.5-9-.5z" fill="#3a2a20"/>' +     // curled moustache
+    '<g fill="none" stroke="#3a1a10" stroke-linecap="round">' + E.m + '</g></svg>';
+}
+const FU3_POT = '<svg viewBox="0 0 40 40" width="100%" height="100%"><path d="M15 6h10v6l7 12q3 8-4 11H12q-7-3-4-11l7-12z" fill="#7de0ff" stroke="#2a6a80" stroke-width="1.6"/><path d="M11 25h18" stroke="#fff" stroke-width="1.4" opacity=".6"/><rect x="14" y="3" width="12" height="4" rx="1.5" fill="#c8a060"/></svg>';
+function fu3Rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function fu3Key(it) { const m = /^(\S+?)(?: ×(\d+))?$/.exec(it.n); return m ? { k: ECON_NAME[m[1]] || null, n: +(m[2] || 1) } : { k: null, n: 1 }; }
+function fu3Name(k) { return k === 'ammo' ? '弹药' : k === 'med' ? '医疗包' : (ITEMS[k] && ITEMS[k].n) || (MAT[k] && MAT[k].n) || k; }
+function fu3Ic(k) { if (!k) return FU3_POT; try { return svgIcon(k); } catch (e) { return ''; } }
+const FU3_LIM = [['estone', 1], ['steel', 1], ['zs1', 5], ['zs2', 5], ['cf_rivet', 5], ['vine', 20], ['rock', 10], ['flesh', 20], ['cf_hide', 2], ['cf_beam', 2]];
+const FU3_RQ = ['metal', 'powder', 'circuit', 'steel', 'serum', 'crystal', 'flesh', 'vine', 'rock', 'zs1', 'zs2', 'zs3', 'estone'];
+const FU3_SPMAX = 5, FU3_LIMMAX = 3;
+function fu3Daily() {
+  const d = fusDay(); if (FU3.dd === d && FU3.sp.length) return; FU3.dd = d;
+  const r = fu3Rng(d * 7919 + 131), G = econGem(), C = ECON.GEM_COIN, floorOf = (k, n) => Math.ceil(G[k] * n * C / (1 - ECON.SHOP_DISC));
+  const pick = arr => arr.splice(Math.floor(r() * arr.length), 1)[0];
+  const elig = []; SHOP_BUY.forEach((it, i) => { const q = fu3Key(it); if (!q.k || G[q.k] == null) return; const f = floorOf(q.k, q.n), mx = 1 - f / it.p; if (mx >= .06) elig.push({ i, f, mx }); });
+  FU3.sp = [];
+  for (let j = 0; j < 2 && elig.length; j++) { const e = pick(elig), it = SHOP_BUY[e.i], want = [.1, .15, .2, .25][Math.floor(r() * 4)];
+    const p = Math.max(e.f, Math.round(it.p * (1 - Math.min(want, e.mx)))); FU3.sp.push({ t: 'b', i: e.i, p, o: it.p, max: FU3_SPMAX }); }
+  const lim = FU3_LIM.filter(([k]) => G[k] != null && (ITEMS[k] || MAT[k]));
+  if (lim.length) { const [k, n] = pick(lim.slice()); FU3.sp.push({ t: 'l', k, n, p: Math.ceil(floorOf(k, n) * 1.05), max: FU3_LIMMAX }); }
+  const rq = FU3_RQ.filter(k => SELL_PRICE[k] && (ITEMS[k] || MAT[k])).map(k => { let b = Math.round(SELL_PRICE[k] * 1.5); if (G[k] != null) b = Math.min(b, Math.ceil(G[k] * C) - 1); return { k, b }; }).filter(o => o.b > SELL_PRICE[o.k]);
+  FU3.rq = []; for (let j = 0; j < 2 && rq.length; j++) { const o = pick(rq); o.cap = Math.max(3, Math.min(40, Math.round(600 / o.b))); FU3.rq.push(o); }
+  if (!S.fus || S.fus.d !== d) S.fus = { d, b: [0, 0, 0], s: [0, 0] };
+}
+function fu3Disc(p) { return Math.max(1, Math.round(p * (1 - ts('shop')))); }
+function fu3Face(x, t) { FU3.x = x; const f = document.querySelector('.fu3face'); if (f) f.innerHTML = fu3Svg(x); if (t) fu3Say(t); }
+function fu3Say(t) { FU3.say = t; FU3.sayT = Date.now(); const s = document.querySelector('.fu3say'); if (s) { s.textContent = t; s.classList.remove('pop'); void s.offsetWidth; s.classList.add('pop'); } }
+const FU3_LINES = ['今天的特价不买就亏啦！', '收东西我出价公道。', '海风大，货都是今早新到的。', '缺弹药？福叔这里管够。', '打完丧尸记得回来补货。', '老钱那家伙的货贵，我这里实在。'];
+function fu3Greet() { const h = new Date().getHours(); return (h < 11 ? '早上好！' : h < 18 ? '下午好！' : '晚上好！') + FU3_LINES[Math.floor(Math.random() * FU3_LINES.length)]; }
+function fu3Left() { const ms = (fusDay() + 1) * 864e5 - (Date.now() + 8 * 36e5), h = Math.floor(ms / 36e5), m = Math.floor(ms % 36e5 / 6e4); return h > 0 ? h + ' 小时 ' + m + ' 分后换货' : m + ' 分钟后换货'; }
+function fu3Help() { oddsPop('福记杂货 · 说明',
+  '<p><b>今日特价</b>：每天马来西亚时间 0 点换。两件常卖货打折，一件平时不卖的「限定」货。每件每天限购（特价 ' + FU3_SPMAX + ' 份，限定 ' + FU3_LIMMAX + ' 份）。</p>' +
+  '<p><b>今日求购</b>：福叔每天点名收两样东西，出平时 1.5 倍的价，每样每天只收一定数量。</p>' +
+  '<p><b>讨价还价</b>天赋对常卖货和特价都打折。特价再低也不会比晶石资源商店便宜。</p>' +
+  '<p>首领之心是传说材料，只有击败首领或开出红色箱子才有，福叔不收也不卖。</p>'); }
+function fu3Buy(o, q) {   // o = {name, each, max, give(q), after(q)}
+  q = Math.min(q, o.max, Math.floor(S.coin / o.each)); if (q <= 0) { fu3Face('wow', '钱不够哦，再去打几只丧尸吧。'); return; }
+  S.coin -= o.each * q; o.give(q); if (o.after) o.after(q); try { sfx.pick(); } catch (e) { } refreshHud(); saveGame();
+  fu3Face('happy', ['谢谢惠顾，欢迎再来！', '好眼光！', '拿好，慢走～'][Math.floor(Math.random() * 3)]); fu3Render();
+}
+function fu3Sell(k, q, each, after) { q = Math.min(q, matHave(k)); if (q <= 0) return; matAdd(k, -q); S.coin += q * each; if (after) after(q); try { sfx.pick(); } catch (e) { } refreshHud(); saveGame();
+  fu3Face('money', ['好货！福叔收了。', '成交！', '下次有这个还拿来。'][Math.floor(Math.random() * 3)]); fu3Render(); }
+function fu3Render() {
+  const box = $('shopList'); if (!box) return; fu3Daily(); const y = box.querySelector('.fu3body') ? box.querySelector('.fu3body').scrollTop : 0;
+  $('shopCoin').textContent = S.coin;
+  let h = '<div class="fu3"><div class="fu3hd"><span class="fu3face">' + fu3Svg(FU3.x) + '</span><div class="fu3ti"><b>福记杂货 <button class="fu3i" aria-label="说明">!</button></b><span class="fu3say">' + (FU3.say || '') + '</span></div>' +
+    '<div class="fu3coin">' + fu3Ic('coin') + '<b>' + S.coin + '</b></div></div>' +
+    '<div class="fu3tabs">' + [['buy', '购买'], ['sell', '出售'], ['market', '玩家市集']].map(([t, n]) => '<button data-t="' + t + '" class="' + (FU3.tab === t ? 'on' : '') + '">' + n + '</button>').join('') + '</div>';
+  if (FU3.tab === 'market') { h += '<div class="fu3mk"></div></div>'; box.innerHTML = h; renderMarket(box.querySelector('.fu3mk')); fu3Wire(box); return; }
+  h += '<div class="fu3main"><div class="fu3body">';
+  const tile = (key, ic, name, sub, cls, badge) => '<button class="fu3t ' + (cls || '') + (FU3.sel === key ? ' sel' : '') + '" data-s="' + key + '"><span class="fu3ic">' + ic + '</span>' + (badge ? '<i class="fu3bd">' + badge + '</i>' : '') + '<b>' + name + '</b><em>' + sub + '</em></button>';
+  if (FU3.tab === 'buy') {
+    h += '<div class="fu3sec"><b>今日特价</b><span>' + fu3Left() + '</span></div><div class="fu3sp">';
+    FU3.sp.forEach((s, j) => { const used = S.fus.b[j] | 0, left = s.max - used, each = fu3Disc(s.p);
+      if (s.t === 'b') { const it = SHOP_BUY[s.i], q = fu3Key(it); h += tile('s' + j, fu3Ic(q.k), it.n, '<s>' + fu3Disc(s.o) + '</s> ' + each + ' 币 · 剩 ' + left, 'spc' + (left <= 0 ? ' out' : ''), '-' + Math.round((1 - s.p / s.o) * 100) + '%'); }
+      else h += tile('s' + j, fu3Ic(s.k), fu3Name(s.k) + ' ×' + s.n, each + ' 币 · 剩 ' + left, 'spc lim' + (left <= 0 ? ' out' : ''), '限定'); });
+    h += '</div><div class="fu3sec"><b>常卖货</b></div><div class="fu3grid">';
+    SHOP_BUY.forEach((it, i) => { const q = fu3Key(it); h += tile('b' + i, fu3Ic(q.k), it.n, fu3Disc(it.p) + ' 币', S.coin < fu3Disc(it.p) ? 'poor' : ''); });
+    h += '</div>';
+  } else {
+    h += '<div class="fu3sec"><b>今日求购</b><span>出 1.5 倍价 · ' + fu3Left() + '</span></div><div class="fu3sp">';
+    FU3.rq.forEach((o, j) => { const left = o.cap - (S.fus.s[j] | 0); h += tile('r' + j, fu3Ic(o.k), fu3Name(o.k), '每个 ' + o.b + ' 币 · 有 ' + matHave(o.k) + ' · 还收 ' + Math.max(0, left), 'spc rq' + (left <= 0 ? ' out' : ''), '×1.5'); });
+    h += '</div><div class="fu3sec"><b>背包里能卖的</b></div><div class="fu3grid">'; let any = false;
+    Object.keys(SELL_PRICE).forEach(k => { const have = matHave(k); if (have <= 0 || !(ITEMS[k] || MAT[k])) return; any = true; h += tile('k' + k, fu3Ic(k), fu3Name(k) + ' ×' + have, '每个 ' + SELL_PRICE[k] + ' 币'); });
+    h += '</div>'; if (!any) h += '<div class="fu3none">背包里没有福叔收的东西。</div>';
+  }
+  h += '</div><div class="fu3det"></div></div></div>';
+  box.innerHTML = h; fu3Wire(box); fu3Detail(box); const b = box.querySelector('.fu3body'); if (b) b.scrollTop = y;
+}
+function fu3Detail(box) {
+  const d = box.querySelector('.fu3det'); if (!d) return; const s = FU3.sel; d.innerHTML = '';
+  const head = (ic, name, txt) => { d.innerHTML = '<div class="fu3dh"><span class="fu3ic">' + ic + '</span><div><b>' + name + '</b><span>' + txt + '</span></div></div>'; };
+  if (!s) { d.innerHTML = '<div class="fu3hint">点一样东西看看</div>'; return; }
+  const c = s[0], j = s.slice(1);
+  if (c === 'b') { const it = SHOP_BUY[+j]; if (!it) return; const q = fu3Key(it), each = fu3Disc(it.p); head(fu3Ic(q.k), it.n, it.d + ' · 每份 ' + each + ' 币');
+    d.appendChild(qtyCtl(Math.min(99, Math.floor(S.coin / each)) || 0, n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => fu3Buy({ each, max: 99, give: n => { for (let i = 0; i < n; i++) it.f(); } }, n))); }
+  else if (c === 's') { const sp = FU3.sp[+j]; if (!sp) return; const used = S.fus.b[+j] | 0, left = Math.max(0, sp.max - used), each = fu3Disc(sp.p);
+    const after = n => { S.fus.b[+j] = used + n; };
+    if (sp.t === 'b') { const it = SHOP_BUY[sp.i], q = fu3Key(it); head(fu3Ic(q.k), it.n + ' · 今日特价', it.d + ' · 平时 ' + fu3Disc(sp.o) + '，今天 ' + each + ' 币 · 今天还能买 ' + left + ' 份');
+      d.appendChild(qtyCtl(Math.min(left, Math.floor(S.coin / each)), n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => fu3Buy({ each, max: left, give: n => { for (let i = 0; i < n; i++) it.f(); }, after }, n))); }
+    else { const nm = fu3Name(sp.k); head(fu3Ic(sp.k), nm + ' ×' + sp.n + ' · 今日限定', '福叔平时不卖这个 · 每份 ' + each + ' 币 · 今天还能买 ' + left + ' 份');
+      d.appendChild(qtyCtl(Math.min(left, Math.floor(S.coin / each)), n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => fu3Buy({ each, max: left, give: n => { try { gain(sp.k, sp.n * n); } catch (e) { matAdd(sp.k, sp.n * n); } }, after }, n))); } }
+  else if (c === 'r') { const o = FU3.rq[+j]; if (!o) return; const used = S.fus.s[+j] | 0, left = Math.max(0, o.cap - used), have = matHave(o.k);
+    head(fu3Ic(o.k), fu3Name(o.k) + ' · 今日求购', '平时每个 ' + SELL_PRICE[o.k] + '，今天 ' + o.b + ' 币 · 你有 ' + have + ' · 今天还收 ' + left);
+    d.appendChild(qtyCtl(Math.min(have, left), n => '卖 ' + n + ' · +' + n * o.b + ' 币', n => fu3Sell(o.k, Math.min(n, left), o.b, n => { S.fus.s[+j] = used + n; }))); }
+  else if (c === 'k') { const k = j, have = matHave(k), each = SELL_PRICE[k]; if (have <= 0) { FU3.sel = null; d.innerHTML = '<div class="fu3hint">点一样东西看看</div>'; return; }
+    const rqj = FU3.rq.findIndex(o => o.k === k), tip = rqj >= 0 && (S.fus.s[rqj] | 0) < FU3.rq[rqj].cap ? ' · 今天在求购里卖更贵！' : '';
+    head(fu3Ic(k), fu3Name(k), '你有 ' + have + ' · 每个 ' + each + ' 币' + tip);
+    d.appendChild(qtyCtl(have, n => '卖 ' + n + ' · +' + n * each + ' 币', n => fu3Sell(k, n, each))); }
+}
+function fu3Wire(box) {
+  const ib = box.querySelector('.fu3i'); if (ib) ib.addEventListener('click', e => { e.stopPropagation(); fu3Help(); });
+  const f = box.querySelector('.fu3face'); if (f) f.addEventListener('click', () => fu3Face('wink', FU3_LINES[Math.floor(Math.random() * FU3_LINES.length)]));
+  box.querySelectorAll('.fu3tabs button').forEach(b => b.addEventListener('click', () => { FU3.tab = b.dataset.t; FU3.sel = null; shopTab = FU3.tab; fu3Render(); if (FU3.tab === 'market') try { mkRefresh(); } catch (e) { } }));
+  box.querySelectorAll('.fu3t').forEach(b => b.addEventListener('click', () => { FU3.sel = b.dataset.s; box.querySelectorAll('.fu3t').forEach(x => x.classList.toggle('sel', x === b)); fu3Detail(box); try { sfx.click && sfx.click(); } catch (e) { } }));
+}
+function fu3Start() {   /* a new visit (from the button, the E key or the old openShop path): greet + let his face change while the window is open */
+  FU3.open = true; FU3.tab = shopTab === 'sell' || shopTab === 'market' ? shopTab : 'buy'; FU3.sel = null; FU3.x = 'happy'; FU3.say = fu3Greet(); FU3.sayT = Date.now();
+  if (typeof setInterval !== 'function' || typeof clearInterval !== 'function') return;
+  clearInterval(FU3.t); FU3.t = setInterval(() => {
+    const sh = $('shop'); if (!sh || !sh.classList.contains('show') || shopCtx !== 'home') { clearInterval(FU3.t); FU3.open = false; return; }
+    if (Date.now() - FU3.sayT > 2200) { const r = Math.random(); fu3Face(r < .45 ? 'idle' : r < .65 ? 'blink' : r < .8 ? 'wink' : r < .92 ? 'happy' : 'money'); }
+    if (FU3.dd !== fusDay()) renderShop();
+  }, 1800);
+}
+renderShop = (o => function () {
+  const sh = $('shop'), home = shopCtx === 'home';
+  if (sh) sh.classList.toggle('fu3on', home);
+  if (!home) return o();
+  if (!FU3.open) fu3Start();
+  try { fu3Render(); } catch (e) { console.error(e); sh.classList.remove('fu3on'); o(); }
+})(renderShop);
+shopSave = (o => function () { const r = o(); try { if (S.fus) r.fus = S.fus; } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o(d); S.fus = null; try { const f = d && d.sh && d.sh.fus; if (f && (f.d | 0) === fusDay()) S.fus = { d: f.d | 0, b: [0, 1, 2].map(i => (f.b && f.b[i]) | 0), s: [0, 1].map(i => (f.s && f.s[i]) | 0) }; } catch (e) { } })(shopLoad);
+(function fu3Css() { const st = document.createElement('style'); st.textContent =
+  '#shop.fu3on>h2,#shop.fu3on>#shopHead,#shop.fu3on>.tabs{display:none}#shop.fu3on #shopList{width:min(860px,100%)}' +
+  '.fu3{display:flex;flex-direction:column;gap:9px;color:#f2e6d8;text-align:left}' +
+  '.fu3hd{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:14px;background:linear-gradient(135deg,#5a3a22,#3a2616);border:1px solid rgba(255,210,122,.35);box-shadow:inset 0 0 0 3px rgba(0,0,0,.12)}' +
+  '.fu3face{flex:none;width:58px;height:58px;border-radius:50%;background:radial-gradient(circle at 50% 40%,#fff3d6,#e8c890);border:2px solid #ffd27a;overflow:hidden;cursor:pointer}' +
+  '.fu3ti{flex:1;min-width:0}.fu3ti b{display:block;font-size:19px;font-weight:900;letter-spacing:.1em;color:#ffd27a}' +
+  '.fu3i{margin-left:6px;vertical-align:2px;width:21px;height:21px;border-radius:50%;border:1.5px solid #ffd27a;background:rgba(0,0,0,.3);color:#ffd27a;font-size:12px;font-weight:900;padding:0;line-height:1}' +
+  '.fu3say{display:inline-block;margin-top:4px;padding:4px 9px;border-radius:10px 10px 10px 2px;background:#fff6e2;color:#4a3020;font-size:12.5px;font-weight:700;max-width:100%}' +
+  '.fu3say.pop{animation:fu3pop .35s ease-out}@keyframes fu3pop{0%{transform:scale(.7);opacity:.2}100%{transform:none;opacity:1}}' +
+  '.fu3coin{flex:none;display:flex;align-items:center;gap:4px;padding:5px 10px;border-radius:20px;background:rgba(0,0,0,.35);color:#ffd27a;font-size:15px}.fu3coin svg,.fu3coin img{width:18px;height:18px}' +
+  '.fu3tabs{display:flex;gap:6px}.fu3tabs button{flex:1;padding:8px 0;border-radius:20px;border:1px solid rgba(255,210,122,.25);background:rgba(255,255,255,.04);color:#cdbcaa;font-size:14px;font-weight:800}.fu3tabs button.on{background:linear-gradient(#ffcf6a,#e89a30);color:#3a2010;border-color:#ffd27a}' +
+  '.fu3main{display:flex;flex-direction:column;gap:8px}.fu3body{display:flex;flex-direction:column;gap:7px}' +
+  '.fu3sec{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:2px}.fu3sec b{font-size:14px;color:#ffd27a;letter-spacing:.08em}.fu3sec span{font-size:11.5px;color:#b8a48c}' +
+  '.fu3sp{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.fu3grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:7px}' +
+  '.fu3t{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:9px 5px 7px;border-radius:12px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.045);color:#f2e6d8;min-width:0}' +
+  '.fu3t b{font-size:12.5px;line-height:1.2;text-align:center;word-break:break-all}.fu3t em{font-style:normal;font-size:11px;color:#ffd27a;text-align:center;line-height:1.25}.fu3t em s{color:#9a8a78}' +
+  '.fu3t.sel{border-color:#ffd27a;background:rgba(255,210,122,.14);box-shadow:0 0 0 1px #ffd27a inset}.fu3t.poor em{color:#ff9b8a}.fu3t.out{opacity:.45}' +
+  '.fu3t.spc{background:linear-gradient(180deg,rgba(255,170,60,.18),rgba(255,255,255,.03));border-color:rgba(255,190,90,.4)}.fu3t.lim{background:linear-gradient(180deg,rgba(180,120,255,.2),rgba(255,255,255,.03));border-color:rgba(200,150,255,.45)}.fu3t.rq{background:linear-gradient(180deg,rgba(90,220,140,.18),rgba(255,255,255,.03));border-color:rgba(110,230,150,.4)}' +
+  '.fu3bd{position:absolute;top:-6px;right:-4px;padding:1px 6px;border-radius:9px;background:#e8452c;color:#fff;font-style:normal;font-size:10.5px;font-weight:900}.fu3t.lim .fu3bd{background:#8a4ae0}.fu3t.rq .fu3bd{background:#2aa860}' +
+  '.fu3ic{width:34px;height:34px;display:flex;align-items:center;justify-content:center}.fu3ic svg,.fu3ic img{width:100%;height:100%}' +
+  '.fu3det{position:sticky;bottom:0;z-index:2;padding:10px;border-radius:14px;background:rgba(28,20,14,.96);border:1px solid rgba(255,210,122,.3);display:flex;flex-direction:column;gap:8px}' +
+  '.fu3dh{display:flex;gap:10px;align-items:center}.fu3dh b{display:block;font-size:15px;color:#ffd27a}.fu3dh span{font-size:12px;color:#cdbcaa;line-height:1.35}.fu3hint{font-size:12.5px;color:#9a8a78;text-align:center;padding:6px}' +
+  '.fu3none{font-size:12.5px;color:#9a8a78;text-align:center;padding:12px}.fu3det .qctl{min-width:0;flex:none}' +
+  '@media (orientation:landscape) and (min-width:700px){.fu3main{flex-direction:row;align-items:flex-start}.fu3body{flex:1;min-width:0}.fu3det{flex:0 0 260px;position:sticky;top:0}.fu3sp{grid-template-columns:repeat(3,1fr)}}';
+  try { document.head.appendChild(st); } catch (e) { } })();
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -42837,4 +43094,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797051956').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797064387').catch(()=>{});</script></body></html>
