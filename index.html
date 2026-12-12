@@ -7869,7 +7869,7 @@ function animalDie(a) {
 }
 function animalUpdate(a, dt) {
   if (a.dead) { a.deadT += dt; a.g.rotation.z = Math.min(1.5, a.deadT * 5); if (a.deadT > 2.5) a.g.position.y -= dt * .5; if (a.deadT > 4.2) { scene.remove(a.g); a.removed = true; } return; }
-  const px = player.pos.x - a.pos.x, pz = player.pos.z - a.pos.z, d = Math.hypot(px, pz) || .01, alive = !S.dead && !S.isl;
+  const px = player.pos.x - a.pos.x, pz = player.pos.z - a.pos.z, d = Math.hypot(px, pz) || .01, alive = !S.dead && !S.isl && !(typeof skhHigh === "function" && skhHigh());
   let mx = 0, mz = 0, speed = a.spd, chase = false;
   a.angry = Math.max(0, a.angry - dt); a.scared = Math.max(0, a.scared - dt); a.panicT = Math.max(0, (a.panicT || 0) - dt);
   // timid animals sense zombies close by and run before they are bitten (owner 5 Dec)
@@ -37572,6 +37572,18 @@ try { const st = document.createElement('style'); st.textContent =
   '#skhAlt{font:800 11px/1 var(--font-hud,sans-serif);color:#dff8ff;text-shadow:0 1px 3px #000;padding:3px 7px;border-radius:9px;background:rgba(0,0,0,.35);white-space:nowrap}' +
   '@media (max-height:500px){#skhBox{top:40%;right:calc(env(safe-area-inset-right) + 150px)}#skhBox button{width:44px;height:44px}}';
   document.head.appendChild(st); } catch (e) { }
+
+/* High in the sky (owner 13 Dec): zombies below can't see / hunt / hit you, and you don't hear them.
+   Above SKH_HI zTarget reports you as out of reach (same trick as when you are dead): chasing stops,
+   bites / skills / region moves never start (they all need a chase). Bosses hold still. Animals (n_food alive). */
+zTarget = (o => function (z) { const t = o(z); if (t && !t.peer && skhHigh()) t.d = 1e9; return t; })(zTarget);
+awTick = (o => function (dt) { if (skhHigh()) return; return o.apply(this, arguments); })(awTick);
+updateBoss = (o => function (b, dt) {
+  if (skhHigh() && !b.pvp) { b.state = 'idle'; b.st = 0; try { slamRing.visible = false; boltRings.forEach(m => { m.visible = false; }); if (b._ftg) ftgHide(b._ftg); if (b.sig && typeof sigEnd === 'function') sigEnd(b); } catch (e) { } return; }
+  return o.apply(this, arguments); })(updateBoss);
+// voices / footsteps of zombies fade out as you climb (gone above 8 m)
+zombieVoice = (o => function (z) { if (skhOn() && SKH.L > 8) return; return o.apply(this, arguments); })(zombieVoice);
+zombieAudio = (o => function (dt) { if (skhOn() && SKH.L > 8) return; return o.apply(this, arguments); })(zombieAudio);
 /* ============ 小提示 (owner 30 Nov: 任何在屏幕中间的提示词，直接在手机中间上面小提示就行，不用一直这样提示很挡视野) ============
    banner() used to write big glowing text at 26 % (36 % in landscape) of the screen height for 3 s or more — right over the fight.
    Now every banner is a small dark pill at the TOP middle (under the notch), the second line follows on the same pill in a smaller
@@ -37660,9 +37672,8 @@ function renderCook() {
   h += '</div>';
   // pantry
   const ing = []; for (const r of RECIPES) for (const k in r.need) if (!ing.includes(k)) ing.push(k);
-  h += '<div class="ck2pan"><div class="ck2ph">食材<small>' + (CK2.tip || '点一个看哪里能找到') + '</small></div><div class="ck2pl">' + (typeof fdsCat === 'function' ? FD_CATO.map(c => { const a = ing.filter(k => fdsCat(k) === c); return a.length ? '<div class="ck2cg">' + FD_CATN[c] + '</div>' + a.map(k => { const v = matHave(k);
-    return '<button class="' + (v ? '' : 'z') + '" data-i="' + k + '"><i>' + ck2Ic(k) + '</i><em>' + v + '</em></button>'; }).join('') : ''; }).join('') : ing.map(k => { const v = matHave(k);
-    return '<button class="' + (v ? '' : 'z') + '" data-i="' + k + '"><i>' + ck2Ic(k) + '</i><em>' + v + '</em></button>'; }).join('')) + '</div></div>';
+  h += '<div class="ck2pan"><div class="ck2ph">食材<small>' + (CK2.tip || '点一个看哪里能找到') + '</small></div><div class="ck2pl">' + ing.map(k => { const v = matHave(k);
+    return '<button class="' + (v ? '' : 'z') + '" data-i="' + k + '"><i>' + ck2Ic(k) + '</i><em>' + v + '</em></button>'; }).join('') + '</div></div>';
   box.innerHTML = '<div class="ck2">' + h + '</div>';
   if (!box.querySelectorAll || !box.querySelector) return;   /* headless test DOM */
   // events
@@ -42834,368 +42845,6 @@ S.cocoaTold = 0;
 { const o = matAdd; matAdd = function (k, n) { const r = o.apply(this, arguments); try { if ((k === 'cocoa' || k === 'coffee') && n > 0 && !S.cocoaTold && S.started) { S.cocoaTold = 1; feed(T2('可可豆 / 咖啡豆：饮料机和咖啡机能做饮品（建造 → 生活）', 'Cocoa and coffee beans: drink and coffee machines make drinks (Build > Living)'), '#d8a070'); } } catch (e) { } return r; }; }
 shopSave = (o => function () { const r = o.apply(this, arguments); try { r.cocT = S.cocoaTold | 0; } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o.apply(this, arguments); try { S.cocoaTold = (d && d.sh && d.sh.cocT) | 0; } catch (e) { } })(shopLoad);
-/* ============ 食物系统 2.0 (owner 13 Dec: 水果多样、鸟蛋鸡蛋、第十区幻想食材、整个食物系统系统化) ============
-   - 29 new ingredients in 5 categories (水果 蔬菜 蛋类 奇珍 + the old ones sorted by `fdsCat`), key prefix fd_
-   - 24 new dishes (stove / drink machine), land-10 dishes use the unreal ingredients
-   - own models + icons (`FDF` fruit / egg / fantasy shapes are shared by the item icons and the plants in z_foodplants.js)
-   - collections (图鉴) 水果 / 蛋类 / 田园料理 / 饮品 / 奇珍
-   - the cooking window's 食材 strip is grouped by category */
-const FD_CATN = { fruit: T2('水果', 'Fruit'), veg: T2('蔬菜谷物', 'Veg & grain'), egg: T2('蛋类', 'Eggs'), meat: T2('肉类', 'Meat'), fish: T2('鱼', 'Fish'), fung: T2('菌菇', 'Fungi'), rare: T2('奇珍', 'Rare'), misc: T2('其他', 'Other') };
-const FD_CATO = ['fruit', 'veg', 'egg', 'meat', 'fish', 'fung', 'rare', 'misc'];
-/* key, zh, en, rarity, colour, category, food, description zh, description en, where zh, where en */
-const FDI = [
-  ['fd_orange', '橙子', 'Orange', 0, '#ff9a2a', 'fruit', 7, '酸甜多汁的橙子，剥开满手清香。', 'Sweet and juicy, smells fresh when peeled.', '灰港、枯木林、铁锈城的野生果树，海岛果园。', 'Wild trees in 灰港, 枯木林, 铁锈城, and the island orchard.'],
-  ['fd_lemon', '柠檬', 'Lemon', 0, '#f2e04a', 'fruit', 4, '酸得龇牙咧嘴，榨汁最好。', 'Sour enough to make you wince. Best juiced.', '灰港、铁锈城的野生果树，海岛果园。', 'Wild trees in 灰港, 铁锈城, and the island orchard.'],
-  ['fd_peach', '桃子', 'Peach', 1, '#ffb0a0', 'fruit', 8, '毛茸茸的蜜桃，咬一口汁水直流。', 'A fuzzy peach, juice runs down your chin.', '枯木林的野生桃树，海岛果园。', 'Wild peach trees in 枯木林, and the island orchard.'],
-  ['fd_banana', '香蕉', 'Banana', 0, '#ffe040', 'fruit', 9, '一串金黄的香蕉，顶饱又好剥。', 'A golden bunch. Filling and easy to peel.', '枯木林、腐沼的香蕉树，海岛果园。', 'Banana plants in 枯木林, 腐沼, and the island orchard.'],
-  ['fd_pear', '梨', 'Pear', 0, '#c8d86a', 'fruit', 8, '脆甜的梨，雪地里长出来的格外清冽。', 'Crisp and sweet, extra crisp when grown in the cold.', '寒霜岭的野生梨树，海岛果园。', 'Wild pear trees in 寒霜岭, and the island orchard.'],
-  ['fd_grape', '葡萄', 'Grapes', 1, '#7a3a9a', 'fruit', 6, '一串紫得发亮的葡萄。', 'A glossy purple bunch.', '赤岩谷、暗影原的葡萄架。', 'Grape trellises in 赤岩谷 and 暗影原.'],
-  ['fd_date', '椰枣', 'Date', 1, '#8a4a22', 'fruit', 7, '沙漠里的甜果子，一颗顶半顿饭。', 'A desert sweet. One is half a meal.', '流沙原的椰枣树。', 'Date palms in 流沙原.'],
-  ['fd_dfruit', '火龙果', 'Dragon fruit', 1, '#ff3a8a', 'fruit', 9, '粉红的鳞片里藏着白色的果肉。', 'Pink scales hide white flesh.', '流沙原的火龙果仙人掌。', 'Dragon fruit cacti in 流沙原.'],
-  ['fd_wmelon', '西瓜', 'Watermelon', 0, '#3f9a4a', 'fruit', 14, '圆滚滚的大西瓜，拍一拍就知道熟不熟。', 'A big round melon. Knock to check if it is ripe.', '流沙原的野生西瓜藤，或在农田里种。', 'Wild vines in 流沙原, or grow it on a farm plot.'],
-  ['fd_pine', '菠萝', 'Pineapple', 1, '#f0c030', 'fruit', 10, '带刺的皮，里面却是蜜一样的甜。', 'Spiky outside, honey inside.', '腐沼、熔火原的菠萝丛。', 'Pineapple plants in 腐沼 and 熔火原.'],
-  ['fd_straw', '草莓', 'Strawberry', 0, '#e02a3a', 'fruit', 4, '小小一颗红草莓，甜里带一点酸。', 'A small red berry, sweet with a little tartness.', '枯木林、寒霜岭的野草莓丛，或在农田里种。', 'Wild bushes in 枯木林, 寒霜岭, or grow it on a farm plot.'],
-  ['fd_coco', '椰子', 'Coconut', 1, '#8a6a44', 'fruit', 8, '硬壳里面是清甜的椰子水。', 'Sweet water inside a hard shell.', '灰港海边的椰子树，海岛果园。', 'Coconut palms by the 灰港 shore, and the island orchard.'],
-  ['fd_pgr', '石榴', 'Pomegranate', 1, '#c82a3a', 'fruit', 6, '裂开的石榴里挤满红宝石一样的籽。', 'Packed with ruby-red seeds.', '赤岩谷、熔火原的石榴树。', 'Pomegranate trees in 赤岩谷 and 熔火原.'],
-  ['fd_corn', '玉米', 'Corn', 0, '#f2d03a', 'veg', 8, '金黄的玉米棒，烤着吃最香。', 'A golden cob. Best grilled.', '在农田里种玉米。', 'Grow it on a farm plot.'],
-  ['fd_tomato', '番茄', 'Tomato', 0, '#e0381e', 'veg', 5, '饱满的红番茄，生吃煮汤都行。', 'A plump red tomato, raw or in soup.', '在农田里种番茄。', 'Grow it on a farm plot.'],
-  ['fd_potato', '土豆', 'Potato', 0, '#b89260', 'veg', 3, '朴实的土豆，末日里最靠得住的主食。', 'Humble potato. The most dependable staple at the end of the world.', '在农田里种土豆。', 'Grow it on a farm plot.'],
-  ['fd_egg', '鸡蛋', 'Egg', 0, '#f4ead6', 'egg', 5, '最普通的鸡蛋，什么都能做。', 'A plain egg. It goes with everything.', '海岛鸡舍每隔一阵下蛋；铁锈城的废弃鸡窝。', 'The island hen house lays them; abandoned coops in 铁锈城.'],
-  ['fd_gegg', '海鸥蛋', 'Gull egg', 1, '#b8c8a8', 'egg', 6, '带着褐色斑点的海鸥蛋，有点腥。', 'A speckled gull egg, a bit fishy.', '灰港海边的海鸥窝。', 'Gull nests on the 灰港 shore.'],
-  ['fd_begg', '鸟蛋', 'Bird egg', 1, '#8ac8c0', 'egg', 5, '淡青色的小鸟蛋，一口一个。', 'A tiny pale-blue egg, one bite each.', '枯木林的鸟窝。', 'Bird nests in 枯木林.'],
-  ['fd_oegg', '鸵鸟蛋', 'Ostrich egg', 2, '#f0e2b8', 'egg', 22, '一个顶二十个鸡蛋，壳硬得能当碗。', 'One equals twenty eggs, the shell could be a bowl.', '流沙原的鸵鸟窝。', 'Ostrich nests in 流沙原.'],
-  ['fd_cegg', '鳄鱼蛋', 'Croc egg', 2, '#e8e4d8', 'egg', 12, '软壳的大蛋，窝边总有母鳄鱼盯着。', 'A big soft-shelled egg. A mother croc is never far.', '腐沼的鳄鱼窝。', 'Croc nests in 腐沼.'],
-  ['fd_wegg', '雪鸮蛋', 'Snowy owl egg', 2, '#ffffff', 'egg', 8, '雪白的蛋，凉丝丝的。', 'Snow-white and cool to the touch.', '寒霜岭的雪鸮窝。', 'Snowy owl nests in 寒霜岭.'],
-  ['fd_hegg', '岩鹰蛋', 'Eagle egg', 2, '#d8b890', 'egg', 10, '悬崖上的鹰蛋，壳上有褐色的云纹。', 'A cliff eagle egg with brown cloud marks.', '赤岩谷的岩鹰窝。', 'Eagle nests in 赤岩谷.'],
-  ['fd_segg', '熔蜥蛋', 'Magma lizard egg', 3, '#ff7a3a', 'egg', 10, '摸上去烫手的橙红色蛋，里面像有一小团火。', 'Hot to hold, orange-red, a tiny flame inside.', '熔火原的熔蜥巢。', 'Magma lizard burrows in 熔火原.'],
-  ['fd_kegg', '乌鸦蛋', 'Crow egg', 2, '#4a8aa0', 'egg', 6, '深青色的蛋，壳上有黑色的斑点。', 'A dark teal egg dotted with black.', '暗影原的乌鸦窝。', 'Crow nests in 暗影原.'],
-  ['fd_eegg', '烬羽蛋', 'Emberfeather egg', 4, '#ff8a3a', 'rare', 14, '烬羽雀下的蛋，壳里流动着暖橙色的光。真实世界里没有这种东西。', 'Laid by the emberfeather finch, warm orange light drifts inside. Nothing like it exists in the real world.', '余烬之心的烬羽雀巢。', 'Emberfeather nests in 余烬之心.'],
-  ['fd_efruit', '烬心果', 'Emberheart fruit', 4, '#ff5a3a', 'rare', 12, '长在焦黑树上的果子，里面一颗小火种在跳。一口下去先凉后烫。', 'Grows on a charred tree with a small flame beating inside. Cold first, then hot.', '余烬之心的烬心树。', 'Emberheart trees in 余烬之心.'],
-  ['fd_gcap', '辉光菇', 'Glowcap', 3, '#5ae0ff', 'rare', 8, '夜里会发出青蓝色光的蘑菇，吃了之后眼睛会发亮。', 'A mushroom that glows teal in the dark. Your eyes shine after eating it.', '余烬之心的辉光菇丛。', 'Glowcap patches in 余烬之心.'],
-  ['fd_srice', '星砂稻', 'Starsand rice', 3, '#ffd870', 'rare', 10, '稻穗里闪着金色的细砂，煮出来的粥会发光。', 'Golden grit sparkles in the ears. The porridge glows.', '余烬之心的星砂稻田。', 'Starsand paddies in 余烬之心.']
-];
-const FD_CAT = {};
-const FD_TXT = (zh, en) => T2(zh, en);
-for (const [k, zh, en, r, c, cat, food, dz, de, sz, se] of FDI) {
-  frostReg(k, { n: FD_TXT(zh, en), r, c, food, d: FD_TXT(dz, de), src: FD_TXT(sz, se) });
-  ITEMS[k].cat = 'food'; ITEMS[k].use = T2('可以直接吃，也是料理食材。', 'Eat it raw, or cook with it.'); FD_CAT[k] = cat;
-  SELL_PRICE[k] = r >= 4 ? 40 : r === 3 ? 18 : r === 2 ? 9 : r === 1 ? 4 : 2; }
-SELL_PRICE.fd_wmelon = 5; SELL_PRICE.fd_oegg = 14;
-const FD_NEWK = FDI.map(q => q[0]);
-
-/* category of ANY ingredient (old ones included) */
-function fdsCat(k) {
-  if (FD_CAT[k]) return FD_CAT[k];
-  if (['apple', 'berry'].includes(k)) return 'fruit';
-  if (['wheat', 'herb', 'pump', 'chili'].includes(k)) return 'veg';
-  if (k === 'mush') return 'fung';
-  if (['rmeat', 'rbm', 'meat', 'rboar', 'rrabbit'].includes(k) || /meat/.test(k)) return 'meat';
-  if (/^fi_|^fish/.test(k)) return 'fish';
-  return 'misc'; }
-
-/* ---------- dishes ---------- */
-/* key, zh, en, rarity, colour, model, need, food, heal, buff, description zh, description en, station */
-const FDD = [
-  ['dd_fegg', '煎蛋', 'Fried eggs', 1, '#ffe08a', 'plate', { fd_egg: 2 }, 24, 20, ['regen', 1.5, 180], '金边的煎蛋，蛋黄还颤着。', 'Crisp-edged, the yolk still wobbles.', 'stove'],
-  ['dd_esoup', '蛋花汤', 'Egg drop soup', 1, '#ffd870', 'bowl', { fd_egg: 1, herb: 1, fd_tomato: 1 }, 28, 30, ['regen', 2.2, 240], '番茄和蛋花在清汤里打着旋，喝完浑身舒坦。', 'Tomato and egg ribbons swirl in a clear broth.', 'stove'],
-  ['dd_epan', '鸡蛋饼', 'Egg pancake', 1, '#f0c870', 'plate', { fd_egg: 2, wheat: 2 }, 40, 20, ['hpPct', .08, 300], '薄薄的蛋饼，卷着吃扎实顶饿。', 'A thin egg pancake, rolled up and filling.', 'stove'],
-  ['dd_cake', '草莓蛋糕', 'Strawberry cake', 2, '#ff9ab0', 'pie', { fd_egg: 2, wheat: 2, fd_straw: 3 }, 36, 40, ['crit', .1, 360], '松软的蛋糕上堆满草莓，末日里最奢侈的一口。', 'Fluffy cake piled with strawberries. The biggest luxury left.', 'stove'],
-  ['dd_bpan', '香蕉煎饼', 'Banana pancakes', 1, '#ffe27a', 'plate', { fd_banana: 2, wheat: 1, fd_egg: 1 }, 34, 20, ['spd', .1, 300], '香蕉压成泥煎成饼，甜得脚下生风。', 'Mashed banana fried into cakes. Sweet enough to speed you up.', 'stove'],
-  ['dd_corn', '烤玉米', 'Grilled corn', 1, '#ffd23a', 'plate', { fd_corn: 2 }, 26, 10, ['regen', 1.2, 200], '烤出焦边的玉米，一口下去嘎吱响。', 'Charred at the edges, it crunches when you bite.', 'stove'],
-  ['dd_tsoup', '番茄浓汤', 'Tomato soup', 1, '#e0502a', 'bowl', { fd_tomato: 3, herb: 1 }, 30, 40, ['hpPct', .1, 300], '熬得浓浓的番茄汤，酸酸的很开胃。', 'Thick and tangy, it wakes the appetite.', 'stove'],
-  ['dd_potato', '烤土豆', 'Baked potato', 0, '#c8a070', 'plate', { fd_potato: 3 }, 34, 10, ['regen', 1, 180], '埋在炉火里烤熟的土豆，掰开冒着热气。', 'Baked in the embers, steam rises when you split it.', 'stove'],
-  ['dd_pine', '菠萝烤肉', 'Pineapple roast', 2, '#f0a040', 'plate', { fd_pine: 1, rmeat: 2 }, 46, 30, ['dmg', .1, 360], '菠萝的酸甜渗进肉里，吃完手上更有劲。', 'The pineapple sweetness soaks into the meat. Your hits land harder.', 'stove'],
-  ['dd_fruit', '水果拼盘', 'Fruit platter', 2, '#ff8a5a', 'plate', { apple: 1, fd_orange: 1, fd_wmelon: 1, fd_grape: 1 }, 28, 30, ['regen', 2.5, 300], '四种水果摆成一圈，颜色比末日里什么都鲜艳。', 'Four fruits in a ring. Brighter than anything else left.', 'stove'],
-  ['dd_oegg', '鸵鸟蛋大餐', 'Ostrich egg feast', 3, '#f6d890', 'plate', { fd_oegg: 1, fd_potato: 2, fd_tomato: 1 }, 70, 50, ['hpPct', .2, 420], '一个蛋煎出一整桌，吃完能扛很久。', 'One egg fills a whole table. You will last a long time.', 'stove'],
-  ['dd_teaegg', '茶叶蛋', 'Tea eggs', 1, '#8a6a4a', 'bowl', { fd_egg: 3, herb: 1 }, 26, 10, ['spd', .08, 240], '壳上裂着花纹，卤得入味。', 'Cracked shells marbled with tea.', 'stove'],
-  ['dr_oj', '鲜榨橙汁', 'Fresh orange juice', 1, '#ffa030', 'glass', { fd_orange: 3 }, 12, 20, ['spd', .1, 300], '现榨的橙汁，喝一口脑子都亮了。', 'Freshly squeezed. One sip clears the head.', 'drink'],
-  ['dr_lt', '柠檬茶', 'Lemon tea', 1, '#f2e070', 'glass', { fd_lemon: 2, herb: 1 }, 10, 10, ['crit', .08, 300], '酸酸的柠檬茶，喝完眼神更利。', 'Tart lemon tea sharpens the eyes.', 'drink'],
-  ['dr_cw', '椰子水', 'Coconut water', 1, '#e8f0d8', 'glass', { fd_coco: 1 }, 14, 25, ['regen', 2, 240], '清清甜甜的椰子水，天然的补给。', 'Clear, sweet, and naturally restorative.', 'drink'],
-  ['dr_wj', '西瓜汁', 'Watermelon juice', 1, '#ff6a7a', 'glass', { fd_wmelon: 2 }, 16, 20, ['spd', .12, 300], '冰凉的西瓜汁，跑起来像踩了风。', 'Cold watermelon juice. You run like the wind.', 'drink'],
-  ['dr_gj', '葡萄汁', 'Grape juice', 1, '#7a3a8a', 'glass', { fd_grape: 3 }, 10, 10, ['dmg', .08, 300], '深紫色的葡萄汁，浓得挂杯。', 'Deep purple and thick enough to cling to the glass.', 'drink'],
-  ['dr_pj', '石榴汁', 'Pomegranate juice', 2, '#c02a3a', 'glass', { fd_pgr: 3 }, 12, 10, ['hpPct', .1, 360], '红宝石一样的石榴汁，喝完觉得命硬了。', 'Ruby-red juice. You feel tougher afterward.', 'drink'],
-  ['dr_ds', '椰枣椰汁', 'Date coconut drink', 2, '#b07a48', 'glass', { fd_date: 3, fd_coco: 1 }, 20, 30, ['regen', 2.2, 300], '椰枣的甜味融在椰汁里，沙漠里最好的一杯。', 'Date sweetness melted into coconut water. The best cup in the desert.', 'drink'],
-  ['dr_pe', '蜜桃冰茶', 'Peach iced tea', 2, '#ffb090', 'glass', { fd_peach: 2, ice: 1, herb: 1 }, 14, 10, ['crit', .1, 360], '冰镇的桃子茶，清甜带着一点草药香。', 'Cold peach tea with a hint of herbs.', 'drink'],
-  ['dd_xjelly', '烬心果冻', 'Emberheart jelly', 3, '#ff6a4a', 'bowl', { fd_efruit: 2 }, 36, 60, ['hpPct', .25, 480], '果冻里关着一小团火，晃一晃，光在里面跑。', 'A small flame is trapped inside. Shake it and the light runs.', 'stove'],
-  ['dd_xsoup', '辉光菇汤', 'Glowcap soup', 3, '#5ac8ff', 'bowl', { fd_gcap: 2, herb: 1 }, 40, 50, ['crit', .16, 480], '汤面浮着青蓝色的光，喝完眼睛能看穿夜色。', 'Teal light floats on top. Your eyes pierce the night.', 'stove'],
-  ['dd_xporr', '星砂粥', 'Starsand porridge', 3, '#ffd870', 'bowl', { fd_srice: 3, fd_eegg: 1 }, 60, 40, ['dmg', .16, 480], '粥里的金砂一闪一闪，吃了浑身是劲。', 'Gold grit sparkles in the porridge. You feel full of strength.', 'stove'],
-  ['dd_xflan', '烬羽蛋羹', 'Emberfeather custard', 4, '#ffa050', 'bowl', { fd_eegg: 2, fd_gcap: 1 }, 55, 70, ['regen', 4, 420], '蒸得嫩嫩的蛋羹，里面的光慢慢流淌，伤口跟着愈合。', 'Steamed silky, with warm light flowing through it. Wounds close as you eat.', 'stove'],
-  ['dd_xfeast', '余烬盛宴', 'Ember feast', 4, '#ff8a2a', 'plate', { fd_efruit: 1, fd_gcap: 1, fd_srice: 2, fd_eegg: 1 }, 90, 100, ['hpPct', .3, 600], '余烬之心的四样奇珍摆成一桌，吃完觉得自己也成了火种。', 'Four wonders of the Ember Core on one table. You feel like a spark yourself.', 'stove']
-];
-const FD_DK = FDD.map(q => q[0]);
-for (const [k, zh, en, r, c, kind, need, food, heal, buff, dz, de, st] of FDD) {
-  frostReg(k, { n: FD_TXT(zh, en), r, c, d: FD_TXT(dz, de), food, heal, buff, kind });
-  const R = { k, need, food, heal, buff, st }; R.e = cksE(food, heal, buff); RECIPES.push(R); REC_BY[k] = R;
-  ITEMS[k].use = R.e + '。' + T2('在背包里点「食用」。', 'Tap "Eat" in the bag.'); FD_CAT[k] = 'dish';
-  const nm = k => FOODS[k] ? FOODS[k].n : k, s = R.st === 'drink' ? CKS.nm.drink : CKS.nm.stove;
-  const t = T2('在', 'At the ') + s + T2('里烹饪：', ': cook ') + Object.keys(need).map(q => nm(q) + '×' + need[q]).join(' + ');
-  FOODS[k].src = t; ITEMS[k].src = t; }
-/* old recipes use a few new names: nothing to change */
-
-/* ---------- shapes shared by item icons and plants ---------- */
-const FDG = {};
-const fdM = (c, em) => _L(c, em);
-function fdSph(par, c, sx, sy, sz, x, y, z, em) {
-  const g = FDG.s || (FDG.s = new THREE.IcosahedronGeometry(1, 1)), m = new THREE.Mesh(g, fdM(c, em)); m.scale.set(sx, sy, sz); m.position.set(x, y, z); par.add(m); return m; }
-function fdCone(par, c, r, h, x, y, z, rx, rz, seg, em) { const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, seg || 6), fdM(c, em)); m.position.set(x, y, z); m.rotation.set(rx || 0, 0, rz || 0); par.add(m); return m; }
-function fdBox(par, c, w, h, d, x, y, z, rx, ry, rz) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), fdM(c)); m.position.set(x, y, z); m.rotation.set(rx || 0, ry || 0, rz || 0); par.add(m); return m; }
-function fdLeaf(par, x, y, z, ry, s, c) { return fdBox(par, c || 0x4f9a3a, .5 * s, .03, .22 * s, x, y, z, 0, ry, .25); }
-function fdStripeTex() {
-  if (FDG.st !== undefined) return FDG.st; FDG.st = null;
-  try { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 32; const x = cv.getContext('2d'); x.fillStyle = '#2c7a3a'; x.fillRect(0, 0, 64, 32);
-    x.fillStyle = '#5ab45a'; for (let i = 0; i < 8; i++) { x.beginPath(); x.moveTo(i * 8 + 1, 0); x.lineTo(i * 8 + 6, 0); x.lineTo(i * 8 + 5, 32); x.lineTo(i * 8 + 2, 32); x.fill(); }
-    FDG.st = new THREE.CanvasTexture(cv); } catch (e) { FDG.st = null; } return FDG.st; }
-/* every fruit / egg / fantasy item as a small model about 1 unit wide, centred on its middle */
-const FDF = {
-  fd_orange(g) { fdSph(g, 0xff9a2a, .5, .47, .5, 0, 0, 0); fdBox(g, 0x3f7a2a, .16, .03, .09, 0, .46, 0, 0, .5, .2); fdSph(g, 0xe07a1a, .06, .03, .06, 0, .46, 0); },
-  fd_lemon(g) { fdSph(g, 0xf2e04a, .62, .46, .46, 0, 0, 0); fdCone(g, 0xe8d03a, .08, .14, .6, 0, 0, 0, -1.57, 6); fdCone(g, 0xe8d03a, .08, .14, -.6, 0, 0, 0, 1.57, 6); },
-  fd_peach(g) { fdSph(g, 0xffa890, .5, .47, .5, 0, 0, 0); fdSph(g, 0xff7a6a, .3, .34, .3, .12, -.02, .2); fdBox(g, 0x3f7a2a, .2, .03, .1, 0, .46, 0, 0, .5, .3); },
-  fd_banana(g) { for (let i = 0; i < 3; i++) { const m = fdSph(g, 0xffe040, .13, .6, .13, (i - 1) * .2, 0, 0); m.rotation.z = (i - 1) * .22; m.rotation.x = .12 * (i - 1); fdSph(g, 0x5a4a20, .06, .06, .06, (i - 1) * .2 - (i - 1) * .1, -.58, 0); } fdSph(g, 0x6a5a2a, .08, .12, .08, 0, .6, 0); },
-  fd_pear(g) { fdSph(g, 0xc8d86a, .46, .42, .46, 0, -.12, 0); fdSph(g, 0xc0d060, .27, .32, .27, 0, .22, 0); fdBox(g, 0x5a4020, .04, .2, .04, 0, .5, 0); },
-  fd_grape(g) { const R = (i, n) => { const a = i * 2.4, r = .28 * (1 - n / 10); return [Math.cos(a) * r, .38 - n * .09, Math.sin(a) * r]; };
-    for (let i = 0; i < 10; i++) { const p = R(i, i); fdSph(g, i % 3 ? 0x7a3a9a : 0x8a4aaa, .17, .17, .17, p[0], p[1], p[2]); } fdBox(g, 0x5a4020, .04, .24, .04, 0, .58, 0); fdLeaf(g, .12, .62, 0, .3, 1, 0x3f8a3a); },
-  fd_date(g) { for (const [x, z, r] of [[-.2, 0, .1], [.18, .06, -.15], [0, -.18, .2]]) { const m = fdSph(g, 0x8a4a22, .17, .34, .17, x, 0, z); m.rotation.z = r; fdSph(g, 0x5a3418, .06, .04, .06, x, .3, z); } },
-  fd_dfruit(g) { fdSph(g, 0xff3a8a, .5, .6, .5, 0, 0, 0); for (let i = 0; i < 9; i++) { const a = i * 2.3, y = -.32 + i * .08; fdCone(g, 0x7ad04a, .06, .24, Math.cos(a) * .46, y, Math.sin(a) * .46, Math.sin(a) * 1.0, -Math.cos(a) * 1.0, 4); } fdCone(g, 0x7ad04a, .07, .3, 0, .58, 0, 0, 0, 4); },
-  fd_wmelon(g) { const m = new THREE.Mesh(new THREE.SphereGeometry(.56, 14, 10), new THREE.MeshLambertMaterial({ color: fdStripeTex() ? 0xffffff : 0x3f9a4a, map: fdStripeTex() })); m.scale.set(1.12, .92, .96); g.add(m); fdBox(g, 0x5a4a20, .06, .1, .06, 0, .52, 0); },
-  fd_pine(g) { fdSph(g, 0xf0c030, .38, .5, .38, 0, -.1, 0); for (let i = 0; i < 12; i++) { const a = i * 2.4, y = -.42 + (i % 4) * .22; fdBox(g, 0xc8901a, .1, .1, .05, Math.cos(a) * .35, y, Math.sin(a) * .35, 0, -a, .6); }
-    for (let i = 0; i < 7; i++) { const a = i * .9; fdCone(g, 0x3f9a3a, .07, .5, Math.cos(a) * .12, .66, Math.sin(a) * .12, Math.sin(a) * .5, -Math.cos(a) * .5, 4); } },
-  fd_straw(g) { fdCone(g, 0xe02a3a, .34, .6, 0, -.05, 0, Math.PI, 0, 8); fdSph(g, 0xe83a46, .3, .22, .3, 0, .2, 0); for (let i = 0; i < 8; i++) { const a = i * 2.4, y = -.2 + (i % 3) * .14; fdSph(g, 0xffe890, .025, .035, .025, Math.cos(a) * .28, y, Math.sin(a) * .28); }
-    for (let i = 0; i < 5; i++) fdBox(g, 0x3f9a3a, .22, .03, .09, Math.cos(i * 1.26) * .12, .36, Math.sin(i * 1.26) * .12, 0, -i * 1.26, .35); },
-  fd_coco(g) { fdSph(g, 0x7a5a38, .56, .6, .56, 0, 0, 0); for (const [x, y] of [[-.1, .28], [.12, .3], [0, .22]]) fdSph(g, 0x3a2a1a, .06, .06, .06, x, y, .5); },
-  fd_pgr(g) { fdSph(g, 0xc82a3a, .52, .5, .52, 0, 0, 0); for (let i = 0; i < 5; i++) { const a = i * 1.26; fdCone(g, 0xa81e2a, .09, .18, Math.cos(a) * .12, .5, Math.sin(a) * .12, Math.sin(a) * .5, -Math.cos(a) * .5, 4); } },
-  fd_corn(g) { const c = fdSph(g, 0xf2d03a, .2, .62, .2, 0, 0, 0); for (let i = 0; i < 12; i++) fdSph(g, 0xffe45a, .05, .05, .04, Math.cos(i * 2.1) * .17, -.4 + (i % 6) * .15, Math.sin(i * 2.1) * .16);
-    for (let i = 0; i < 4; i++) fdBox(g, 0x5aa83a, .12, .8, .03, Math.cos(i * 1.57) * .2, -.1, Math.sin(i * 1.57) * .2, Math.sin(i * 1.57) * .2, i * 1.57, Math.cos(i * 1.57) * -.2); },
-  fd_tomato(g) { fdSph(g, 0xe0381e, .52, .44, .5, 0, 0, 0); for (let i = 0; i < 5; i++) fdBox(g, 0x3f8a2a, .2, .03, .07, Math.cos(i * 1.26) * .1, .42, Math.sin(i * 1.26) * .1, 0, -i * 1.26, .3); },
-  fd_potato(g) { fdSph(g, 0xb89260, .52, .38, .38, 0, 0, 0); fdSph(g, 0xa88250, .3, .26, .3, .22, .08, .15); fdSph(g, 0xa88250, .26, .22, .26, -.24, -.04, -.12); for (const [x, y, z] of [[.1, .3, .15], [-.2, .2, -.2], [.3, -.1, .2]]) fdSph(g, 0x6a4a28, .03, .03, .03, x, y, z); }
-};
-/* eggs: [base colour, spot colour or 0, size, glow] */
-const FDE = { fd_egg: [0xf4ead6, 0, .72], fd_gegg: [0xb8c8a8, 0x6a5a3a, .7], fd_begg: [0x8ac8c0, 0x3a6a70, .55], fd_oegg: [0xf0e2b8, 0, 1.1], fd_cegg: [0xe8e4d8, 0, .8], fd_wegg: [0xffffff, 0xb8d0e8, .72], fd_hegg: [0xd8b890, 0x7a5a3a, .78], fd_segg: [0xff7a3a, 0x8a2a10, .72, 0xff5a1a], fd_kegg: [0x4a8aa0, 0x1a2a30, .66], fd_eegg: [0xff8a3a, 0xffe0a0, .78, 0xff7a2a] };
-function fdEggOne(k, s) { const E = FDE[k], g = new THREE.Group(); const r = E[2] * (s || 1) * .55;
-  fdSph(g, E[0], r * .82, r * 1.1, r * .82, 0, 0, 0, E[3]);
-  if (E[1]) for (let i = 0; i < 7; i++) { const a = i * 2.4, y = (i % 4 - 1.5) * r * .4, rr = Math.sqrt(Math.max(0, 1 - (y / (r * 1.1)) * (y / (r * 1.1)))) * r * .82; fdSph(g, E[1], r * .1, r * .08, r * .1, Math.cos(a) * rr, y, Math.sin(a) * rr, E[3]); }
-  return g; }
-for (const k in FDE) FDF[k] = g => { const e = fdEggOne(k, 1); g.add(e); if (k === 'fd_oegg' || FDE[k][3]) { /* glow */ } if (FDE[k][3]) { try { f3Glow(g, 'rgba(255,170,80,.7)', 0, 0, .1, 1.4); } catch (e) { } } };
-Object.assign(FDF, {
-  fd_efruit(g) { fdSph(g, 0xff4a2a, .5, .5, .5, 0, 0, 0, 0xff3a1a); fdSph(g, 0xffa040, .26, .26, .26, 0, 0, 0, 0xffa040); for (let i = 0; i < 3; i++) fdCone(g, 0xff8a2a, .1, .4, Math.cos(i * 2.1) * .08, .55, Math.sin(i * 2.1) * .08, Math.sin(i * 2.1) * .3, -Math.cos(i * 2.1) * .3, 5, 0xff6a1a);
-    for (let i = 0; i < 6; i++) fdBox(g, 0x2a1418, .05, .5, .03, Math.cos(i * 1.05) * .5, 0, Math.sin(i * 1.05) * .5, 0, -i * 1.05, 0); try { f3Glow(g, 'rgba(255,110,50,.75)', 0, 0, .1, 1.7); } catch (e) { } },
-  fd_gcap(g) { for (const [x, z, h, r] of [[-.2, 0, .6, .26], [.2, .06, .8, .3], [0, -.2, .45, .2]]) { fdBox(g, 0xd8f0f0, .09, h, .09, x, -.5 + h / 2, z); const c = fdSph(g, 0x2ad0f0, r, r * .55, r, x, -.5 + h, z, 0x1aa8d0); for (let i = 0; i < 4; i++) fdSph(g, 0xd8ffff, .035, .02, .035, x + Math.cos(i * 1.6) * r * .6, -.5 + h + r * .45, z + Math.sin(i * 1.6) * r * .6, 0xaaf0ff); }
-    try { f3Glow(g, 'rgba(90,220,255,.7)', 0, .1, .1, 1.6); } catch (e) { } },
-  fd_srice(g) { for (let i = 0; i < 7; i++) { const a = i * .9, lx = Math.cos(a) * .12; fdBox(g, 0xd8c080, .03, 1.0, .03, lx, 0, Math.sin(a) * .12, Math.sin(a) * .18, 0, -Math.cos(a) * .18); for (let j = 0; j < 4; j++) fdSph(g, j % 2 ? 0xffd870 : 0xfff0b0, .05, .1, .05, lx + Math.cos(a) * j * .035, .35 + j * .1, Math.sin(a) * .12 + Math.sin(a) * j * .035, 0xffc840); }
-    try { f3Glow(g, 'rgba(255,215,110,.7)', 0, .3, .1, 1.5); } catch (e) { } }
-});
-/* dishes: reuse the glass / mug / pie / bowl shapes of the cooking stations */
-(() => { try {
-  const CY = (g, rt, rb, h, m, x, y, z, n) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, n || 12), m); o.position.set(x, y, z); g.add(o); return o; };
-  const T = (c, a) => new THREE.MeshLambertMaterial({ color: c, transparent: true, opacity: a || .85, flatShading: true });
-  const dish = (kind, c) => g => { const col = _L(new THREE.Color(c).getHex());
-    if (kind === 'glass') { CY(g, .26, .2, .62, T(0xd8f0ff, .35), 0, 0, 0); CY(g, .23, .18, .46, col, 0, -.06, 0); fdBox(g, 0xf0f0f0, .04, .6, .04, .1, .35, 0, 0, 0, -.2); }
-    else if (kind === 'pie') { CY(g, .5, .44, .2, _L(0xf2efe8), 0, 0, 0, 16); CY(g, .44, .44, .24, _L(0xe8c88a), 0, .14, 0, 14); CY(g, .4, .4, .04, col, 0, .27, 0, 14); for (let i = 0; i < 5; i++) fdSph(g, 0xe02a3a, .07, .07, .07, Math.cos(i * 1.26) * .25, .32, Math.sin(i * 1.26) * .25); }
-    else if (kind === 'bowl') { CY(g, .5, .3, .36, _L(0xf2efe8), 0, 0, 0, 16); CY(g, .44, .44, .03, col, 0, .17, 0, 16); }
-    else { CY(g, .56, .5, .1, _L(0xf2efe8), 0, -.1, 0, 18); fdSph(g, new THREE.Color(c).getHex(), .36, .14, .3, 0, .02, 0); fdSph(g, 0xffe27a, .14, .08, .14, .06, .12, 0); } };
-  for (const q of FDD) FDF[q[0]] = dish(q[5], q[4]);
-} catch (e) { } })();
-Object.assign(IMODEL, FDF); if (typeof IMODEL2 !== 'undefined') Object.assign(IMODEL2, FDF);
-(() => { try {
-  const cv = document.createElement('canvas'); const R = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true, preserveDrawingBuffer: true });
-  R.setPixelRatio(1); if (R.setClearColor) R.setClearColor(0x000000, 0);
-  const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xffd8c0, 0x3a2a48, 1.0));
-  const key = new THREE.DirectionalLight(0xffb888, 1.05); key.position.set(-2, 3, 3); sc.add(key); const fill = new THREE.DirectionalLight(0x9aa0e0, .45); fill.position.set(3, 1, -1); sc.add(fill);
-  const cam = new THREE.PerspectiveCamera(28, 1, .1, 100); R.setSize(128, 128, false);
-  for (const k in FDF) { const obj = buildItem(k), holder = new THREE.Group(); holder.add(obj); sc.add(holder); holder.rotation.set(.45, -.55, 0); holder.updateMatrixWorld(true);
-    const bb = new THREE.Box3().setFromObject(holder), ctr = new THREE.Vector3(), size = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(size); holder.position.sub(ctr);
-    const tf = Math.tan(cam.fov * Math.PI / 360), rad = Math.max(size.x, size.y) * .5 * 1.12, dist = rad / tf + size.z * .5;
-    cam.position.set(0, 0, dist); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix(); R.render(sc, cam); ICON_URL[k] = R.domElement.toDataURL('image/png'); sc.remove(holder); }
-  try { R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); } catch (e) { }
-} catch (e) { } })();
-
-/* ---------- collections (活动 → 图鉴) ---------- */
-{ const nm = k => (FOODS[k] || { n: k }).n, ks = a => a.map(k => ['f:' + k, nm(k)]);
-  const fruit = ['apple', 'berry'].concat(FDI.filter(q => q[5] === 'fruit').map(q => q[0])), eggs = FDI.filter(q => q[0] !== 'fd_eegg' && q[5] === 'egg').map(q => q[0]).concat(['fd_eegg']);
-  COL.push({ n: T2('水果图鉴', 'Fruit book'), ks: ks(fruit), rw: { coin: 400, estone: 3 } });
-  COL.push({ n: T2('蛋类图鉴', 'Egg book'), ks: ks(eggs), rw: { coin: 600, estone: 4, heart: 1 } });
-  COL.push({ n: T2('田园料理', 'Home cooking'), ks: ks(FDD.filter(q => q[12] === 'stove' && !/^dd_x/.test(q[0])).map(q => q[0])), rw: { coin: 500, estone: 3 } });
-  COL.push({ n: T2('饮品图鉴', 'Drinks book'), ks: ks(FDD.filter(q => q[12] === 'drink').map(q => q[0]).concat(['hcoa', 'icoa', 'cof1', 'cof2', 'cof3', 'cof4'])), rw: { coin: 500, estone: 3 } });
-  COL.push({ n: T2('奇珍食材', 'Rare ingredients'), ks: ks(['fd_efruit', 'fd_gcap', 'fd_srice', 'fd_eegg', 'dd_xjelly', 'dd_xsoup', 'dd_xporr', 'dd_xflan', 'dd_xfeast']), rw: { heart: 2, crystal: 2, estone: 6 } }); }
-
-/* ---------- 食材 strip in the cooking window: grouped by category ---------- */
-(() => { const st = document.createElement('style'); st.textContent = '.ck2cg{flex-basis:100%;font-size:11px;font-weight:900;color:#ffd27a;opacity:.85;margin:4px 0 -1px;letter-spacing:.5px}.ck2cg:first-child{margin-top:0}'; try { document.head.appendChild(st); } catch (e) { } })();
-/* ============ 食物系统 2.0 · 植物 (owner 13 Dec) ============
-   - 13 fruit plants spread over the lands (PLANT_B), 10 egg nests (one per land) + the island hen house
-   - land 10: 烬心树 / 辉光菇丛 / 星砂稻田 / 烬羽雀巢 (unreal ingredients)
-   - better apple tree + berry bush (every apple tree in the game, the island orchard too)
-   - the island orchard gets orange / lemon / peach / pear / banana / coconut trees, a strawberry patch, a watermelon patch and a hen house
-   - farm plots: 西瓜 草莓 玉米 番茄 土豆 */
-/* organic puff: a low-poly blob whose points are pushed in and out (same point = same push, so no cracks) */
-function fdPuff(par, r, c, x, y, z, sy, seed) {
-  const g = new THREE.IcosahedronGeometry(r, 1), p = g.attributes && g.attributes.position;
-  if (p) { for (let i = 0; i < p.count; i++) { const px = p.getX(i), py = p.getY(i), pz = p.getZ(i), d = 1 + .13 * Math.sin(px * 5.1 / r + seed) * Math.cos(pz * 4.3 / r + py * 3.1 / r + seed * 2); p.setXYZ(i, px * d, py * d, pz * d); } g.computeVertexNormals(); }
-  const m = new THREE.Mesh(g, _L(c)); m.position.set(x, y, z); if (sy) m.scale.y = sy; par.add(m); return m; }
-/* round fruit trees: key → look */
-const FPT = {
-  apple:     { tc: 0x6a4a30, th: 2.2, cc: [0x4f8a3a, 0x5f9a44, 0x72ac4c], cr: 1.0, cy: 2.9, w: 1.1, np: 8, fc: 0xd8302a, fs: .2, fsh: [1, .92, 1], nf: 12 },
-  p_orange:  { tc: 0x5a3e2a, th: 1.9, cc: [0x2e7a2e, 0x3a8a38, 0x468f40], cr: .95, cy: 2.6, w: 1.0, np: 8, fc: 0xff9a2a, fs: .2, fsh: [1, .95, 1], nf: 11 },
-  p_lemon:   { tc: 0x6a5a3a, th: 1.8, cc: [0x5a9a3a, 0x6aaa44, 0x78b24c], cr: .85, cy: 2.4, w: .95, np: 7, fc: 0xf2e04a, fs: .17, fsh: [1.3, .95, 1], nf: 12 },
-  p_peach:   { tc: 0x5a3a2a, th: 2.0, cc: [0x5a9a44, 0x6aa84c, 0xf6a8b8], cr: .95, cy: 2.7, w: 1.1, np: 8, fc: 0xffa890, fs: .2, fsh: [1, .95, 1], nf: 10 },
-  p_pear:    { tc: 0x5a4430, th: 2.6, cc: [0x4a8a3a, 0x5a9a44, 0x6aa84c], cr: .85, cy: 3.4, w: .8, np: 8, fc: 0xc8d86a, fs: .19, fsh: [.85, 1.15, .85], nf: 10, tall: 1 },
-  p_pgr:     { tc: 0x5a3a2a, th: 1.5, cc: [0x3a8a3a, 0x4a9a44, 0x5aa84c], cr: .8, cy: 2.0, w: .9, np: 6, fc: 0xc82a3a, fs: .17, fsh: [1, .95, 1], nf: 9 },
-  p_efruit:  { tc: 0x241418, th: 2.4, cc: [0x5a1a3a, 0x7a2a4a, 0x4a1230], cr: 1.0, cy: 3.1, w: 1.1, np: 7, fc: 0xff5a2a, fs: .21, fsh: [1, 1, 1], nf: 9, em: 0xff4a1a, crack: 1 }
-};
-const FD_TREEK = new Set(Object.keys(FPT).concat(['p_coco', 'p_date', 'p_banana', 'p_dfruit']));
-function fdTree(g, fr, o) {
-  const tc = o.tc, th = o.th;
-  _cy(.34, .46, .3, 8, tc, 0, .15, 0, g); _cy(.2, .32, th, 8, tc, 0, th / 2, 0, g);
-  _cy(.07, .13, 1.2, 6, tc, .5, th * .9, 0, g, 0, 0, -.8); _cy(.07, .13, 1.1, 6, tc, -.45, th * .85, .15, g, 0, 0, .75);
-  if (o.crack) for (let i = 0; i < 4; i++) { const m = fdBox(g, 0xff6a1a, .05, .5, .03, Math.cos(i * 1.6) * .27, .6 + (i % 2) * .6, Math.sin(i * 1.6) * .27, 0, -i * 1.6, 0); m.material = new THREE.MeshBasicMaterial({ color: 0xff6a1a }); }
-  for (let i = 0; i < o.np; i++) {
-    const a = i * 2.4, rr = i ? o.w * (.55 + .45 * ((i * 5) % 3) / 2) : 0, y = o.tall ? o.cy - .9 + i * .38 : o.cy - .15 + (i % 3) * .3 - (i ? .1 : 0), r = o.cr * (.78 + .22 * ((i * 7) % 3) / 2) * (o.tall ? 1 - i * .04 : 1);
-    fdPuff(g, r, o.cc[i % o.cc.length], Math.cos(a) * rr * (o.tall ? .35 : 1), y, Math.sin(a) * rr * (o.tall ? .35 : 1), .86, i * 1.7 + o.th); }
-  const sh = o.fsh;
-  for (let j = 0; j < o.nf; j++) { const a = j * 2.4 + .7, rad = o.w * (.7 + .3 * ((j * 5) % 3) / 2) + .25 * (o.tall ? -.5 : 1), y = o.cy - (o.tall ? 1.1 - (j % 5) * .45 : .72 - (j % 4) * .33);
-    fdSph(fr, o.fc, o.fs * sh[0], o.fs * sh[1], o.fs * sh[2], Math.cos(a) * rad * (o.tall ? .55 : .9), y, Math.sin(a) * rad * (o.tall ? .55 : .9), o.em); }
-  if (o.em) for (let j = 0; j < 3; j++) { const a = j * 2.1; try { f3Glow(fr, 'rgba(255,110,50,.7)', Math.cos(a) * o.w * .8, o.cy - .5, Math.sin(a) * o.w * .8, 1.3); } catch (e) { } }
-}
-function fdPalm(g, fr, o) {
-  let x = 0, y = 0;
-  for (let i = 0; i < 6; i++) { const r = .26 - i * .018; _cy(r * .9, r, .74, 7, o.tc, x, y + .37, 0, g, 0, 0, -o.lean * .5); x += o.lean * .13 * (i + 1) * .5; y += .72; }
-  for (let i = 0; i < 8; i++) { const a = i * .785, pv = new THREE.Group(); pv.position.set(x, y, 0); pv.rotation.y = a; g.add(pv);
-    fdBox(pv, o.lc, 1.9, .04, .5, .95, -.05, 0, 0, 0, -.5 - (i % 2) * .25); fdBox(pv, 0x6a8a3a, .9, .03, .3, 1.7, -.5 - (i % 2) * .2, 0, 0, 0, -.9); }
-  return [x, y]; }
-/* ---------- plant models ---------- */
-const FD_MESH = {
-  apple: (g, fr) => fdTree(g, fr, FPT.apple), p_orange: (g, fr) => fdTree(g, fr, FPT.p_orange), p_lemon: (g, fr) => fdTree(g, fr, FPT.p_lemon),
-  p_peach: (g, fr) => fdTree(g, fr, FPT.p_peach), p_pear: (g, fr) => fdTree(g, fr, FPT.p_pear), p_pgr: (g, fr) => fdTree(g, fr, FPT.p_pgr), p_efruit: (g, fr) => fdTree(g, fr, FPT.p_efruit),
-  berry(g, fr) {
-    [[0, .5, 0, .66], [.5, .4, .2, .5], [-.44, .42, -.15, .55], [.1, .75, -.3, .46], [-.1, .45, .45, .42]].forEach((p, i) => fdPuff(g, p[3], [0x3a6a32, 0x477a38, 0x3a6a32][i % 3], p[0], p[1], p[2], .9, i));
-    for (let i = 0; i < 16; i++) { const a = i * 2.4, r = .5 + (i % 3) * .14, y = .3 + (i % 5) * .13; fdSph(fr, i % 2 ? 0x6a2a8a : 0x8a3aaa, .09, .09, .09, Math.cos(a) * r, y, Math.sin(a) * r); fdSph(fr, 0xc8a0e0, .025, .025, .025, Math.cos(a) * r + .03, y + .05, Math.sin(a) * r + .03); } },
-  p_coco(g, fr) { const t = fdPalm(g, fr, { tc: 0x8a6a48, lc: 0x3f8a3a, lean: .55 }); for (let i = 0; i < 5; i++) { const a = i * 1.26; fdSph(fr, 0x7a5a38, .24, .26, .24, t[0] + Math.cos(a) * .26, t[1] - .25, Math.sin(a) * .26); } },
-  p_date(g, fr) { const t = fdPalm(g, fr, { tc: 0x9a7a4a, lc: 0x6a9a3a, lean: .25 }); for (let i = 0; i < 12; i++) { const a = i * 1.9, r = .25 + (i % 3) * .1; fdSph(fr, 0xa85a26, .11, .2, .11, t[0] + Math.cos(a) * r, t[1] - .35 - (i % 3) * .12, Math.sin(a) * r); } },
-  p_banana(g, fr) {
-    _cy(.2, .3, 2.0, 8, 0x8ab85a, 0, 1, 0, g); _cy(.25, .32, .2, 8, 0x6a8a3a, 0, .1, 0, g);
-    for (let i = 0; i < 8; i++) { const pv = new THREE.Group(); pv.position.set(0, 2.0, 0); pv.rotation.y = i * .785 + .2; g.add(pv); fdBox(pv, 0x4a9a3a, 1.7, .04, .62, .85, -.1 - (i % 3) * .06, 0, 0, 0, -.45 - (i % 2) * .3); fdBox(pv, 0x7ab84a, 1.5, .02, .05, .85, -.08 - (i % 3) * .06, 0, 0, 0, -.45 - (i % 2) * .3); }
-    for (let r = 0; r < 3; r++) for (let i = 0; i < 4; i++) { const a = i * 1.57 + r * .5; fdSph(fr, 0xffe040, .08, .27, .08, .55 + Math.cos(a) * .17, 1.75 - r * .3, Math.sin(a) * .17); }
-    fdSph(fr, 0x7a2a5a, .14, .26, .14, .55, 1.0, 0); _cy(.03, .03, .9, 5, 0x6a8a3a, .5, 1.75, 0, fr); },
-  p_dfruit(g, fr) {
-    _cy(.26, .3, 1.8, 6, 0x4a9a5a, 0, .9, 0, g); _cy(.19, .21, 1.0, 6, 0x4a9a5a, .55, 1.2, 0, g, 0, 0, -1.0); _cy(.16, .17, .9, 6, 0x4a9a5a, .9, 1.7, 0, g); _cy(.19, .21, .9, 6, 0x4a9a5a, -.5, 1.1, 0, g, 0, 0, 1.0); _cy(.16, .17, .8, 6, 0x4a9a5a, -.85, 1.5, 0, g);
-    for (const [x, y, z] of [[.9, 2.2, .1], [-.85, 2.0, 0], [.05, 1.9, .2], [.55, 1.6, .22]]) { fdSph(fr, 0xff3a8a, .2, .27, .2, x, y, z); fdCone(fr, 0x7ad04a, .06, .2, x - .14, y + .08, z, 0, .9, 4); fdCone(fr, 0x7ad04a, .06, .2, x + .14, y + .08, z, 0, -.9, 4); fdCone(fr, 0x7ad04a, .06, .22, x, y + .28, z, 0, 0, 4); } },
-  p_wmelon(g, fr) {
-    for (let i = 0; i < 8; i++) { const a = i * .785 + .2, r = .8 + (i % 3) * .25; fdBox(g, 0x3f8a3a, .6, .03, .38, Math.cos(a) * r, .12 + (i % 2) * .03, Math.sin(a) * r, 0, -a, .08); fdBox(g, 0x5a9a3a, r, .03, .04, Math.cos(a) * r / 2, .08, Math.sin(a) * r / 2, 0, -a, 0); }
-    const tx = fdStripeTex();
-    for (const [x, z, s] of [[.25, .15, .55], [-.45, -.3, .46], [.2, -.62, .42]]) { const m = new THREE.Mesh(new THREE.SphereGeometry(s, 12, 8), new THREE.MeshLambertMaterial({ color: tx ? 0xffffff : 0x3f9a4a, map: tx })); m.scale.set(1.15, .9, .98); m.position.set(x, s * .8, z); m.rotation.y = x * 5; fr.add(m); } },
-  p_pine(g, fr) {
-    for (let i = 0; i < 12; i++) { const a = i * .52, tip = i % 2 ? .55 : .7; fdCone(g, 0x4a9a3a, .08, 1.0, Math.cos(a) * tip * .5, .45, Math.sin(a) * tip * .5, Math.sin(a) * .9, -Math.cos(a) * .9, 4); }
-    fdSph(fr, 0xf0c030, .3, .42, .3, 0, .95, 0); for (let i = 0; i < 10; i++) { const a = i * 2.4, y = .65 + (i % 4) * .18; fdBox(fr, 0xc8901a, .1, .08, .06, Math.cos(a) * .27, y, Math.sin(a) * .27, 0, -a, .5); }
-    for (let i = 0; i < 6; i++) fdCone(fr, 0x3f9a3a, .06, .4, Math.cos(i * 1.05) * .08, 1.5, Math.sin(i * 1.05) * .08, Math.sin(i * 1.05) * .5, -Math.cos(i * 1.05) * .5, 4); },
-  p_straw(g, fr) {
-    for (let i = 0; i < 8; i++) { const a = i * .785; fdBox(g, 0x3f9a3a, .5, .03, .26, Math.cos(a) * .35, .22 + (i % 2) * .05, Math.sin(a) * .35, 0, -a, .3); }
-    for (let i = 0; i < 9; i++) { const a = i * 2.4, r = .3 + (i % 3) * .12; fdCone(fr, 0xe02a3a, .08, .2, Math.cos(a) * r, .15, Math.sin(a) * r, Math.PI, 0, 7); fdSph(fr, 0xffffff, .04, .025, .04, Math.cos(a + 1) * (r + .25), .08, Math.sin(a + 1) * (r + .25)); } },
-  p_grape(g, fr) {
-    for (const x of [-1, 1]) _cy(.09, .1, 2.0, 6, 0x6a4a30, x * 1.0, 1, 0, g); fdBox(g, 0x6a4a30, 2.3, .1, .14, 0, 2.02, 0); fdBox(g, 0x6a4a30, 2.3, .06, .08, 0, 1.4, 0);
-    for (let i = 0; i < 5; i++) fdPuff(g, .5, i % 2 ? 0x3f8a3a : 0x4f9a44, -.9 + i * .45, 2.1, (i % 2) * .1, .5, i);
-    for (let i = 0; i < 6; i++) { const x = -.85 + i * .34; fdSph(fr, 0x7a3a9a, .13, .17, .13, x, 1.75, .04); fdSph(fr, 0x8a4aaa, .1, .13, .1, x, 1.55, .04 + (i % 2) * .05); fdSph(fr, 0x7a3a9a, .07, .09, .07, x, 1.4, .03); } },
-  p_gcap(g, fr) {
-    fdSph(g, 0x1a2a2e, 1.1, .05, 1.0, 0, .02, 0);
-    for (const [x, z, h, r] of [[0, 0, .7, .34], [.55, .25, .5, .26], [-.5, .3, .6, .3], [.15, -.55, .45, .22], [-.3, -.4, .35, .18]]) { fdBox(fr, 0xd8f0f0, .1, h, .1, x, h / 2, z); fdSph(fr, 0x2ad0f0, r, r * .55, r, x, h, z, 0x1aa8d0); fdSph(fr, 0xd8ffff, .05, .03, .05, x + r * .4, h + r * .45, z, 0xaaf0ff); }
-    try { f3Glow(fr, 'rgba(90,220,255,.7)', 0, .5, 0, 2.6); } catch (e) { } },
-  p_srice(g, fr) {
-    fdBox(g, 0x2a2a1e, 1.3, .04, 1.2, 0, .02, 0);
-    for (let i = 0; i < 16; i++) { const a = i * 2.4, r = .15 + (i % 4) * .17, x = Math.cos(a) * r, z = Math.sin(a) * r; fdBox(g, 0x7a9a4a, .04, 1.2, .04, x, .6, z, Math.sin(a) * .15, 0, -Math.cos(a) * .15);
-      for (let j = 0; j < 3; j++) fdSph(fr, j % 2 ? 0xffd870 : 0xfff0b0, .05, .09, .05, x + Math.cos(a) * j * .04, 1.15 + j * .1, z + Math.sin(a) * j * .04, 0xffc840); }
-    try { f3Glow(fr, 'rgba(255,215,110,.7)', 0, 1.1, 0, 2.2); } catch (e) { } },
-  coop(g, fr) {
-    box(1.8, 1.1, 1.4, mat(0x9a6a3a), 0, .75, 0, g); box(1.9, .06, 1.5, mat(0x7a4a28), 0, .22, 0, g);
-    for (const s of [-1, 1]) { const r = fdBox(g, 0xa83a2a, 1.1, .08, 1.9, s * .5, 1.42, 0, 0, 0, -s * .55); }
-    box(.5, .62, .06, mat(0x2a1a14), -.45, .55, .72, g); box(.7, .5, .04, mat(0xe8dcc0), .5, .8, .72, g); box(.45, .3, .06, mat(0x2a1a14), .5, .8, .74, g);
-    fdBox(g, 0x8a5a30, .46, .05, .9, -.45, .22, 1.1, .35, 0, 0);
-    for (let i = -2; i <= 2; i++) { _cy(.05, .05, .8, 5, 0x7a5a38, i * .55, .4, 1.9, g); } fdBox(g, 0x7a5a38, 2.4, .05, .05, 0, .7, 1.9); fdBox(g, 0x7a5a38, 2.4, .05, .05, 0, .38, 1.9);
-    for (const s of [-1, 1]) for (let k = 0; k < 2; k++) { _cy(.05, .05, .8, 5, 0x7a5a38, s * 1.4, .4, 1.9 - k * .7, g); } fdBox(g, 0x7a5a38, .05, .05, 1.4, -1.4, .7, 1.3); fdBox(g, 0x7a5a38, .05, .05, 1.4, 1.4, .7, 1.3);
-    box(.9, .06, .4, mat(0xc8a050), .5, .06, .6, g); g.userData.hens = [];
-    for (const [x, z, c, ry] of [[-.7, 1.3, 0xf2efe8, .4], [.3, 1.5, 0xb8662a, -.6], [.85, 1.1, 0xf2efe8, 1.8]]) {
-      const h = new THREE.Group(); h.position.set(x, .27, z); h.rotation.y = ry; g.add(h); fdSph(h, c, .2, .18, .27, 0, 0, 0); const hd = new THREE.Group(); hd.position.set(0, .2, .2); h.add(hd); fdSph(hd, c, .09, .1, .09, 0, 0, 0);
-      fdBox(hd, 0xe03030, .04, .06, .08, 0, .1, 0); fdCone(hd, 0xf0a020, .03, .09, 0, -.01, .1, Math.PI / 2, 0, 4); fdBox(h, c, .06, .16, .1, 0, .08, -.28, .5, 0, 0); g.userData.hens.push(hd); }
-    for (let i = 0; i < 4; i++) { const e = fdEggOne('fd_egg', .62); e.position.set(.25 + (i % 2) * .3, .2, .6 + (i > 1 ? .18 : 0)); fr.add(e); } }
-};
-/* nests: one per land, the egg item decides the colour */
-const FD_NEST = [['fd_gegg', '海鸥窝', 'Gull nest', 0xb8a070], ['fd_begg', '鸟窝', 'Bird nest', 0x7a5a38], ['fd_oegg', '鸵鸟窝', 'Ostrich nest', 0xc8a868], ['fd_cegg', '鳄鱼窝', 'Croc nest', 0x5a6a3a], ['fd_wegg', '雪鸮窝', 'Owl nest', 0xd8d8d0], ['fd_egg', '废弃鸡窝', 'Abandoned coop', 0xd8b858], ['fd_hegg', '岩鹰窝', 'Eagle nest', 0x6a4a30], ['fd_segg', '熔蜥巢', 'Lizard burrow', 0x3a2a26], ['fd_kegg', '乌鸦窝', 'Crow nest', 0x2a2a32], ['fd_eegg', '烬羽雀巢', 'Emberfeather nest', 0x4a2018]];
-FD_NEST.forEach((q, i) => {
-  FD_MESH['nest' + (i + 1)] = (g, fr) => {
-    const big = q[0] === 'fd_oegg', R = big ? .62 : .4;
-    fdSph(g, q[3], R * 1.1, .1, R * 1.1, 0, .06, 0);
-    for (let j = 0; j < 12; j++) { const a = j * .52, len = R * (.9 + (j % 3) * .15); fdBox(g, q[3] + (j % 2 ? 0x101010 : 0), len, .06, .06, Math.cos(a) * R, .12 + (j % 3) * .03, Math.sin(a) * R, 0, -a + 1.57, .1); }
-    if (i === 4) for (let j = 0; j < 4; j++) fdBox(g, 0xffffff, .24, .02, .06, Math.cos(j * 1.6) * R * .6, .22, Math.sin(j * 1.6) * R * .6, 0, j, .2);
-    if (i === 7) { fdSph(g, 0x6a2a1a, R * .9, .06, R * .9, 0, .16, 0, 0x8a2a10); try { f3Glow(g, 'rgba(255,110,40,.6)', 0, .25, 0, 1.5); } catch (e) { } }
-    if (i === 9) try { f3Glow(g, 'rgba(255,140,60,.55)', 0, .3, 0, 1.8); } catch (e) { }
-    const n = big ? 2 : 4; for (let j = 0; j < n; j++) { const e = fdEggOne(q[0], big ? .95 : 1); const a = j * (6.28 / n) + .4, r = big ? .2 : .17; e.position.set(Math.cos(a) * r, .17 + (big ? .22 : .06), Math.sin(a) * r); e.rotation.z = Math.cos(a) * .25; e.rotation.x = Math.sin(a) * .25; fr.add(e); } };
-});
-const FD_PL = [   /* kind, zh, en, item, amount, regrow seconds */
-  ['p_orange', '橙子树', 'Orange tree', 'fd_orange', [2, 3], 330], ['p_lemon', '柠檬树', 'Lemon tree', 'fd_lemon', [2, 3], 330], ['p_peach', '桃树', 'Peach tree', 'fd_peach', [2, 3], 360],
-  ['p_banana', '香蕉树', 'Banana plant', 'fd_banana', [2, 4], 300], ['p_pear', '梨树', 'Pear tree', 'fd_pear', [2, 3], 340], ['p_grape', '葡萄架', 'Grape trellis', 'fd_grape', [2, 4], 300],
-  ['p_date', '椰枣树', 'Date palm', 'fd_date', [3, 5], 360], ['p_dfruit', '火龙果', 'Dragon fruit cactus', 'fd_dfruit', [2, 3], 340], ['p_wmelon', '西瓜藤', 'Watermelon vine', 'fd_wmelon', [1, 2], 420],
-  ['p_pine', '菠萝丛', 'Pineapple', 'fd_pine', [1, 2], 400], ['p_straw', '草莓丛', 'Strawberry bush', 'fd_straw', [3, 5], 240], ['p_coco', '椰子树', 'Coconut palm', 'fd_coco', [2, 3], 360],
-  ['p_pgr', '石榴树', 'Pomegranate tree', 'fd_pgr', [2, 3], 340], ['p_efruit', '烬心树', 'Emberheart tree', 'fd_efruit', [1, 2], 480], ['p_gcap', '辉光菇丛', 'Glowcap patch', 'fd_gcap', [1, 2], 420],
-  ['p_srice', '星砂稻', 'Starsand rice', 'fd_srice', [2, 3], 420], ['coop', '鸡舍', 'Hen house', 'fd_egg', [2, 4], 900]
-];
-for (const [k, zh, en, item, amt, rg] of FD_PL) PLANT_T[k] = { n: T2(zh, en), item, amt, regrow: rg };
-FD_NEST.forEach((q, i) => { PLANT_T['nest' + (i + 1)] = { n: T2(q[1], q[2]), item: q[0], amt: q[0] === 'fd_oegg' ? [1, 2] : q[0] === 'fd_eegg' ? [1, 2] : [2, 3], regrow: 600 }; });
-const FD_B = [   /* land → plants and the chance of each in a 48 m chunk */
-  { p_coco: .35, p_lemon: .3, nest1: .35 }, { p_peach: .3, p_orange: .22, p_straw: .4, p_banana: .25, nest2: .45 }, { p_date: .5, p_dfruit: .4, p_wmelon: .45, nest3: .3 },
-  { p_banana: .4, p_pine: .4, nest4: .35 }, { p_pear: .4, p_straw: .2, nest5: .3 }, { p_orange: .2, p_lemon: .15, nest6: .45 }, { p_grape: .5, p_pgr: .4, nest7: .3 },
-  { p_pgr: .25, p_pine: .2, nest8: .3 }, { p_grape: .25, nest9: .3 }, { p_efruit: .5, p_gcap: .6, p_srice: .45, nest10: .4 }];
-FD_B.forEach((b, i) => Object.assign(PLANT_B[i], b));
-/* the model: ours first, the old one for everything else */
-plantMesh = (o => function (kind) {
-  const f = FD_MESH[kind]; if (!f) return o(kind);
-  try { const g = new THREE.Group(), fr = new THREE.Group(); g.add(fr); g.userData.fruit = fr; f(g, fr); return g; } catch (e) { return o(kind); } })(plantMesh);
-addPlant = (o => function (id, kind) { const p = o.apply(this, arguments);
-  try { if (!p.ob) { if (FD_TREEK.has(kind)) p.ob = addCircle(p.x, p.z, kind === 'p_banana' || kind === 'p_dfruit' ? .3 : .35, { pass: true }); else if (kind === 'coop') p.ob = addCircle(p.x, p.z, 1.3, {}); } } catch (e) { }
-  return p; })(addPlant);
-plantNear = function () {
-  if (S.dead) return null; let best = null, bd = 1e9;
-  for (const p of PLANTS) { const d = Math.hypot(player.pos.x - p.x, player.pos.z - p.z) - (p.kind === 'apple' || FD_TREEK.has(p.kind) ? .7 : p.kind === 'coop' ? 1.2 : 0); if (d < 2 && d < bd) { bd = d; best = p; } }
-  return best; };
-/* hens peck */
-petsTick = (o => function (dt) { o(dt); try { if (!S.isl) return; const t = Date.now() / 1000;
-  for (const p of PLANTS) if (p.kind === 'coop' && p.g.userData.hens && Math.hypot(player.pos.x - p.x, player.pos.z - p.z) < 40) p.g.userData.hens.forEach((h, i) => { const k = Math.max(0, Math.sin(t * 2.2 + i * 2.1)); h.rotation.x = k > .6 ? .9 * k : 0; h.position.y = .2 - (k > .6 ? .06 : 0); }); } catch (e) { } })(petsTick);
-
-/* ---------- the island orchard ---------- */
-(() => {
-  const rebuild = p => { scene.remove(p.g); p.g = plantMesh(p.kind); p.g.position.set(p.x, 0, p.z); p.g.rotation.y = (p.x * 7.3 + p.z * 3.1) % 6.28; scene.add(p.g); p.g.userData.fruit.visible = plantReady(p); };
-  for (const p of PLANTS.slice()) if (p.cx === 'isl' && (p.kind === 'apple' || p.kind === 'berry')) rebuild(p);
-  const ADD = [['p_orange', -17, 12], ['p_lemon', -31, 13], ['p_peach', -24, 4], ['p_banana', -14, 9], ['p_pear', -30, 20], ['p_coco', -8, 26], ['p_straw', -17, 20], ['p_wmelon', -21, 26], ['coop', -29, 26]];
-  ADD.forEach((q, i) => addPlant('isl' + (9 + i), q[0], HOME.x + q[1], HOME.z + q[2], 'isl', 'isl'));
-})();
-/* the first egg / fruit tip is not needed: the cooking page lists where everything comes from */
-
-/* ---------- farm: five new crops ---------- */
-const FD_CROPS = {
-  wmelon: { n: '西瓜', en: 'Watermelon', seed: 's_wmel', h: 6, item: 'fd_wmelon', y: [1, 2], c: 0x3f9a4a },
-  straw:  { n: '草莓', en: 'Strawberry', seed: 's_straw', h: 3, item: 'fd_straw', y: [3, 5], c: 0xe02a3a },
-  corn:   { n: '玉米', en: 'Corn', seed: 's_corn', h: 5, item: 'fd_corn', y: [2, 4], c: 0xf2d03a },
-  tomato: { n: '番茄', en: 'Tomato', seed: 's_tomato', h: 3, item: 'fd_tomato', y: [3, 5], c: 0xe0381e },
-  potato: { n: '土豆', en: 'Potato', seed: 's_potato', h: 2.5, item: 'fd_potato', y: [4, 6], c: 0xb89260 }
-};
-for (const c in FD_CROPS) { const C = FD_CROPS[c]; CROPS[c] = { n: T2(C.n, C.en), seed: C.seed, h: C.h, item: C.item, y: C.y, c: C.c }; const k = C.seed;
-  MAT[k] = { n: T2(C.n + '种子', C.en + ' seeds'), c: '#c9b27a', r: 0 }; if (!(k in S.inv)) S.inv[k] = 0;
-  ITEMS[k] = { n: T2(C.n + '种子', C.en + ' seeds'), r: 0, cat: 'mat', d: T2('一小包' + C.n + '种子。', 'A small packet of ' + C.en.toLowerCase() + ' seeds.'), use: T2('种在海岛的农田里（或你建的农田），约 ' + C.h + ' 小时成熟。', 'Plant in a farm plot. Ripe in about ' + C.h + ' h.'), src: T2('收获作物会返还种子；采野果偶尔得到。', 'Returned by harvests; sometimes dropped when picking wild fruit.') }; }
-cropMesh = (o => function (crop, st) { const g = o(crop, st);
-  try { if (st === 3 && FD_CROPS[crop]) for (let i = 0; i < 6; i++) { const x = -.6 + (i % 3) * .6, z = i < 3 ? -.4 : .4;
-    if (crop === 'wmelon') { const m = new THREE.Mesh(new THREE.SphereGeometry(.2, 8, 6), new THREE.MeshLambertMaterial({ color: fdStripeTex() ? 0xffffff : 0x3f9a4a, map: fdStripeTex() })); m.scale.y = .85; m.position.set(x + .1, .3, z + .12); g.add(m); }
-    else if (crop === 'tomato') fdSph(g, 0xe0381e, .1, .09, .1, x + .1, .3, z + .1);
-    else if (crop === 'corn') fdSph(g, 0xf2d03a, .06, .16, .06, x + .08, .5, z);
-    else if (crop === 'straw') fdCone(g, 0xe02a3a, .06, .14, x + .1, .24, z + .06, Math.PI, 0, 6);
-    else if (crop === 'potato') fdSph(g, 0xb89260, .09, .06, .08, x, .17, z + .12); }
-  } catch (e) { }
-  return g; })(cropMesh);
-/* new crops: keep the farm teaching text honest */
-/* picking a wild crop plant sometimes gives its seed */
-const FD_SEED = { p_wmelon: 's_wmel', p_straw: 's_straw' };
-pickPlant = (o => function (p) { const r = o.apply(this, arguments);
-  try { const s = p && FD_SEED[p.kind]; if (s && Math.random() < .25) { S.inv[s] = (S.inv[s] || 0) + 1; if (typeof feed === 'function') feed(T2('捡到一包种子', 'Found a packet of seeds')); } } catch (e) { }
-  return r; })(pickPlant);
-/* one-time gift: 3 seeds of each new crop (old saves too) */
-shopSave = (o => function () { const r = o.apply(this, arguments); try { r.fdg = S.fdGift | 0; } catch (e) { } return r; })(shopSave);
-shopLoad = (o => function (d) { o.apply(this, arguments); try { S.fdGift = (d && d.sh && d.sh.fdg) | 0; } catch (e) { } })(shopLoad);
-setInterval(() => { try { if (S.started && !S.dead && !S.fdGift && S.seedGift) { S.fdGift = 1; for (const c in FD_CROPS) matAdd(FD_CROPS[c].seed, 3);
-  feed(T2('又送你五种新种子：西瓜、草莓、玉米、番茄、土豆，每种 3 颗', 'Five new kinds of seeds, 3 each: watermelon, strawberry, corn, tomato, potato'), '#8fe05a'); saveGame(); } } catch (e) { } }, 3000);
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -44675,4 +44324,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797099832').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797099845').catch(()=>{});</script></body></html>
