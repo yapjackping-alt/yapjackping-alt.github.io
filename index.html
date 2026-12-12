@@ -9299,7 +9299,7 @@ const GUIDE = [
     ['bSkill', '武器技能', '每把武器有自己的技能，冷却好了就能放。首领出大招前地上会出现红色的圈或路线，红色填满就是打下来的时候'],
     ['bReload', '换弹', '点一下换弹。快速连点两下，切换手上的武器和备用武器'],
     ['bMed', '医疗包', '马上回复生命，右下角小数字是还剩几个'],
-    ['skhUp', '神马飞行', '骑着神马时右边出现 ▲ ▼：按住 ▲ 飞高、▼ 降低，降到贴近地面就跟着地面跑，没有高度上限。高空不能攻击、也不会被打，要先降下来才能下马（电脑：空格 / F）'],
+    ['skhUp', '神马飞行', '骑着神马时右边出现 ▲ ▼：按住 ▲ 飞高、▼ 降低，降到贴近地面就跟着地面跑；最高能飞到比世界最高的山再高一点。高空不能攻击、也不会被打，要先降下来才能下马（电脑：空格 / F）'],
     ['bSprint', '奔跑', '把摇杆一直推到最边上就会跑（摇杆变金色），推一半是走路；收回一点或松手就停。翻滚或体力用完也会停。跑会消耗体力，用完会自己慢慢恢复'],
     ['bGather', '采集 / 砍树 / 采矿', '靠近树、石头、野果时出现。砍树要斧头，采矿要镐子']]],
   ['海岛和建造', [
@@ -37478,19 +37478,27 @@ petsTick = (o => function (dt) { const r = o.apply(this, arguments);
    High in the air (L > SKH_HI) it is a travel mount: you cannot attack and nothing can hit you, walls / trees below don't stop you,
    and you cannot get off until you are down (force-off reasons from ptRideWhy still drop you).
    PC: Space = up, F = down (both are the roll keys; a roll would only throw you off the horse).
-   No real height limit: SKH_MAX 1000 m is only a safety number. The view distance (fog / far plane) grows with the height. */
+   Ceiling (owner 13 Dec): the highest mountain top in the world + SKH_OVER 20 m (skhTop). The view distance grows with the height.
+   Mountain cliffs block walking by a height rule (z_mtn collide wrapper); while flying (skhFly) that rule is skipped. */
 const SKH = { fy: null, L: 0, up: 0, dn: 0, v: 0, told: 0, kU: 0, kD: 0, off: 0, fly: 0 };
-const SKH_HI = 2.5, SKH_MAX = 1000;
+const SKH_HI = 2.5;
 function skhOn() { try { return !!PT.ride && ptWaterRide() && !S.dead && !S.dun; } catch (e) { return false; } }
 function skhL() { return skhOn() ? SKH.L : 0; }
 function skhHigh() { return skhOn() && SKH.L > SKH_HI; }
+function skhFly() { return skhOn() && SKH.fy != null; }
+/* the ceiling (owner 13 Dec: 只能比这个世界最高的山高一点点): highest ground of every mountain, sampled once, + SKH_OVER */
+const SKH_OVER = 20; let _skhTop = 0;
+function skhTop() { if (_skhTop) return _skhTop; let m = 0;
+  try { for (const M of MTN) for (let i = -10; i <= 10; i++) for (let j = -10; j <= 10; j++) { const x = M.x + i * M.R / 10, z = M.z + j * M.R / 10; const h = hillH(x, z); if (h > m) m = h; }
+    if (!m) m = Math.max(...MTN.map(M => M.H)); } catch (e) { m = 160; }
+  _skhTop = m + SKH_OVER; return _skhTop; }
 // base = the rider's height without any flying; advance the target height and return the lift for this frame
 function skhStep(base, dt) {
   if (!skhOn()) { SKH.fy = null; SKH.L = 0; SKH.v = 0; return 0; }
   const up = SKH.up || SKH.kU, dn = SKH.dn || SKH.kD;
-  // climb speed grows while you hold (owner: 不受高度限制 — getting high should not take forever)
+  // climb speed grows while you hold (getting high should not take forever)
   if (up && !dn) SKH.v = Math.min(30, Math.max(5, SKH.v) + dt * 6); else if (dn && !up) SKH.v = Math.max(-34, Math.min(-6, SKH.v) - dt * 8); else SKH.v = 0;
-  if (SKH.v > 0) { if (SKH.fy == null) SKH.fy = base; SKH.fy = Math.min(base + SKH_MAX, SKH.fy + SKH.v * dt); }
+  if (SKH.v > 0) { if (SKH.fy == null) SKH.fy = base; SKH.fy = Math.min(Math.max(skhTop(), base), SKH.fy + SKH.v * dt); }
   else if (SKH.v < 0 && SKH.fy != null) SKH.fy += SKH.v * dt;
   if (SKH.fy != null) { if (SKH.fy < base) SKH.fy = base; if (SKH.v < 0 && SKH.fy <= base + .2) { SKH.fy = null; try { skhLand(); } catch (e) { } } }
   SKH.L = SKH.fy == null ? 0 : Math.max(0, SKH.fy - base); return SKH.L;
@@ -37549,7 +37557,7 @@ let _skhVis = -1;
 try { if (document.body && document.body.appendChild) skhMk(); } catch (e) { }   /* made at load (hidden) so the 按钮指南 can copy the ▲ button */
 function skhBtns() { const on = skhOn() && !S.paused; if (on) skhMk(); const box = $('skhBox'); if (!box) return;
   if (+on !== _skhVis) { _skhVis = +on; box.style.display = on ? 'flex' : 'none'; if (!on) { SKH.up = SKH.dn = 0; box.querySelectorAll('button').forEach(b => b.classList.remove('on')); } }
-  if (on) { const t = $('skhAlt'), s = SKH.L < .3 ? '地面' : Math.round(SKH.L) + ' 米'; if (t.textContent !== s) t.textContent = s; } }
+  if (on) { const t = $('skhAlt'), s = SKH.L < .3 ? '地面' : Math.round(SKH.L) + ' 米' + (SKH.fy != null && SKH.fy >= skhTop() - .5 ? ' · 最高' : ''); if (t.textContent !== s) t.textContent = s; } }
 // PC: Space = up, F = down while on the 神马 (z_pcmouse's Space listener asks skhKey first)
 function skhKey(e) { if (!skhOn() || (e.code !== 'Space' && e.code !== 'KeyF')) return false; const t = e.target; if (t && /input|textarea/i.test(t.tagName || '')) return false;
   if (e.code === 'Space') SKH.kU = e.type === 'keydown' ? 1 : 0; else SKH.kD = e.type === 'keydown' ? 1 : 0; return true; }
@@ -37876,10 +37884,11 @@ try { chunkPieces = (o => function (cx, cz) { const P = o.apply(this, arguments)
 /* random landmarks keep off (fixed ones were checked when the mountains were placed) */
 try { lmAt = (o => function (i, j) { const L = o.apply(this, arguments); if (L && !L.fixed && mtnAny(L.x, L.z, (L.R || 30) + 20) && mtnH(L.x, L.z) > 0) return null; return L; })(lmAt); } catch (e) { }
 
-/* ---- cliffs: a climbing step on steep ground slides along it or is undone ---- */
+/* ---- cliffs: a climbing step on steep ground slides along it or is undone ----
+   (this is a height rule, not a wall: a flying 神马 (skhFly, z_skyhorse.js) skips it and flies over — owner 13 Dec) */
 const MTP = new WeakMap();
 collide = (o => function (pos, r) { const res = o.apply(this, arguments);
-  try { if (!S.isl && !S.dun && pos && mtnAny(pos.x, pos.z)) { const L = MTP.get(pos), h1 = mtnH(pos.x, pos.z);
+  try { if (!S.isl && !S.dun && pos && !(pos === player.pos && typeof skhFly === 'function' && skhFly()) && mtnAny(pos.x, pos.z)) { const L = MTP.get(pos), h1 = mtnH(pos.x, pos.z);
       if (L && Math.abs(pos.x - L.x) + Math.abs(pos.z - L.z) < 6 && h1 > L.h + .003) { const g = mtnGrad(pos.x, pos.z);
         if (g.s > MTN_STEEP) { const mx = pos.x - L.x, mz = pos.z - L.z, tx = -g.z / g.s, tz = g.x / g.s, k = mx * tx + mz * tz; pos.x = L.x + tx * k; pos.z = L.z + tz * k;
           const h2 = mtnH(pos.x, pos.z); if (h2 > L.h + .02 && mtnGrad(pos.x, pos.z).s > MTN_STEEP) { pos.x = L.x; pos.z = L.z; } } }
@@ -44303,4 +44312,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797098474').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797099130').catch(()=>{});</script></body></html>
