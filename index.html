@@ -38279,7 +38279,7 @@ function ffBuild() {
 function ffDensity() {
   if (S.dun || (typeof pvpIn === 'function' && pvpIn())) return 0;
   const x = player.pos.x, z = player.pos.z;
-  if (S.isl) { try { return islPondNear(x, z) ? 1 : .5; } catch (e) { return .5; } }
+  if (S.isl) { try { if (typeof mkiZone === "function" && mkiZone(x, z)) return 1; return islPondNear(x, z) ? 1 : .5; } catch (e) { return .5; } }
   let t = 1; try { t = tierAt(x, z); } catch (e) { }
   return t === 4 ? 1 : t === 2 ? .7 : t === 1 ? .3 : 0;
 }
@@ -41749,25 +41749,142 @@ function mkiSign(txt, bg, fg) {
   return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c) });
 }
 /* ---- the island: an irregular, angular outline (owner: 不要太规矩，有棱有角) + a little town of streets ---- */
-const MKI_POLY = [[-26, -4], [-22, -13], [-14, -15], [-9, -20], [0, -18], [7, -23], [16, -21], [25, -27], [36, -25], [46, -19], [52, -9], [49, 0], [55, 8], [48, 17], [38, 21], [29, 19], [21, 24], [11, 22], [3, 25], [-5, 20], [-12, 21], [-19, 14], [-24, 8], [-22, 2]];
+const MKI_POLY = [[-26, -4], [-22, -13], [-14, -15], [-9, -20], [-6, -26], [0, -32], [9, -34], [17, -30], [25, -27], [36, -25], [46, -19], [52, -9], [49, 0], [55, 8], [48, 17], [38, 21], [29, 19], [21, 24], [11, 22], [3, 25], [-5, 20], [-12, 21], [-19, 14], [-24, 8], [-22, 2]];
 const MKI_J0 = [-24, -1];   // the jetty starts here (island coords) and runs toward the home island
 const MKI_ST = [   // streets: main street from the jetty, a cross street through the square, a side lane
   { w: 4, p: [[-23, -1], [-12, 0], [0, -2], [12, 1], [22, 0]] },
   { w: 3.4, p: [[0, -16], [-1, -2], [2, 13]] },
   { w: 3, p: [[12, 1], [14, -11]] },
   { w: 3.4, p: [[22, 0], [30, 5]] },                 // to the warehouse yard
-  { w: 2.2, p: [[30, 5], [44, 8.5], [50, 6]] }];    // footpath to the lighthouse
+  { w: 2.2, p: [[30, 5], [44, 8.5], [50, 6]] },
+  { w: 2.2, p: [[0, -16], [1.2, -20.6]] }];          // footpath down to the pond    // footpath to the lighthouse
 const MKI_SQ = [0, -2, 5];   // little square where the streets meet
 /* each shop: island coords + the way its counter faces (toward its street) */
 const MKI_SHOP = [[-15, -5, 0], [-8, -5.5, .05], [-14, 4.2, Math.PI], [-6, 4.5, Math.PI + .05], [6, -6.5, 0], [7, 5, Math.PI], [-5, -11, Math.PI / 2], [4.5, -11, -Math.PI / 2], [-3.5, 9, Math.PI / 2], [17.5, -6, -Math.PI / 2]];
 const MKI_R = Math.max(...MKI_POLY.map(([x, z]) => Math.hypot(x, z)));   // farthest point of the outline from the centre
 /* hills behind the town (scenery: you walk round them), houses and warehouses */
-const MKI_HILL = [{ x: 39, z: -7, r: 13.5, h: 14 }, { x: 27, z: -18.5, r: 6.5, h: 4.6 }];
+const MKI_HILL = [{ x: 39, z: -7, r: 13.5, h: 14 }, { x: 27, z: -18.5, r: 6.5, h: 4.6 }, { x: 12.5, z: -28.5, r: 5.6, h: 7 }];
+/* the pond in the south meadow, fed by a waterfall off the small cliff and draining to the sea by a stream */
+const MKI_POND = { x: 3, z: -25.2, r: 3.6 };
+const MKI_BROOK = [[.2, -27.6], [-1.6, -29.4], [-3.4, -30.6], [-5.6, -31.8]];
 const MKI_HOUSE = [[-17, -10, 0, 4, 3.6], [-10, -13.6, 0, 3.6, 3.2], [9, -15, 0, 4, 3.4], [19, -11, 0, 3.6, 3.2], [-16, 10, Math.PI, 4, 3.4], [-9, 13, Math.PI, 3.8, 3.4], [8, 12, Math.PI, 4, 3.4], [15, 9, Math.PI, 3.4, 3.2], [5, 18.5, Math.PI, 3.6, 3]];
 const MKI_WARE = [[26, 12.5, Math.PI], [37, 14.5, Math.PI]];
 function mkiHillY(x, z) { let y = 0; for (const h of MKI_HILL) { const d = Math.hypot(x - h.x, z - h.z) / h.r; if (d < 1) y = Math.max(y, h.h * Math.pow(1 - d * d, 1.5) * (1 + .1 * Math.sin(x * .7 + z * .3) * Math.cos(z * .5))); } return y; }
 function mkiIn(P, x, z, k) { let ins = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const xi = P[i][0] * k, zi = P[i][1] * k, xj = P[j][0] * k, zj = P[j][1] * k; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) ins = !ins; } return ins; }
 function mkiShape(k) { const s = new THREE.Shape(); MKI_POLY.forEach(([x, z], i) => { if (i) s.lineTo(x * k, -z * k); else s.moveTo(x * k, -z * k); }); return s; }
+/* ---- storybook forest look (owner 12 Dec: 风景非常优美、像森林小岛、会想一直待在那边): helpers used by mkiTown + mkiFairy ---- */
+const MKI_LEAF = [[1, 1, 1], [.9, 1.1, .86], [1.06, 1.06, .78], [.86, 1.02, 1.02]];   // greens of different trees
+const MKI_SAK = [0xd8708e, 0xf2a2be, 0xffd8e6];   // blossom tree crown
+const MKI_PETAL = [];   // blossom trees: falling petals start under them
+function mkiWet(x, z, m) { if (Math.hypot(x - MKI_POND.x, z - MKI_POND.z) < MKI_POND.r + m) return true;
+  for (let i = 1; i < MKI_BROOK.length; i++) { const a = MKI_BROOK[i - 1], b = MKI_BROOK[i], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz))); if (Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < .7 + m * .6) return true; }
+  return false; }
+/* coloured, non-indexed geometry so it can be baked into a template */
+function mkiCG(geo, hex, rnd) { const g = geo.index ? geo.toNonIndexed() : geo; g.computeVertexNormals(); const c = new THREE.Color(hex), n = g.attributes.position.count, C = new Float32Array(n * 3);
+  for (let i = 0; i < n; i += 3) { const k = rnd ? .88 + rnd() * .2 : 1; for (let j = 0; j < 3 && i + j < n; j++) { C[(i + j) * 3] = c.r * k; C[(i + j) * 3 + 1] = c.g * k; C[(i + j) * 3 + 2] = c.b * k; } }
+  g.setAttribute('color', new THREE.BufferAttribute(C, 3)); return g; }
+function mkiTpl(key, mk) { try { return typeof prTpl === 'function' && typeof prOk === 'function' && prOk() ? prTpl(key, mk) : null; } catch (e) { return null; } }
+function mkiTreeT(W, L, pal, x, z, y, h, rnd) { const v = Math.floor(rnd() * 3), T = mkiTpl('mksak:' + v, () => PRP.oak(911 + v * 13, pal)); const [px, pz] = L(x, z);
+  if (T) { const k = h / T.h; W.geo(T, px, y, pz, rnd() * 6.28, k, k, k); return; }
+  W.box(px, y + h * .25, pz, .3, h * .5, .3, 0x6a4a30); W.box(px, y + h * .65, pz, h * .5, h * .5, h * .5, pal[1], 0, rnd() * 3, 0); }
+function mkiBush(W, L, x, z, rnd) { const v = Math.floor(rnd() * 3), [px, pz] = L(x, z);
+  const T = mkiTpl('mkbush:' + v, () => { let sd = 31 + v * 7; const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647, g = new THREE.Group();
+    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(mkiCG(new THREE.IcosahedronGeometry(.45 + r() * .25, 0), [0x4f8a3a, 0x5e9a44, 0x447a34][k % 3], r)); m.position.set((r() - .5) * .9, .35 + r() * .2, (r() - .5) * .7); m.scale.y = .8; g.add(m); }
+    if (v !== 1) for (let k = 0; k < 6; k++) { const m = new THREE.Mesh(mkiCG(new THREE.IcosahedronGeometry(.07, 0), [0xf06a8a, 0xffffff, 0xf0d050][v % 3])); m.position.set((r() - .5) * 1, .55 + r() * .35, (r() - .5) * .8); g.add(m); }
+    return g; });
+  if (T) W.geo(T, px, 0, pz, rnd() * 6.28, 1 + rnd() * .4, 1 + rnd() * .3, 1 + rnd() * .4); else W.box(px, .4, pz, 1, .8, 1, 0x4f8a3a); }
+function mkiShrooms(W, L, x, z, rnd) { if (rnd() < .45) return; const T = mkiTpl('mkshroom:0', () => { const g = new THREE.Group();
+    const st = new THREE.Mesh(mkiCG(new THREE.CylinderGeometry(.06, .08, .22, 7), 0xf4ead4)); st.position.y = .11; g.add(st);
+    const cap = new THREE.Mesh(mkiCG(new THREE.SphereGeometry(.17, 9, 4, 0, 6.283, 0, 1.571), 0xd8343a)); cap.position.y = .2; cap.scale.y = .75; g.add(cap);
+    for (let k = 0; k < 6; k++) { const a = k * 1.05, d = k ? .1 : 0, dm = new THREE.Mesh(mkiCG(new THREE.IcosahedronGeometry(.024, 0), 0xffffff)); dm.position.set(Math.cos(a) * d, .2 + .12 * (1 - d * d * 40) + .008, Math.sin(a) * d); g.add(dm); }
+    return g; });
+  if (!T) return; const n = 2 + ((rnd() * 3) | 0); for (let k = 0; k < n; k++) { const [px, pz] = L(x + (rnd() - .5) * .9, z + (rnd() - .5) * .9), s = .7 + rnd() * .8; W.geo(T, px, 0, pz, rnd() * 6, s, s, s); } }
+/* pond, waterfall, brook, meadow grass + flowers, fairy lights, butterflies and blossom petals */
+function mkiFairy(G, W, L) {
+  let sd = 91; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const HX = (x, z) => [HOME.x + MKI.lx + x, HOME.z + MKI.lz + z];
+  const P = MKI_POND;
+  // pond: soft irregular disc of water (island pond material), stones round it, lily pads + flowers
+  { const N = 28, pos = [], col = [], idx = []; pos.push(0, 0, 0); col.push(.12, .5, .5);
+    for (let i = 0; i < N; i++) { const a = i / N * 6.283, r = P.r * (1 + .08 * Math.sin(a * 3) + .05 * Math.cos(a * 5)); pos.push(Math.cos(a) * r, 0, Math.sin(a) * r); col.push(.44, .5, .5); }
+    for (let i = 0; i < N; i++) idx.push(0, 1 + (i + 1) % N, 1 + i);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    { const uv = []; for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] * .2, pos[i + 2] * .2); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
+    const wm = typeof tpWaterMat === 'function' ? tpWaterMat() : new THREE.MeshLambertMaterial({ color: 0x5ab0c8, transparent: true, opacity: .8 });
+    const m = new THREE.Mesh(g, wm); const [px, pz] = L(P.x, P.z); m.position.set(px, .05, pz); m.renderOrder = 2; G.add(m); MKI.pond = m;
+    { const [wx, wz] = HX(P.x, P.z); addCircle(wx, wz, P.r - .15); }
+    // a dark bed under the water so it reads as deep
+    { const bed = new THREE.Mesh(new THREE.CircleGeometry(P.r * 1.02, 24), new THREE.MeshLambertMaterial({ color: 0x2f5a4a })); bed.rotation.x = -Math.PI / 2; bed.position.set(px, .0, pz); G.add(bed); }
+    for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283 + rnd() * .1, r = P.r * (1.02 + rnd() * .14), [sx, sz] = L(P.x + Math.cos(a) * r, P.z + Math.sin(a) * r), q = .28 + rnd() * .3; W.box(sx, q * .3, sz, q * 1.5, q, q * 1.2, rnd() < .5 ? 0x9a958c : 0xb0aa9e, rnd() * .4, rnd() * 3, rnd() * .3); }
+    for (let i = 0; i < 7; i++) { const a = rnd() * 6.283, r = P.r * (.25 + rnd() * .6), [lx, lz] = L(P.x + Math.cos(a) * r, P.z + Math.sin(a) * r); W.box(lx, .085, lz, .55, .02, .5, 0x4a8a3a, 0, rnd() * 3, 0);
+      if (i % 2 === 0) { W.box(lx + .08, .15, lz, .16, .1, .16, 0xf6a8c8, 0, .4, 0); W.box(lx + .08, .2, lz, .08, .06, .08, 0xfff0a0); } }
+    // a little wooden deck where the path meets the water, and a bench looking over it
+    { const [dx, dz] = L(1.4, -21.4); for (let k = 0; k < 5; k++) W.box(dx + (k - 2) * .34, .14, dz - .6, .3, .06, 1.6, k % 2 ? 0x9a7450 : 0x8a6644); W.box(dx - 2.2, .45, dz + .4, 1.5, .08, .48, 0x8a6644, 0, .35, 0); W.box(dx - 2.2, .22, dz + .4, 1.3, .42, .3, 0x5e4128, 0, .35, 0); } }
+  // waterfall: a ribbon of falling water from the cliff down its face into the pond + foam + mist
+  try { const C = MKI_HILL[2], ang = Math.atan2(P.z - C.z, P.x - C.x), ux = Math.cos(ang), uz = Math.sin(ang), vx = -uz, vz = ux, pts = [];
+    for (let i = 0; i <= 16; i++) { const t = i / 16, d = C.r * .15 + t * (Math.hypot(P.x - C.x, P.z - C.z) - P.r * .8 - C.r * .15), x = C.x + ux * d, z = C.z + uz * d; pts.push([x, z, Math.max(.1, mkiHillY(x, z)) + .16, t]); }
+    const pos = [], uv = [], idx = [], wdt = 1.3;
+    pts.forEach(([x, z, y, t], i) => { const w = wdt * (1 + t * .5); for (const sg of [-1, 1]) { const [px, pz] = L(x + vx * w / 2 * sg, z + vz * w / 2 * sg); pos.push(px, y, pz); uv.push(sg < 0 ? 0 : 1, t * 3); } if (i) { const o = i * 2; idx.push(o - 2, o, o - 1, o - 1, o, o + 1); } });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    const fm = wtrMats().fall; const m = new THREE.Mesh(g, fm); m.renderOrder = 3; G.add(m);
+    // rocks lining the fall
+    pts.forEach(([x, z, y, t], i) => { if (i % 2) return; for (const sg of [-1, 1]) { const w = wdt * (1 + t * .5) / 2 + .35 + rnd() * .2, [px, pz] = L(x + vx * w * sg, z + vz * w * sg), q = .35 + rnd() * .35; W.box(px, y - .05, pz, q * 1.3, q, q * 1.2, rnd() < .5 ? 0x8e8a82 : 0x7a7670, rnd() * .4, rnd() * 3, rnd() * .3); } });
+    const [fx, fz] = L(pts[16][0], pts[16][1]), foam = new THREE.Mesh(new THREE.RingGeometry(.3, 1.1, 18), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55, depthWrite: false })); foam.rotation.x = -Math.PI / 2; foam.position.set(fx, .1, fz); G.add(foam); MKI.foam = foam;
+    const mm = new THREE.SpriteMaterial({ map: glowTex('rgba(255,255,255,.9)', 'rgba(220,240,255,0)'), transparent: true, depthWrite: false, opacity: .5 }); MKI.mist = [];
+    for (let k = 0; k < 5; k++) { const sp = new THREE.Sprite(mm); sp.position.set(fx + (rnd() - .5), .5, fz + (rnd() - .5)); sp.scale.set(1.6, 1.6, 1); G.add(sp); MKI.mist.push(sp); }
+    MKI.wfPos = [fx, fz]; } catch (e) { console.warn('mki waterfall', e); }
+  // brook from the pond to the sea, with a little stone-arch footbridge over it? (no path crosses it: stepping stones instead)
+  { const B = MKI_BROOK, pos = [], col = [], idx = [], uv = [];
+    B.forEach(([x, z], i) => { const a = B[Math.max(0, i - 1)], b = B[Math.min(B.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l, w = .75 + i * .12;
+      for (const sg of [-1, 1]) { const [px, pz] = L(x + nx * w * sg, z + nz * w * sg); pos.push(px, .05 - i * .04, pz); col.push(.44, .5, .5); uv.push(px * .2, pz * .2); }
+      if (i) { const o = i * 2; idx.push(o - 2, o, o - 1, o - 1, o, o + 1); }
+      const [wx, wz] = HX(x, z); addCircle(wx, wz, .7); });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    if (typeof tpWaterMat === 'function') { const m = new THREE.Mesh(g, tpWaterMat()); m.renderOrder = 2; G.add(m); }
+    B.forEach(([x, z], i) => { for (const sg of [-1, 1]) { const [px, pz] = L(x + sg * (.95 + rnd() * .2), z + sg * .4), q = .22 + rnd() * .2; W.box(px, q * .3, pz, q * 1.4, q, q * 1.2, 0x9a958c, rnd() * .3, rnd() * 3, 0); } }); }
+  // meadow: real swaying grass clumps everywhere that is open ground, flowers in soft patches (pastel colours)
+  try { const cap = 4200, capF = 1600, gm = new THREE.InstancedMesh(tpGrassGeo(), tpWindMat(false), cap), fm = new THREE.InstancedMesh(tpFlowerGeo(), tpWindMat(true), capF);
+    const segD = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); };
+    const open = (x, z) => mkiIn(MKI_POLY, x, z, .9) && !mkiWet(x, z, .5) && !MKI_SHOP.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < 2.1)
+      && !MKI_HOUSE.some(([hx, hz, , w, d]) => Math.abs(x - hx) < w / 2 + .4 && Math.abs(z - hz) < d / 2 + .5) && !MKI_WARE.some(([hx, hz]) => Math.abs(x - hx) < 4.6 && Math.abs(z - hz) < 3.6)
+      && !MKI_ST.some(S0 => S0.p.some((q, i) => i && segD(x, z, S0.p[i - 1], q) < S0.w / 2 + .25)) && Math.hypot(x - MKI_SQ[0], z - MKI_SQ[1]) > 5.4 && Math.hypot(x - MKI_J0[0], z - MKI_J0[1]) > 2.5 && Math.hypot(x - 50, z - 5) > 1.4;
+    const ob = new THREE.Object3D(), c = new THREE.Color(), FC = [0xffb6cf, 0xffffff, 0xc8b4f4, 0xfff09a, 0xa8d8ff, 0xff8a9a, 0xffd0a0]; let n = 0, nf = 0;
+    for (let x = -26; x <= 55 && n < cap; x += 1.15) for (let z = -34; z <= 25 && n < cap; z += 1.15) { const jx = x + (rnd() - .5) * .9, jz = z + (rnd() - .5) * .9; if (!open(jx, jz)) continue;
+      const y = mkiHillY(jx, jz), [px, pz] = L(jx, jz), s = .75 + rnd() * .7; ob.position.set(px, y - .04, pz); ob.rotation.set(0, rnd() * 6.28, 0); ob.scale.set(s, s * (.9 + rnd() * .5), s); ob.updateMatrix(); gm.setMatrixAt(n, ob.matrix);
+      const k = .85 + rnd() * .3; c.setRGB(.2 * k, .41 * k + y * .004, .16 * k); gm.setColorAt(n++, c);
+      const patch = Math.sin(jx * .21 + 1.3) * Math.cos(jz * .17 - .4) + .35 * Math.sin(jx * .53 + jz * .41);
+      if (patch > .55 && nf < capF) { const fc = FC[(Math.floor(jx * .07 + 3) * 7 + Math.floor(jz * .07 + 9) * 3 + 99) % FC.length]; for (let q = 0; q < 2 && nf < capF; q++) { const [fx, fz] = L(jx + (rnd() - .5) * 1, jz + (rnd() - .5) * 1), fs = .9 + rnd() * .6;
+        ob.position.set(fx, y - .02, fz); ob.rotation.set(0, rnd() * 6.28, 0); ob.scale.set(fs, fs, fs); ob.updateMatrix(); fm.setMatrixAt(nf, ob.matrix); c.setHex(rnd() < .8 ? fc : FC[(rnd() * FC.length) | 0]); fm.setColorAt(nf++, c); } } }
+    gm.count = n; fm.count = nf; for (const m of [gm, fm]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.frustumCulled = false; m.userData.noCast = 1; G.add(m); }
+    MKI.grass = [gm, fm]; } catch (e) { console.warn('mki grass', e); }
+  // fairy lights: strings of little warm bulbs between the lantern posts of the main street
+  { const posts = [[-18, -2.8], [-10, 2.6], [-2, -4.6], [5, 3], [10, -1.8], [19, 2.2]], cols = ['rgba(255,240,180,1)', 'rgba(255,190,220,1)', 'rgba(190,255,220,1)', 'rgba(200,220,255,1)'];
+    const mats = cols.map(c => new THREE.SpriteMaterial({ map: glowTex(c, 'rgba(255,200,120,0)'), blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); MKI.fl = [];
+    for (let i = 1; i < posts.length; i++) { const [ax, az] = posts[i - 1], [bx, bz] = posts[i]; for (let k = 1; k < 12; k++) { const t = k / 12, [px, pz] = L(ax + (bx - ax) * t, az + (bz - az) * t), y = 2.95 - Math.sin(t * Math.PI) * .7;
+        const sp = new THREE.Sprite(mats[(k + i) % mats.length]); sp.position.set(px, y, pz); sp.scale.set(.42, .42, 1); sp.userData.ph = rnd() * 6.28; G.add(sp); MKI.fl.push(sp); }
+    } }
+  // butterflies over the meadows and blossom petals drifting down
+  { const wg = new THREE.PlaneGeometry(.16, .12); wg.translate(.08, 0, 0); const BC = [0xffb6d0, 0xfff09a, 0xb8d8ff, 0xffffff, 0xffa860, 0xd0b0ff]; MKI.bf = [];
+    for (let k = 0; k < 14; k++) { const g = new THREE.Group(), m = new THREE.MeshLambertMaterial({ color: BC[k % BC.length], side: THREE.DoubleSide, emissive: BC[k % BC.length], emissiveIntensity: .25 });
+      const l = new THREE.Mesh(wg, m), r = new THREE.Mesh(wg, m); r.scale.x = -1; g.add(l); g.add(r); let hx, hz, t = 0; do { hx = -20 + rnd() * 66; hz = -30 + rnd() * 52; t++; } while (t < 40 && !(mkiIn(MKI_POLY, hx, hz, .85) && !mkiWet(hx, hz, 0)));
+      g.userData = { hx, hz, ph: rnd() * 6.28, sp: .5 + rnd() * .5, l, r }; G.add(g); MKI.bf.push(g); }
+    const pg = new THREE.PlaneGeometry(.09, .07), pm = new THREE.MeshBasicMaterial({ color: 0xffc4d8, side: THREE.DoubleSide, transparent: true, opacity: .9 });
+    MKI.pt = new THREE.InstancedMesh(pg, pm, 40); MKI.pt.frustumCulled = false; MKI.pt.count = MKI_PETAL.length ? 40 : 0; MKI.pt.userData.p = []; for (let k = 0; k < 40; k++) MKI.pt.userData.p.push({ x: 0, y: -9, z: 0, vy: 0, ph: rnd() * 6.28 }); G.add(MKI.pt); }
+}
+/* every frame while you are on (or near) the market island: butterflies, petals, mist, twinkle */
+function mkiFairyTick(dt, near) {
+  if (MKI.grass) for (const m of MKI.grass) m.visible = near;
+  if (MKI.pt) MKI.pt.visible = near; if (MKI.bf) for (const b of MKI.bf) b.visible = near;
+  if (!near) return; const T = MKI.t, ob = mkiFairyTick.ob || (mkiFairyTick.ob = new THREE.Object3D());
+  if (MKI.bf) for (const b of MKI.bf) { const u = b.userData, a = T * u.sp + u.ph, x = u.hx + Math.sin(a) * 2.2 + Math.sin(a * 2.3) * .8, z = u.hz + Math.cos(a * .8) * 2 + Math.cos(a * 1.7) * .6, [px, pz] = [MKI.lx + x, MKI.lz + z];
+    b.position.set(px, mkiHillY(x, z) + .7 + Math.sin(a * 3.1) * .35, pz); b.rotation.y = -a * .9; const f = Math.sin(T * 18 + u.ph) * 1.1; u.l.rotation.y = f; u.r.rotation.y = -f; }
+  if (MKI.pt && MKI_PETAL.length) { const P = MKI.pt.userData.p; P.forEach((q, i) => { if (q.y < .02) { const s = MKI_PETAL[(Math.random() * MKI_PETAL.length) | 0]; q.x = MKI.lx + s[0] + (Math.random() - .5) * 3; q.z = MKI.lz + s[1] + (Math.random() - .5) * 3; q.y = 2.5 + Math.random() * 2; q.vy = .35 + Math.random() * .3; }
+      q.y -= q.vy * dt; const wx = (typeof WIND !== 'undefined' ? Math.cos(WIND.a) : .5) * .5, wz = (typeof WIND !== 'undefined' ? Math.sin(WIND.a) : .3) * .5; q.x += (wx + Math.sin(T * 2 + q.ph) * .3) * dt; q.z += (wz + Math.cos(T * 1.7 + q.ph) * .3) * dt;
+      ob.position.set(q.x, q.y, q.z); ob.rotation.set(T * 2 + q.ph, T * 1.3 + q.ph, 0); ob.scale.setScalar(1); ob.updateMatrix(); MKI.pt.setMatrixAt(i, ob.matrix); }); MKI.pt.instanceMatrix.needsUpdate = true; }
+  if (MKI.mist) MKI.mist.forEach((s, i) => { const k = (T * .4 + i * .2) % 1; s.position.y = .3 + k * 1.6; s.material.opacity = .45 * (1 - k); s.scale.setScalar(1.2 + k * 1.4); });
+  if (MKI.foam) MKI.foam.material.opacity = .4 + Math.sin(T * 5) * .15;
+  if (MKI.fl) { const night = typeof DN !== 'undefined' ? DN.night : 0; MKI.fl.forEach(s => { const k = .3 + .25 * night + .12 * Math.sin(T * 2.4 + s.userData.ph); s.scale.set(k + .1, k + .1, 1); }); }
+}
 /* ---- the town round the shops: hills with pines and a windmill, houses, warehouses, trees, gardens ---- */
 function mkiTown(G, W, L, lam) {
   const HX = (x, z) => [HOME.x + MKI.lx + x, HOME.z + MKI.lz + z];
@@ -41799,9 +41916,9 @@ function mkiTown(G, W, L, lam) {
     for (let k = 0; k < 4; k++) { const b = new THREE.Group(); b.rotation.z = k * Math.PI / 2; const arm = new THREE.Mesh(new THREE.BoxGeometry(.16, 4.4, .12), fm); arm.position.y = 2.2; b.add(arm); const sail = new THREE.Mesh(new THREE.BoxGeometry(.9, 3.4, .05), wm); sail.position.set(.5, 2.5, .04); b.add(sail); sl.add(b); }
     G.add(sl); MKI.mill = sl; }
   // houses: walls, gable roof, door, windows, chimney, flower box
-  const WALLS = [0xe8dcc0, 0xd8c8a8, 0xc8d8d0, 0xe0c8b8, 0xd0d8e0, 0xe8e0c8, 0xd8b8a0, 0xc8c0d8, 0xe0d0b0], ROOFS = [0x8a3a2a, 0x3a5a7a, 0x6a4a30, 0x4a6a4a, 0x9a5a30, 0x5a3a4a, 0x7a3a2a, 0x3a4a5a, 0x8a6a3a];
+  const WALLS = [0xf6e9cc, 0xd4ebd8, 0xf4d6cc, 0xd2e4f2, 0xe2d8f0, 0xf6e8b0, 0xf0dcc4, 0xd8ecd0, 0xf6dce4], ROOFS = [0xc8553d, 0x3f8a8a, 0x8a4a72, 0x5a8a3a, 0xc0703a, 0x3a5a9a, 0xb84a4a, 0x2f7a6a, 0x9a5a3a];
   MKI_HOUSE.forEach(([x, z, rot, w, d], n) => {
-    const c = Math.cos(rot), s = Math.sin(rot), H = 2.8, a = .52, hd = d / 2, rise = hd * Math.tan(a), wall = WALLS[n % 9], roof = ROOFS[n % 9];
+    const c = Math.cos(rot), s = Math.sin(rot), H = 2.8, a = .74, hd = d / 2, rise = hd * Math.tan(a), wall = WALLS[n % 9], roof = ROOFS[n % 9];
     const B = (lx, ly, lz, sw, sh, sdp, col, rx, rz) => { const [px, pz] = L(x + lx * c + lz * s, z - lx * s + lz * c); W.box(px, ly, pz, sw, sh, sdp, col, rx || 0, rot, rz || 0); };
     B(0, .08, 0, w + .3, .16, d + .3, 0x9a9488); B(0, H / 2 + .1, 0, w, H, d, wall);
     B(0, .2, 0, w + .06, .24, d + .06, 0x8a8478);
@@ -41812,6 +41929,8 @@ function mkiTown(G, W, L, lam) {
     B(w * .2, 1.55, hd + .03, .9, .8, .05, 0x3a5068); B(w * .2, 1.55, hd + .05, 1.04, .08, .05, 0xf0e8d8); B(w * .2, 1.12, hd + .14, 1.0, .18, .26, 0x6a4a30);
     for (let k = 0; k < 3; k++) B(w * .2 - .3 + k * .3, 1.28, hd + .16, .2, .18, .16, [0xd84a4a, 0xf0d040, 0xe878b8][k]);
     B(0, 1.55, -hd - .03, .8, .7, .05, 0x3a5068); for (const sx of [1, -1]) B(sx * (w / 2 + .03), 1.55, 0, .05, .7, .8, 0x3a5068);
+    // rose bushes by the door (storybook look)
+    for (let k = 0; k < 5; k++) { B(-w * .22 + (k < 3 ? -.75 : .75), .3 + (k % 3) * .32, hd + .22, .34, .3, .3, 0x4a8a3a); B(-w * .22 + (k < 3 ? -.75 : .75), .42 + (k % 3) * .32, hd + .36, .12, .12, .12, [0xe85a6a, 0xf6a0b8, 0xfff0f0][k % 3]); }
     const [wx, wz] = HX(x, z), qx = Math.abs(c) > .5 ? w / 2 + .15 : d / 2 + .15, qz = Math.abs(c) > .5 ? d / 2 + .15 : w / 2 + .15; addBox(wx, wz, qx, qz);
     // back yard: a small fence and a bush or a washing line
     for (let k = 0; k < 7; k++) B(-w / 2 + k * w / 6, .45, -hd - 1.6, .1, .9, .1, 0xe8e0d0); B(0, .7, -hd - 1.6, w, .08, .06, 0xe8e0d0);
@@ -41822,13 +41941,13 @@ function mkiTown(G, W, L, lam) {
   MKI_WARE.forEach(([x, z, rot], n) => {
     const c = Math.cos(rot), s = Math.sin(rot), w = 8, d = 6, H = 4.2, a = .26, hd = d / 2, rise = hd * Math.tan(a);
     const B = (lx, ly, lz, sw, sh, sdp, col, rx, rz) => { const [px, pz] = L(x + lx * c + lz * s, z - lx * s + lz * c); W.box(px, ly, pz, sw, sh, sdp, col, rx || 0, rot, rz || 0); };
-    const wc = n ? 0x7a8a90 : 0x9a8a6a, wd = n ? 0x6a7a80 : 0x8a7a5a;
+    const wc = n ? 0x8fae8a : 0xb04a3a, wd = n ? 0x7a9a76 : 0x983e30;
     B(0, .1, 0, w + .6, .2, d + .6, 0x8a8478); B(0, H / 2, 0, w, H, d, wc);
     for (let k = 0; k <= 16; k++) for (const sz of [1, -1]) B(-w / 2 + k * w / 16, H / 2, sz * (hd + .03), .12, H, .05, wd);
     for (let k = 0; k <= 12; k++) for (const sx of [1, -1]) B(sx * (w / 2 + .03), H / 2, -hd + k * d / 12, .05, H, .12, wd);
-    for (const sg of [1, -1]) B(0, H + rise / 2, sg * hd / 2, w + .6, .12, hd / Math.cos(a) + .4, 0x5a5a5e, sg * a);
+    for (const sg of [1, -1]) B(0, H + rise / 2, sg * hd / 2, w + .6, .12, hd / Math.cos(a) + .4, n ? 0x5a4a3a : 0x4a5a4a, sg * a);
     for (const sx of [1, -1]) for (let i = 0; i < 3; i++) B(sx * (w / 2), H + (i + .5) * rise / 3, 0, .1, rise / 3 + .02, d * (1 - (i + .5) / 3), wc);
-    B(0, 1.65, hd + .05, 3.8, 3.3, .08, 0x4a4a4e); for (let k = 0; k < 11; k++) B(0, .2 + k * .3, hd + .1, 3.8, .04, .04, 0x6a6a70);
+    B(0, 1.65, hd + .05, 3.8, 3.3, .08, 0x7a4a2a); B(0, 1.65, hd + .1, 3.9, .12, .06, 0xf4efe2); B(0, 1.65, hd + .1, .12, 3.3, .06, 0xf4efe2); for (const q of [-1, 1]) B(q * .95, 1.65, hd + .11, .1, 3.7, .05, 0xf4efe2, 0, 0, q * .72); B(0, 3.32, hd + .1, 4, .12, .06, 0xf4efe2);
     B(0, 3.6, hd + .06, 4.2, .2, .1, 0xd8a840); B(2.9, 1.2, hd + .04, .8, 2.1, .06, 0x6a4a30);
     const sg = new THREE.Mesh(new THREE.PlaneGeometry(1.7, .6), mkiSign('仓库 ' + (n + 1), '#2a3a4a', '#ffe08a')); { const [px, pz] = L(x + 0 * c + (hd + .12) * s, z + (hd + .12) * c); sg.position.set(px, 4.0, pz); } sg.rotation.y = rot; G.add(sg);
     const [wx, wz] = HX(x, z), qx = Math.abs(c) > .5 ? w / 2 + .2 : d / 2 + .2, qz = Math.abs(c) > .5 ? d / 2 + .2 : w / 2 + .2; addBox(wx, wz, qx, qz);
@@ -41843,13 +41962,17 @@ function mkiTown(G, W, L, lam) {
   const segD = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); };
   const free = (x, z, m) => mkiIn(MKI_POLY, x, z, .93) && !shopNear(x, z, 3.2 + m) && !MKI_HOUSE.some(([hx, hz, , w, d]) => Math.abs(x - hx) < w / 2 + 1 + m && Math.abs(z - hz) < d / 2 + 2.3 + m)
     && !MKI_WARE.some(([hx, hz]) => Math.abs(x - hx) < 6.2 + m && Math.abs(z - hz) < 4.8 + m) && !MKI_HILL.some(H => Math.hypot(x - H.x, z - H.z) < H.r + 1 + m)
-    && !MKI_ST.some(S0 => S0.p.some((q, i) => i && segD(x, z, S0.p[i - 1], q) < S0.w / 2 + 1.2 + m)) && Math.hypot(x - MKI_SQ[0], z - MKI_SQ[1]) > 6.5 + m && Math.hypot(x - MKI_J0[0], z - MKI_J0[1]) > 4 && Math.hypot(x - 50, z - 5) > 3;
+    && !MKI_ST.some(S0 => S0.p.some((q, i) => i && segD(x, z, S0.p[i - 1], q) < S0.w / 2 + 1.2 + m)) && Math.hypot(x - MKI_SQ[0], z - MKI_SQ[1]) > 6.5 + m && Math.hypot(x - MKI_J0[0], z - MKI_J0[1]) > 4 && Math.hypot(x - 50, z - 5) > 3 && !mkiWet(x, z, 1.4 + m);
   const used = [];
-  for (let gx = -24; gx <= 54; gx += 3.2) for (let gz = -26; gz <= 25; gz += 3.2) { const x = gx + (rnd() - .5) * 2, z = gz + (rnd() - .5) * 2; if (!free(x, z, .3) || used.some(([ux, uz]) => Math.hypot(x - ux, z - uz) < 3.4)) continue;
+  for (let gx = -24; gx <= 54; gx += 3.2) for (let gz = -34; gz <= 25; gz += 3.2) { const x = gx + (rnd() - .5) * 2, z = gz + (rnd() - .5) * 2; if (!free(x, z, .3) || used.some(([ux, uz]) => Math.hypot(x - ux, z - uz) < 3.4)) continue;
     const coast = !mkiIn(MKI_POLY, x, z, .78), roll = rnd(); used.push([x, z]); const [wx, wz] = HX(x, z);
-    if (coast) { if (roll < .7) { tree('palm', x, z, 0, 5.5 + rnd() * 2); addCircle(wx, wz, .4); } else { const [px, pz] = L(x, z); W.box(px, .3, pz, 1.2, .7, 1, 0x8e8a82, .3, rnd() * 3, .2); addCircle(wx, wz, .6); } }
-    else if (roll < .55) { tree('oak', x, z, 0, 4.2 + rnd() * 2.2); addCircle(wx, wz, .5); }
-    else if (roll < .72) { tree('pine', x, z, 0, 4.5 + rnd() * 2); addCircle(wx, wz, .45); }
+    const shore = !mkiIn(MKI_POLY, x, z, .86);
+    if (shore) { if (roll < .55) { tree('palm', x, z, 0, 5.5 + rnd() * 2); addCircle(wx, wz, .4); } else mkiBush(W, L, x, z, rnd); }
+    else if (coast && roll < .5) mkiBush(W, L, x, z, rnd);
+    else if (roll < .38) { tree('oak', x, z, 0, 4.6 + rnd() * 2.6, MKI_LEAF[(rnd() * MKI_LEAF.length) | 0]); addCircle(wx, wz, .5); mkiShrooms(W, L, x + 1.1, z + .6, rnd); }
+    else if (roll < .56) { mkiTreeT(W, L, MKI_SAK, x, z, 0, 4.2 + rnd() * 1.6, rnd); addCircle(wx, wz, .5); MKI_PETAL.push([x, z]); }
+    else if (roll < .7) { tree('pine', x, z, 0, 4.8 + rnd() * 2.4); addCircle(wx, wz, .45); mkiShrooms(W, L, x - .9, z + .8, rnd); }
+    else if (roll < .78) mkiBush(W, L, x, z, rnd);
     else { const [px, pz] = L(x, z); for (let k = 0; k < 6; k++) { const a = k / 6 * 6.28; W.box(px + Math.cos(a) * .9, .15, pz + Math.sin(a) * .9, .7, .3, .25, 0x9a9488, 0, -a + 1.57, 0); }
       W.box(px, .22, pz, 1.5, .2, 1.5, 0x5a4030); for (let k = 0; k < 7; k++) W.box(px + (rnd() - .5) * 1.2, .42, pz + (rnd() - .5) * 1.2, .22, .22, .22, [0xd84a4a, 0xf0d040, 0xe878b8, 0xf0f0f0, 0x9a6ad0][k % 5]); }
   }
@@ -41862,11 +41985,11 @@ function mkiTown(G, W, L, lam) {
   const slab = (k, depth, top, c) => { const g = new THREE.ExtrudeGeometry(mkiShape(k), { depth, bevelEnabled: false }); const m = new THREE.Mesh(g, lam(c, { flatShading: true })); m.rotation.x = -Math.PI / 2; m.position.set(MKI.lx, top - depth, MKI.lz); G.add(m); return m; };
   slab(1.2, .5, -.95, 0xa89060);   // shallow wet sand under water
   slab(1.1, 1.4, -.12, 0xd8c08a);  // beach
-  { const g = new THREE.ShapeGeometry(mkiShape(.9)); const m = new THREE.Mesh(g, lam(0x5f8a42)); m.rotation.x = -Math.PI / 2; m.position.set(MKI.lx, -.04, MKI.lz); G.add(m); }   // grass
+  { const g = new THREE.ShapeGeometry(mkiShape(.9)); const m = new THREE.Mesh(g, lam(0x4f7e38)); m.rotation.x = -Math.PI / 2; m.position.set(MKI.lx, -.04, MKI.lz); G.add(m); }   // grass
   const W = new Batch(), sb = MKI.st, L = (x, z) => [MKI.lx + x, MKI.lz + z];
   // streets (flagstones) + the square
   for (const S0 of MKI_ST) for (let i = 1; i < S0.p.length; i++) { const [ax, az] = S0.p[i - 1], [bx, bz] = S0.p[i], dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz), a = Math.atan2(dx, dz);
-    const [cx, cz] = L((ax + bx) / 2, (az + bz) / 2); W.box(cx, -.005, cz, S0.w, .06, len + S0.w * .6, 0xbcae94, 0, a, 0);
+    const [cx, cz] = L((ax + bx) / 2, (az + bz) / 2); W.box(cx, -.005, cz, S0.w, .06, len + S0.w * .6, 0xd8c9a6, 0, a, 0);
     for (let k = 0; k < len / 1.3; k++) { const f = (k + .5) / (len / 1.3), [px, pz] = L(ax + dx * f, az + dz * f); W.box(px, .03, pz, S0.w * .9, .02, .07, 0x9a8e78, 0, a, 0); } }
   { const [sx, sz] = L(MKI_SQ[0], MKI_SQ[1]); for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; W.box(sx + Math.sin(a) * 2.4, .0, sz + Math.cos(a) * 2.4, 2.4, .07, 4.4, i % 2 ? 0xc8b89a : 0xb8a888, 0, a, 0); } }
   // jetty toward the home island
@@ -41903,6 +42026,7 @@ function mkiTown(G, W, L, lam) {
   for (const [x, z, a] of [[-20, -6, .3], [-19.5, 5.5, -.2]]) { const [px, pz] = L(x, z); for (const s of [-1.2, 1.2]) W.box(px + Math.cos(a) * s, .9, pz - Math.sin(a) * s, .1, 1.8, .1, 0x5e4128); W.box(px, 1.6, pz, 2.6, .06, .06, 0x5e4128, 0, a + Math.PI / 2, 0); W.box(px, 1.15, pz, 2.4, .9, .03, 0x6a8a7a, 0, a + Math.PI / 2, 0); addCircle(HOME.x + px, HOME.z + pz, .9); }
   for (let i = 0; i < 6; i++) { const [px, pz] = L(-21 + (i % 3) * .8, (i < 3 ? -3 : 2.5) + (i % 2) * .5); W.box(px, .35, pz, .7, .7, .7, i % 3 ? 0x9a7450 : 0x6a8aa0, 0, i, 0); }
   mkiTown(G, W, L, lam);
+  mkiFairy(G, W, L);
   // ten shops along the streets
   MKI_M.forEach((M, i) => {
     const [sx, sz, fa] = MKI_SHOP[i], [cx, cz] = L(sx, sz), co = Math.cos(fa), si = Math.sin(fa);
@@ -42010,6 +42134,7 @@ function mkiTick(dt) {
   MKI.near = best; if (best >= 0) MKI.cur = best;
   if (!S.isl) return;
   if (here && MKI.mill) MKI.mill.rotation.z -= dt * .7;
+  try { mkiFairyTick(dt, Math.hypot(player.pos.x - MKI.x, player.pos.z - MKI.z) < MKI_R + 60); } catch (e) { }
   if (here && MKI.ban) MKI.ban.forEach((m, i) => { m.rotation.z = Math.sin(MKI.t * 2.2 + i) * .08; });
   for (const s of MKI.st) { if (s.ph < 1 || (s.ph === 2) !== here) continue; const h = s.h, wx = HOME.x + h.g.position.x, wz = HOME.z + h.g.position.z, dx = player.pos.x - wx, dz = player.pos.z - wz, d = Math.hypot(dx, dz);
     let want = 0; if (d < 12) { want = Math.atan2(dx, dz) - s.fa; while (want > Math.PI) want -= 2 * Math.PI; while (want < -Math.PI) want += 2 * Math.PI; want = Math.max(-1, Math.min(1, want)); }
@@ -43690,4 +43815,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797083680').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797084178').catch(()=>{});</script></body></html>
