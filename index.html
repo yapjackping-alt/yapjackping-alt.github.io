@@ -5967,7 +5967,7 @@ let _tradeShown = false;
 function merchTick(dt) {
   { const d = traderFace(homeM, dt, homeM.x, homeM.z); homeM.near = d < 5 && !S.dead; }
   const show = nearMerchant() !== null;
-  const lbl = nearMerchant() === 'vil' ? '和' + nearVil.role + nearVil.name + '交易' : '和福叔交易'; if (show !== _tradeShown || lbl !== $('bTrade').textContent) { _tradeShown = show; $('bTrade').style.display = show ? 'block' : 'none'; $('bTrade').textContent = lbl; }
+  const nm = nearMerchant(), lbl = nm === 'vil' ? '和' + nearVil.role + nearVil.name + '交易' : nm === 'mki' && typeof MKI_M !== 'undefined' ? '和' + MKI_M[MKI.cur].n + '交易' : '和福叔交易'; if (show !== _tradeShown || lbl !== $('bTrade').textContent) { _tradeShown = show; $('bTrade').style.display = show ? 'block' : 'none'; $('bTrade').textContent = lbl; }
 }
 function nearMerchant() { return homeM.near ? 'home' : (!S.isl && nearVil) ? 'vil' : null; }
 
@@ -11237,13 +11237,13 @@ S.boat = false;
 })();
 function boatPlace() { const g = BOAT.g; if (!g) return; g.visible = !!S.isl; g.position.set(BOAT.x, -.25 + Math.sin(S.t * 1.6) * .06, BOAT.z); g.rotation.set(Math.sin(S.t * 1.2) * .03, BOAT.r, Math.sin(S.t * 1.4) * .03); }
 const boatNear = () => S.isl && !S.boat && !S.dead && Math.hypot(player.pos.x - BOAT.x, player.pos.z - BOAT.z) < 4.4;
-const boatShore = () => S.boat && Math.hypot(player.pos.x - HOME.x, player.pos.z - HOME.z) < ISL_R + 22;
+const boatShore = () => S.boat && (Math.hypot(player.pos.x - HOME.x, player.pos.z - HOME.z) < ISL_R + 22 || (typeof mkiDock === 'function' && mkiDock()));   /* 海上集市 jetty too (z_mkisle.js) */
 let _islets = null;
 function isletList() { if (_islets) return _islets; _islets = [];
   try { islandG.children.forEach(o => { const p = o.geometry && o.geometry.parameters, d = Math.hypot(o.position.x, o.position.z); if (p && p.radiusBottom && d > 150 && d < 300 && o.position.y < 0) _islets.push({ x: HOME.x + o.position.x, z: HOME.z + o.position.z, r: p.radiusBottom + 2.5 }); }); } catch (e) { }
   return _islets; }
 function boatBoard() { if (!boatNear()) return; fishStop(); S.boat = true; player.pos.x = BOAT.x; player.pos.z = BOAT.z; BOAT.lx = BOAT.x; BOAT.lz = BOAT.z; feed('上船了：用摇杆开船，海上可以钓鱼，离岸 150 米外是深海', '#7de0ff'); try { sfx.pick(); } catch (e) { } }
-function boatLeave() { if (!boatShore()) { feed('靠近海岛岸边才能下船', '#ff9b8a'); return; } fishStop();
+function boatLeave() { if (typeof mkiDock === 'function' && mkiDock()) { mkiLeaveBoat(); return; } if (!boatShore()) { feed('靠近海岛岸边才能下船', '#ff9b8a'); return; } fishStop();
   const dx = player.pos.x - HOME.x, dz = player.pos.z - HOME.z, d = Math.hypot(dx, dz) || 1; S.boat = false;
   BOAT.x = HOME.x + dx / d * (ISL_R + 12); BOAT.z = HOME.z + dz / d * (ISL_R + 12); player.pos.x = HOME.x + dx / d * (ISL_R + 8); player.pos.z = HOME.z + dz / d * (ISL_R + 8); try { sfx.pick(); } catch (e) { } }
 function boatTick(dt) {
@@ -11258,6 +11258,7 @@ function boatTick(dt) {
     if (d > 300) { player.pos.x = HOME.x + dx / d * 300; player.pos.z = HOME.z + dz / d * 300; S.seaT = (S.seaT || 0) - dt; if (S.seaT <= 0) { S.seaT = 3; feed('再往外就迷路了，回去吧', '#7de0ff'); } }
     if (Math.abs(player.pos.x - PAD.x) < 6 && player.pos.z > PAD.z - 4 && player.pos.z < HOME.z - ISL_R) player.pos.x = PAD.x + (player.pos.x < PAD.x ? -6 : 6);   // around the pier
     for (const I of isletList()) { const ix = player.pos.x - I.x, iz = player.pos.z - I.z, id = Math.hypot(ix, iz) || 1; if (id < I.r) { player.pos.x = I.x + ix / id * I.r; player.pos.z = I.z + iz / id * I.r; } }
+    if (typeof mkiBoatPush === 'function') mkiBoatPush();
     BOAT.x = player.pos.x; BOAT.z = player.pos.z; BOAT.lx = player.pos.x; BOAT.lz = player.pos.z;
     // stand on the deck, legs still
     pm.g.position.y = .25 + Math.sin(S.t * 1.6) * .06; pm.legL.rotation.x = pm.legR.rotation.x = 0; pm.body.position.y = 0;
@@ -41615,6 +41616,359 @@ shopLoad = (o => function (d) { o(d); S.fus = null; try { const f = d && d.sh &&
   '.fu3none{font-size:12.5px;color:#9a8a78;text-align:center;padding:12px}.fu3det .qctl{min-width:0;flex:none}' +
   '@media (orientation:landscape) and (min-width:700px){.fu3main{flex-direction:row;align-items:flex-start}.fu3body{flex:1;min-width:0}.fu3det{flex:0 0 260px;position:sticky;top:0}.fu3sp{grid-template-columns:repeat(3,1fr)}}';
   try { document.head.appendChild(st); } catch (e) { } })();
+/* ============ 海上集市 · 十个地区的商人（owner 12 Dec：每个区一个商人，在海岛不远处开一座新小岛，坐渔船过去，不是传送；
+   完成一个地区的主线，那个地区的商人就搬来开店）============
+   小岛在海岛东边约 170 米（MKI.lx/lz，岛上坐标），从海岛岸边开渔船过去不到一分钟。木栈道码头朝着海岛，十间店围着中间的广场，
+   每间照它地区的风格装修（颜色、屋顶、招牌）。没开张的店拉着木板，挂着「完成第 N 章开张」。
+   每个商人卖：本地区特产材料（本地丧尸材料 + 一样基础材料，价格按价格规则，不会比晶石便宜）、只有他家有的特色料理
+   （吃了有 10 分钟增益）、每周一只本地区的宠物幼崽 / 蛋（每周限 1）。不收东西（收东西找福叔）。
+   岛上走路：海岛的边界（ISL_R+9 / 游泳 ISL_R+45）在集市岛附近不管用，集市岛有自己的边界（MKI.R+15），游不过去，只能坐船。 */
+const MKI = { lx: 172, lz: -20, R: 24, g: null, st: [], near: -1, cur: 0, t: 0, init: false };
+MKI.x = HOME.x + MKI.lx; MKI.z = HOME.z + MKI.lz;
+{ const dx = HOME.x - MKI.x, dz = HOME.z - MKI.z, d = Math.hypot(dx, dz); MKI.jx = dx / d; MKI.jz = dz / d; MKI.ja = Math.atan2(MKI.jx, MKI.jz); }
+const MKI_JL = 14;   // jetty length past the island edge
+/* the ten merchants (t = land) */
+const MKI_M = [
+  { t: 1, n: '阿海', role: '渔家摊主', shop: '海港椰香', wall: 0x3f8a6a, wall2: 0x2f6e54, roof: 0xd9a84a, roof2: 0xb88a34, sb: '#1f4a3a', sf: '#ffe9a0',
+    look: { sex: 'm', age: 'adult', skin: NPC_SKIN[3], top: 0x2a8a6a, bottom: 0x6a3a2a, hat: 'songkok', hatC: 0x1a1a1a, acc: ['sarong'] },
+    face: { skin: '#b7855a', hat: 'songkok', hc: '#1c1c1c' },
+    mat: [['zs1', 10], ['vine', 20]], dish: ['md1', '椰浆饭', '椰浆煮的香饭配辣酱、花生和小鱼干，灰港人早上就吃这个。', '#f2e6c8', 'bowl', 40, 10, ['regen', 2, 600]],
+    hi: '早上好！来一包椰浆饭吗？刚包好的。', come: '灰港的阿海把摊子搬到东边海上的集市了，卖椰浆饭，说要谢谢你把灰港清干净。' },
+  { t: 2, n: '奥萨', role: '林间猎户', shop: '林间熏屋', wall: 0x7a5236, wall2: 0x5e3e28, roof: 0x3e5a3a, roof2: 0x2e4a2c, sb: '#2a3a24', sf: '#e8f0d8',
+    look: { sex: 'f', age: 'adult', skin: NPC_SKIN[0], hair: 'braid', hairC: 0xe0c070, top: 0x6a7a4a, bottom: 0x4a3a2a, hat: 'wool', hatC: 0xb83a2a, acc: ['apron'] },
+    face: { skin: '#f0caa8', hat: 'wool', hc: '#b83a2a', hair: '#e0c070', f: 1 },
+    mat: [['zs2', 10], ['wood', 30]], dish: ['md2', '熏鱼黑麦面包', '烟熏过的鱼片夹在黑麦面包里，林子里的猎人出门都带两块。', '#a8784a', 'plate', 35, 25, ['hpPct', .18, 600]],
+    hi: '进来烤烤火。熏鱼面包，吃了扛打。', come: '枯木林的奥萨也来了海上集市，她的熏鱼黑麦面包吃了能多扛几下。' },
+  { t: 3, n: '卡西姆', role: '驼队商人', shop: '驼铃香料', wall: 0xd8b878, wall2: 0xc09a58, roof: 0xb83a3a, roof2: 0xe8d8b0, sb: '#6a2a1a', sf: '#ffe2a0', aw: [0xb83a3a, 0xf0e2c0],
+    look: { sex: 'm', age: 'adult', skin: NPC_SKIN[3], top: 0xe8dcc0, bottom: 0x8a6a4a, hat: 'turban', hatC: 0xf0ece0, beard: true, beardC: 0x1e1410, acc: ['robe'] },
+    face: { skin: '#b8865c', hat: 'turban', hc: '#f2eee2', beard: '#1e1410' },
+    mat: [['zs3', 10], ['rock', 10]], dish: ['md3', '椰枣烤饼', '夹着椰枣和香料的烤饼，驼队在沙漠里赶路就靠它。', '#d8a058', 'wrap', 30, 0, ['spd', .14, 600]],
+    hi: '朋友，闻闻这香料！椰枣烤饼，吃了走路都轻快。', come: '流沙原的卡西姆带着驼铃到了海上集市，他的椰枣烤饼吃了走得快。' },
+  { t: 4, n: '杰克大叔', role: '沼泽厨子', shop: '沼泽小馆', wall: 0x5a6a4a, wall2: 0x48563a, roof: 0x6a5a3a, roof2: 0x564a2e, sb: '#2a2e1a', sf: '#d8f0a0',
+    look: { sex: 'm', age: 'old', skin: NPC_SKIN[4], top: 0x6a5a8a, bottom: 0x3a4a5a, hat: 'cap', hatC: 0x2a4a6a, acc: ['vest'] },
+    face: { skin: '#8a5a3a', hat: 'cap', hc: '#2a4a6a', beard: '#e8e4dc' },
+    mat: [['zs4', 10], ['flesh', 20]], dish: ['md4', '秋葵浓汤', '一锅秋葵、香肠和米饭熬成的浓汤，沼泽里的人喝了驱湿气。', '#8a7a3a', 'bowl', 45, 20, ['regen', 3, 600]],
+    hi: '坐，坐！秋葵浓汤一碗，喝完伤口自己好。', come: '腐沼的杰克大叔在海上集市开了小馆，他的秋葵浓汤喝了伤口好得快。' },
+  { t: 5, n: '伊万娜', role: '皮货商', shop: '暖炉皮货', wall: 0x7a3a3a, wall2: 0x5e2a2a, roof: 0xe8eef2, roof2: 0xb8c4cc, sb: '#3a1a1a', sf: '#fff0e0',
+    look: { sex: 'f', age: 'adult', skin: NPC_SKIN[0], hair: 'long', hairC: 0x6a4a2a, top: 0x8a2a2a, bottom: 0x3a3030, hat: 'fur', hatC: 0x6a5040, acc: ['furcoat'] },
+    face: { skin: '#f2d0b4', hat: 'fur', hc: '#6a5040', hair: '#6a4a2a', f: 1 },
+    mat: [['zs5', 10], ['metal', 20]], dish: ['md5', '罗宋汤', '红菜头和牛肉熬的热汤，寒霜岭的人说一碗下去连骨头都暖了。', '#b83a4a', 'bowl', 45, 30, ['hpPct', .24, 600]],
+    hi: '外面冷吧？来碗罗宋汤，暖到骨头里。', come: '寒霜岭的伊万娜把暖炉皮货搬到了海上集市，罗宋汤一碗，最大生命多一截。' },
+  { t: 6, n: '健次', role: '面馆老板', shop: '铁屋面馆', wall: 0x5a5e66, wall2: 0x44484e, roof: 0x8a3a2a, roof2: 0x6a2a1e, sb: '#1e1e22', sf: '#ffffff', aw: [0x2a2a30, 0xe8e0d0],
+    look: { sex: 'm', age: 'adult', skin: NPC_SKIN[1], top: 0xe8e4dc, bottom: 0x2a2a30, hat: 'bandana', hatC: 0x1e2a4a, acc: ['apron'] },
+    face: { skin: '#e2b896', hat: 'bandana', hc: '#1e2a4a' },
+    mat: [['zs6', 10], ['circuit', 5]], dish: ['md6', '叉烧拉面', '骨汤熬了一整夜的拉面，铺着叉烧和半颗溏心蛋。', '#e8c890', 'bowl', 50, 15, ['crit', .1, 600]],
+    hi: 'いらっしゃい！叉烧拉面，汤是熬了一整夜的。', come: '铁锈城的健次在海上集市开了铁屋面馆，叉烧拉面吃完下手更准。' },
+  { t: 7, n: '玛丽索', role: '玉米饼摊主', shop: '赤砂玉米屋', wall: 0xc8603a, wall2: 0xa84a2a, roof: 0x3a8a8a, roof2: 0xe8c040, sb: '#5a1e10', sf: '#ffe070', aw: [0x3a8a8a, 0xe8c040],
+    look: { sex: 'f', age: 'adult', skin: NPC_SKIN[2], hair: 'pony', hairC: 0x1e1410, top: 0xe8c040, bottom: 0x3a6a8a, hat: 'straw', hatC: 0xd8b060, acc: ['poncho'] },
+    face: { skin: '#c8966c', hat: 'sombrero', hc: '#d8b060', hair: '#1e1410', f: 1 },
+    mat: [['zs7', 10], ['powder', 10]], dish: ['md7', '辣肉塔可', '玉米饼卷着辣炒肉和莎莎酱，赤岩谷的人吃完就去打架。', '#e0803a', 'wrap', 40, 10, ['dmg', .13, 600]],
+    hi: '¡Hola! 辣肉塔可，吃完拳头都硬了。', come: '赤岩谷的玛丽索在海上集市支起了玉米饼摊，辣肉塔可吃完伤害更高。' },
+  { t: 8, n: '老哈里', role: '矿工食堂掌勺', shop: '矿工食堂', wall: 0x4a4440, wall2: 0x36302c, roof: 0x8a2a1e, roof2: 0x6a1e16, sb: '#1a1210', sf: '#ffb070',
+    look: { sex: 'm', age: 'old', skin: NPC_SKIN[0], top: 0x5a4a3a, bottom: 0x2a2a2a, hat: 'hardhat', hatC: 0xe8b830, acc: ['gloves'] },
+    face: { skin: '#eac2a0', hat: 'hard', hc: '#e8b830', beard: '#d8d4cc' },
+    mat: [['zs8', 10], ['steel', 2]], dish: ['md8', '牧羊人派', '肉末和土豆泥烤成的派，矿工下井前一人一块。', '#d8a860', 'plate', 55, 35, ['hpPct', .26, 600]],
+    hi: '下井前吃一块牧羊人派，老规矩。', come: '熔火原的老哈里把矿工食堂开到了海上集市，牧羊人派又顶饿又扛打。' },
+  { t: 9, n: '云伯', role: '茶点铺掌柜', shop: '云记茶点', wall: 0x8a2a2a, wall2: 0x6a1e1e, roof: 0x2a2a30, roof2: 0x1a1a20, sb: '#3a0e0e', sf: '#ffd27a',
+    look: { sex: 'm', age: 'old', skin: NPC_SKIN[1], top: 0x3a4a6a, bottom: 0x2a2a30, hat: 'conical', hatC: 0xc8a868, beard: true, acc: ['robe'] },
+    face: { skin: '#e0b896', hat: 'none', hc: '#3a3a3a', beard: '#ece8e0', bald: 1 },
+    mat: [['zs9', 10], ['serum', 2]], dish: ['md9', '红油饺子', '皮薄馅大的饺子淋上红油，暗影原的人说吃了眼睛亮。', '#e86a4a', 'plate', 45, 15, ['crit', .13, 600]],
+    hi: '坐下喝口茶，饺子马上好。', come: '暗影原的云伯在海上集市开了云记茶点，红油饺子吃了暴击更高。' },
+  { t: 10, n: '铁砧', role: '前哨军需官', shop: '前哨补给站', wall: 0x4a5a3a, wall2: 0x3a4a2e, roof: 0x5a6a4a, roof2: 0x3a4430, sb: '#1a2214', sf: '#d8ff8a',
+    look: { sex: 'm', age: 'adult', skin: NPC_SKIN[2], top: 0x4a5a3a, bottom: 0x3a4430, hat: 'helmet', hatC: 0x4a5a3a, acc: ['vest', 'belt'] },
+    face: { skin: '#c8966c', hat: 'helmet', hc: '#4a5a3a' },
+    mat: [['zs10', 10], ['crystal', 1]], dish: ['md10', '军用热食罐头', '拉开就自己发热的罐头，炖牛肉加豆子，前哨的兵就靠它撑着。', '#7a8a5a', 'can', 60, 30, ['dmg', .18, 600]],
+    hi: '立正！……开个玩笑。罐头管够，吃完上战场。', come: '余烬之心前哨的军需官铁砧也到了海上集市，军用热食罐头吃完伤害大涨。' }
+];
+const MKI_SPMAX = 1;   // cubs a week per merchant
+const mkiOpen = t => { try { return !!S.story && (S.story.c > t || (typeof stDone === 'function' && stDone())); } catch (e) { return false; } };
+/* ---- the dishes: food items only these merchants sell ---- */
+(function mkiDishes() {
+  for (const M of MKI_M) { const [k, n, d, c, kind, food, heal, buff] = M.dish;
+    FOODS[k] = { n, r: 2, food, heal, buff, c, d, src: '海上集市 · ' + M.shop + '（' + M.n + '）有卖。只此一家。' };
+    MAT[k] = { n, c, r: 2 }; if (!(k in S.inv)) S.inv[k] = 0;
+    const bt = BUFF_N[buff[0]] ? BUFF_N[buff[0]][1] : buff[0], bv = buff[0] === 'regen' ? '每秒 +' + buff[1] : '+' + Math.round(buff[1] * 100) + '%';
+    M.eff = '饱食 +' + food + (heal ? '，回复 ' + heal + ' 生命' : '') + '，10 分钟内' + bt + ' ' + bv;
+    ITEMS[k] = { n, r: 2, cat: 'food', d, use: M.eff + '。在背包里点「食用」。', src: FOODS[k].src };
+    M.dk = k; M.dp = 80 + 40 * M.t; }
+} )();
+(function mkiDishModels() { try {
+  const L = c => new THREE.MeshLambertMaterial({ color: c }), B = (g, w, h, d, c, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), L(c)); m.position.set(x, y, z); g.add(m); return m; },
+    CY = (g, r1, r2, h, c, x, y, z, n) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, n || 16), L(c)); m.position.set(x, y, z); g.add(m); return m; };
+  const BUILD = {
+    bowl(g, c, k) { CY(g, .48, .3, .32, 0xf2efe8, 0, 0, 0); CY(g, .44, .44, .04, c, 0, .15, 0);
+      if (k === 'md6') { CY(g, .13, .13, .05, 0xf8f0e0, -.15, .18, .05); CY(g, .07, .07, .06, 0xf0b030, -.15, .2, .05); B(g, .3, .04, .14, 0xc0603a, .12, .18, -.1); B(g, .5, .02, .03, 0x3a2a1a, .1, .3, .2).rotation.y = .4; }
+      else if (k === 'md1') { CY(g, .22, .26, .2, 0xfaf6ec, 0, .22, 0); B(g, .16, .05, .1, 0xc8301e, .22, .18, .05); B(g, .1, .05, .1, 0xc89050, -.2, .18, .1); }
+      else { for (let i = 0; i < 4; i++) B(g, .1, .06, .1, i % 2 ? 0x6a8a3a : 0xc87a4a, Math.cos(i * 1.6) * .22, .18, Math.sin(i * 1.6) * .22); } },
+    plate(g, c, k) { CY(g, .55, .48, .06, 0xf2efe8, 0, 0, 0);
+      if (k === 'md9') { for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(new THREE.SphereGeometry(.13, 8, 6), L(0xf4ecd8)); m.scale.set(1.4, .7, .9); m.position.set(Math.cos(i) * .28, .08, Math.sin(i) * .28); g.add(m); } CY(g, .2, .2, .02, 0xd83a1e, 0, .05, 0); }
+      else if (k === 'md8') { CY(g, .38, .4, .22, 0xc8843a, 0, .13, 0); CY(g, .36, .36, .04, 0xf0d890, 0, .26, 0); }
+      else { B(g, .7, .16, .32, c, 0, .12, 0); B(g, .66, .05, .28, 0xe8a070, 0, .22, 0); } },
+    wrap(g, c, k) { CY(g, .55, .48, .06, 0xf2efe8, 0, 0, 0); for (let i = 0; i < 2; i++) { const m = new THREE.Mesh(new THREE.CylinderGeometry(.16, .16, .7, 10, 1, false, 0, Math.PI * 1.4), L(k === 'md7' ? 0xe8c060 : 0xd8a868)); m.rotation.z = Math.PI / 2; m.position.set(0, .16, -.15 + i * .3); g.add(m);
+      B(g, .6, .08, .1, k === 'md7' ? 0xc84a2a : 0x6a3a1a, 0, .2, -.15 + i * .3); } },
+    can(g, c) { CY(g, .3, .3, .62, 0x6a7a4a, 0, 0, 0, 14); CY(g, .31, .31, .06, 0xa8b0a0, 0, .32, 0, 14); CY(g, .31, .31, .06, 0xa8b0a0, 0, -.32, 0, 14); B(g, .5, .22, .02, 0xd8c890, 0, 0, .3); B(g, .08, .02, .2, 0xc8c8c8, .1, .36, 0); }
+  };
+  const M2 = {}; for (const M of MKI_M) { const [k, , , c, kind] = M.dish; M2[k] = g => BUILD[kind](g, new THREE.Color(c).getHex(), k); }
+  Object.assign(IMODEL, M2);
+  const cv = document.createElement('canvas'); const R = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  R.setPixelRatio(1); if (R.setClearColor) R.setClearColor(0x000000, 0);
+  const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xffd8c0, 0x3a2a48, 1.0));
+  const key = new THREE.DirectionalLight(0xffb888, 1.05); key.position.set(-2, 3, 3); sc.add(key); const fill = new THREE.DirectionalLight(0x9aa0e0, .45); fill.position.set(3, 1, -1); sc.add(fill);
+  const cam = new THREE.PerspectiveCamera(28, 1, .1, 100); R.setSize(160, 160, false);
+  for (const k in M2) { const obj = buildItem(k), holder = new THREE.Group(); holder.add(obj); sc.add(holder); holder.rotation.set(.55, -.55, 0); holder.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(holder), ctr = new THREE.Vector3(), size = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(size); holder.position.sub(ctr);
+    const tf = Math.tan(cam.fov * Math.PI / 360), rad = Math.max(size.x, size.y) * .5 * 1.12, dist = rad / tf + size.z * .5;
+    cam.position.set(0, 0, dist); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix(); R.render(sc, cam); ICON_URL[k] = R.domElement.toDataURL('image/png'); sc.remove(holder); }
+  try { R.dispose(); if (R.forceContextLoss) R.forceContextLoss(); } catch (e) { }
+} catch (e) { } })();
+/* ---- prices: materials follow the island-merchant rule (never under 晶石价 ÷ 0.85, even with 讨价还价) ---- */
+function mkiMatP(k, n) { const G = econGem(); if (G[k] == null) return null; return Math.ceil(G[k] * n * ECON.GEM_COIN / (1 - ECON.SHOP_DISC) * 1.08); }
+const mkiCubs = t => { try { return Object.keys(PTK).filter(k => PTK[k].t === t && k !== 'dog' && ITEMS['cub_' + k]); } catch (e) { return []; } };
+const mkiCubP = t => 2500 + 1000 * t;
+function mkiWeekCub(t) { const L = mkiCubs(t); if (!L.length) return null; const w = typeof gsWeek === 'function' ? gsWeek() : '0'; let h = t * 31; for (const ch of String(w)) h = (h * 33 + ch.charCodeAt(0)) >>> 0; return L[h % L.length]; }
+function mkiSave0() { if (!S.mki) S.mki = { a: {}, w: '', c: {} }; const w = typeof gsWeek === 'function' ? gsWeek() : ''; if (S.mki.w !== w) { S.mki.w = w; S.mki.c = {}; } return S.mki; }
+/* ---- 3D: the island, the jetty, ten stalls ---- */
+function mkiSign(txt, bg, fg) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 72; const x = c.getContext('2d');
+  x.fillStyle = '#2a1a10'; x.fillRect(0, 0, 256, 72); x.fillStyle = bg; x.fillRect(5, 5, 246, 62);
+  x.fillStyle = fg; x.font = 'bold ' + (txt.length > 4 ? 34 : 40) + 'px "PingFang SC","Microsoft YaHei",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 128, 38);
+  return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c) });
+}
+function mkiPl(lx, lz, a) { return [MKI.lx + lx * Math.cos(a) + lz * Math.sin(a), MKI.lz - lx * Math.sin(a) + lz * Math.cos(a)]; }
+(function mkiBuild() { try {
+  const G = new THREE.Group(); islandG.add(G); MKI.g = G;
+  const lam = (c, o) => new THREE.MeshLambertMaterial(Object.assign({ color: c }, o || {}));
+  // ground: sand island + shallow rim, stone plaza
+  const sand = new THREE.Mesh(new THREE.CylinderGeometry(MKI.R + 3, MKI.R + 10, 1.2, 44), lam(0xd8c08a)); sand.position.set(MKI.lx, -.66, MKI.lz); G.add(sand);
+  const wet = new THREE.Mesh(new THREE.CylinderGeometry(MKI.R + 10, MKI.R + 13, .4, 44), lam(0xb8a070)); wet.position.set(MKI.lx, -1.4, MKI.lz); G.add(wet);
+  const grass = new THREE.Mesh(new THREE.CylinderGeometry(MKI.R - .5, MKI.R + .5, .1, 44), lam(0x5f8a42)); grass.position.set(MKI.lx, -.06, MKI.lz); G.add(grass);
+  const plaza = new THREE.Mesh(new THREE.CylinderGeometry(13, 13.3, .12, 20), lam(0xc8b89a)); plaza.position.set(MKI.lx, -.02, MKI.lz); G.add(plaza);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(10.6, 11.2, 40), lam(0x8a6e52)); ring.rotation.x = -Math.PI / 2; ring.position.set(MKI.lx, .05, MKI.lz); G.add(ring);
+  const inner = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, .14, 12), lam(0x9a8e7a)); inner.position.set(MKI.lx, -.01, MKI.lz); G.add(inner);
+  const W = new Batch(), sb = MKI.st;
+  // jetty toward the home island
+  { const a = MKI.ja; for (let i = 0; i < 23; i++) { const t = MKI.R - 2 + i * .7, [px, pz] = [MKI.lx + MKI.jx * t, MKI.lz + MKI.jz * t]; W.box(px, -.04, pz, 3, .1, .62, i % 2 ? 0x9a7450 : 0x8a6644, 0, a, 0); }
+    for (let i = 0; i <= 4; i++) { const t = MKI.R + i * 3.4; for (const s of [-1.6, 1.6]) { const px = MKI.lx + MKI.jx * t + MKI.jz * s, pz = MKI.lz + MKI.jz * t - MKI.jx * s; W.box(px, -.6, pz, .26, 1.6, .26, 0x5e4128); W.box(px, .45, pz, .14, .9, .14, 0x6e4c30); } }
+    for (const s of [-1.6, 1.6]) { const t = MKI.R + 6.8, px = MKI.lx + MKI.jx * t + MKI.jz * s, pz = MKI.lz + MKI.jz * t - MKI.jx * s; W.box(px, .86, pz, .08, .08, 13.6, 0xc8b490, 0, a, 0); }
+    // entrance arch at the jetty head: two posts, a beam and the market sign
+    const t0 = MKI.R - 1.2; for (const s of [-2.2, 2.2]) { const px = MKI.lx + MKI.jx * t0 + MKI.jz * s, pz = MKI.lz + MKI.jz * t0 - MKI.jx * s; W.box(px, 1.6, pz, .34, 3.2, .34, 0x8a3a2a); W.box(px, 3.25, pz, .5, .14, .5, 0xd8a840); }
+    W.box(MKI.lx + MKI.jx * t0, 3.05, MKI.lz + MKI.jz * t0, 5.2, .26, .3, 0x8a3a2a, 0, a, 0);
+    const sg = new THREE.Mesh(new THREE.PlaneGeometry(2.6, .74), mkiSign('海上集市', '#8a2a1a', '#ffe08a')); sg.position.set(MKI.lx + MKI.jx * (t0 + .2), 2.5, MKI.lz + MKI.jz * (t0 + .2)); sg.rotation.y = a; G.add(sg);
+    const sg2 = sg.clone(); sg2.position.set(MKI.lx + MKI.jx * (t0 - .2), 2.5, MKI.lz + MKI.jz * (t0 - .2)); sg2.rotation.y = a + Math.PI; G.add(sg2);
+    W.box(MKI.lx + MKI.jx * t0, 2.5, MKI.lz + MKI.jz * t0, 2.8, .9, .2, 0x5a2a1a, 0, a, 0); }
+  for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2, r0 = 4.6, r1 = 13; W.box(MKI.lx + Math.sin(a) * (r0 + r1) / 2, .045, MKI.lz + Math.cos(a) * (r0 + r1) / 2, .06, .02, r1 - r0, 0xa8987c, 0, a, 0); }
+  for (let i = 0; i < 7; i++) { const t = 12.6 + i * 1.6; W.box(MKI.lx + MKI.jx * t, -.0, MKI.lz + MKI.jz * t, 3.4, .06, 1.5, i % 2 ? 0xc8b89a : 0xbcac8e, 0, MKI.ja + (i % 3 - 1) * .08, 0); }
+  // centre: a lantern mast with banners and a stone basin
+  W.box(MKI.lx, 3, MKI.lz, .3, 6, .3, 0x6e4c30); W.box(MKI.lx, 6.1, MKI.lz, .55, .25, .55, 0xd8a840);
+  for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; W.box(MKI.lx + Math.cos(a) * 1.5, .25, MKI.lz + Math.sin(a) * 1.5, 1.2, .5, .35, 0x9a9488, 0, -a + Math.PI / 2, 0); }
+  { const wtr = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, .05, 16), lam(0x4aa8c8, { transparent: true, opacity: .8 })); wtr.position.set(MKI.lx, .38, MKI.lz); G.add(wtr); }
+  const banners = []; for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + .4, m = new THREE.Mesh(new THREE.PlaneGeometry(.8, 1.5), lam([0xc8402a, 0xe0b040, 0x3a8a8a, 0x8a4ac8][i], { side: THREE.DoubleSide })); m.position.set(MKI.lx + Math.sin(a) * .5, 4.6, MKI.lz + Math.cos(a) * .5); m.rotation.y = a; G.add(m); banners.push(m); } MKI.ban = banners;
+  // lantern posts round the plaza + palms round the edge
+  const glows = []; const gm = new THREE.SpriteMaterial({ map: glowTex('rgba(255,236,170,1)', 'rgba(255,140,40,.7)'), blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + .26; if (Math.abs(((a - MKI.ja + 9 * Math.PI) % (2 * Math.PI)) - Math.PI) < .3) continue; const px = MKI.lx + Math.sin(a) * 9.6, pz = MKI.lz + Math.cos(a) * 9.6;
+    W.box(px, 1.4, pz, .16, 2.8, .16, 0x3a2a20); W.box(px, 2.85, pz, .36, .4, .36, 0xc8402a); const s = new THREE.Sprite(gm); s.position.set(px, 2.85, pz); s.scale.set(1.1, 1.1, 1); G.add(s); glows.push(s); }
+  for (let i = 0; i < 9; i++) { const a = MKI.ja + .4 + i * (2 * Math.PI - .8) / 8, r = MKI.R + .6, px = MKI.lx + Math.sin(a) * r, pz = MKI.lz + Math.cos(a) * r, h = 4.2 + (i * 37 % 5) * .3, lean = ((i * 13) % 5 - 2) * .06;
+    for (let k = 0; k < 6; k++) W.box(px + lean * k * .35 * Math.sin(a), h / 12 + k * h / 6, pz + lean * k * .35 * Math.cos(a), .3 - k * .02, h / 6 + .02, .3 - k * .02, k % 2 ? 0x8a6a48 : 0x7a5a3a);
+    const tx = px + lean * 2.1 * Math.sin(a), tz = pz + lean * 2.1 * Math.cos(a); for (let k = 0; k < 6; k++) { const b = k / 6 * 6.28; W.box(tx + Math.cos(b) * 1.0, h - .15, tz + Math.sin(b) * 1.0, 2.1, .06, .5, k % 2 ? 0x4f8a3a : 0x6aa04a, 0, -b, -.35); }
+    addCircle(HOME.x + px, HOME.z + pz, .4); }
+  // crates and barrels by the jetty
+  for (let i = 0; i < 5; i++) { const s = i % 2 ? -3 : 3, t = MKI.R - 3.4 - (i >> 1) * 1.1, px = MKI.lx + MKI.jx * t + MKI.jz * s, pz = MKI.lz + MKI.jz * t - MKI.jx * s; W.box(px, .35, pz, .7, .7, .7, i % 3 ? 0x9a7450 : 0x6a8aa0, 0, MKI.ja + i, 0); }
+  // ten stalls on a ring, facing the plaza, a gap where the jetty comes in
+  const span = 2 * Math.PI - 1.1;
+  MKI_M.forEach((M, i) => {
+    const th = MKI.ja + .55 + i * span / 9, cx = MKI.lx + Math.sin(th) * 15, cz = MKI.lz + Math.cos(th) * 15, fa = th + Math.PI, co = Math.cos(fa), si = Math.sin(fa);
+    const P = (lx, lz) => [cx + lx * co + lz * si, cz - lx * si + lz * co];
+    const Bx = (w, h, d, c, lx, ly, lz, rx, ry, rz) => { const [x, z] = P(lx, lz); W.box(x, ly, z, w, h, d, c, rx || 0, fa + (ry || 0), rz || 0); };
+    const wl = M.wall, w2 = M.wall2;
+    Bx(3.2, .14, 1.9, 0x5e4128, 0, .07, 0);
+    for (const [px, pz] of [[-1.5, -.82], [1.5, -.82], [-1.5, .82], [1.5, .82]]) Bx(.14, pz < 0 ? 3.3 : 3.0, .14, w2, px, pz < 0 ? 1.65 : 1.5, pz);
+    for (let k = 0; k < 8; k++) Bx(.4, 3.2, .06, k % 2 ? wl : w2, -1.4 + k * .4, 1.6, -.84);
+    for (const k of [-1, 1]) Bx(.06, 2.4, 1.5, wl, k * 1.5, 1.2, -.06);
+    for (const sy of [1.35, 2.05]) Bx(2.8, .06, .32, 0x5e4128, 0, sy, -.66);
+    const gc = [0xc94f3c, 0x4a8fc9, 0xe0b040, 0x6aa84f, 0xd98a3a, 0x9a6ad0, 0xe8e0d0, M.roof];
+    for (let k = 0; k < 9; k++) { const h = .16 + (k * 37 % 5) * .03; Bx(.18, h, .16, gc[(k + i) % gc.length], -1.15 + k * .29, 1.38 + h / 2, -.68); }
+    for (let k = 0; k < 6; k++) Bx(.24, .2, .2, gc[(k + i + 3) % gc.length], -1.05 + k * .42, 2.18, -.68);
+    Bx(2.9, .95, .42, wl, 0, .62, .62); Bx(3.05, .07, .52, 0xa98154, 0, 1.12, .62);
+    for (let k = 0; k < 5; k++) Bx(.04, .8, .01, w2, -1.2 + k * .6, .62, .84);
+    // roof: tin / tiles, or a striped cloth awning
+    if (M.aw) { for (let k = 0; k < 8; k++) Bx(.4, .05, 2.2, M.aw[k % 2], -1.4 + k * .4, 3.1, .05, .2); for (let k = 0; k < 8; k++) Bx(.4, .3, .04, M.aw[k % 2], -1.4 + k * .4, 2.7, 1.12); }
+    else for (let k = 0; k < 9; k++) Bx(.37, .05, 2.2, k % 2 ? M.roof : M.roof2, -1.48 + k * .37, 3.15, .05, .2, 0, k % 2 ? .06 : -.06);
+    const sy0 = M.aw ? 3.5 : 2.78, sz0 = M.aw ? 1.14 : .87; Bx(1.9, .56, .04, 0x2a1a10, 0, sy0, sz0);
+    const sg = new THREE.Mesh(new THREE.PlaneGeometry(1.78, .5), mkiSign(M.shop, M.sb, M.sf)); { const [x, z] = P(0, sz0 + .03); sg.position.set(x, sy0, z); } sg.rotation.y = fa; G.add(sg);
+    // shutter (closed until the land's chapter is done)
+    const sh = new THREE.Group(); { const [x, z] = P(0, .86); sh.position.set(x, 0, z); } sh.rotation.y = fa; G.add(sh);
+    for (let k = 0; k < 7; k++) { const m = box(.42, 1.36, .05, mat(k % 2 ? 0x7a5a3a : 0x6a4a30), -1.26 + k * .42, 1.84, 0, sh); }
+    box(2.9, .1, .07, mat(0x4a3220), 0, 1.6, .03, sh); box(2.9, .1, .07, mat(0x4a3220), 0, 2.15, .03, sh);
+    const lk = npcLabel(M.shop + ' · 未开张', '完成第 ' + M.t + ' 章开张', '#b8a890'); { const [x, z] = P(0, 1.2); lk.position.set(x, 3.7, z); } G.add(lk);
+    // merchant behind the counter
+    const h = makeNpc(M.look); { const [x, z] = P(0, -.3); h.g.position.set(x, .14, z); } h.g.rotation.y = fa; G.add(h.g);
+    mkiFace(h, M); const tag = npcLabel(M.n, M.role, '#ffd27a'); tag.position.set(0, 3.0, 0); h.g.add(tag);
+    // obstacles: counter + back wall (axis boxes only exist, so a row of circles)
+    const obs = []; for (const lx of [-1.1, 0, 1.1]) { const [x, z] = P(lx, .1); obs.push(addCircle(HOME.x + x, HOME.z + z, .95)); }
+    const [fx, fz] = P(0, 2.1);
+    sb.push({ M, i, th, fa, cx, cz, sh, lk, h, fx: HOME.x + fx, fz: HOME.z + fz, ry: 0, wave: 0, near0: false, idle: 3 + i, act: 0, actT: 0 });
+  });
+  addCircle(MKI.x, MKI.z, 1.9);
+  const wm = W.mesh(chunkMatL); if (wm) { wm.castShadow = true; wm.receiveShadow = true; G.add(wm); }
+  MKI.glows = glows;
+} catch (e) { console.error('mki build', e); } })();
+function mkiFace(h, M) { try {   // friendly face on top of makeNpc's eyes: nose, smile, cheeks (+ moustache for men without a beard)
+  const b = h.body, hy = 2.05, fz = .224;
+  npcBox(.07, .07, .05, 0xb87a56, 0, hy - .05, fz + .02, b);
+  npcBox(.1, .025, .02, 0x6a3030, 0, hy - .155, fz + .006, b); for (const sd of [-1, 1]) npcBox(.03, .025, .02, 0x6a3030, sd * .062, hy - .142, fz + .006, b);
+  for (const sd of [-1, 1]) npcBox(.07, .04, .01, 0xe89a88, sd * .14, hy - .07, fz + .004, b);
+  if (M.look.sex === 'm' && !M.look.beard && M.look.age !== 'old') for (const sd of [-1, 1]) npcBox(.1, .03, .03, 0x2a1a12, sd * .05, hy - .1, fz + .012, b, 0, 0, sd * -.2);
+} catch (e) { } }
+/* ---- open / closed state of each stall ---- */
+function mkiState() {
+  for (const s of MKI.st) { const o = mkiOpen(s.M.t); if (s.o === o) continue; s.o = o; s.sh.visible = !o; s.h.g.visible = o; if (o) { if (s.lk.parent) s.lk.parent.remove(s.lk); } else if (!s.lk.parent) MKI.g.add(s.lk); }
+}
+/* ---- on the market island: land, zone, water ---- */
+function mkiOnJetty(x, z) { const dx = x - MKI.x, dz = z - MKI.z, t = dx * MKI.jx + dz * MKI.jz, s = dx * MKI.jz - dz * MKI.jx; return t > MKI.R - 3 && t < MKI.R + MKI_JL + .6 && Math.abs(s) < 1.55; }
+function mkiLand(x, z) { return Math.hypot(x - MKI.x, z - MKI.z) < MKI.R + 3 || mkiOnJetty(x, z); }
+function mkiZone(x, z) { return Math.hypot(x - MKI.x, z - MKI.z) < MKI.R + 15 + MKI_JL * .3; }
+function mkiHere() { return !!S.isl && !S.dun && mkiZone(player.pos.x, player.pos.z); }
+islWaterLevel = (o => function (x, z) { if (mkiLand(x, z)) return null; return o(x, z); })(islWaterLevel);
+// the home island's walls don't hold here; the market island has its own edge (you can't swim across: only by boat)
+islandTick = (o => function (dt) { const px = player.pos.x, pz = player.pos.z, r = o(dt);
+  try { if (!S.boat && S.isl && !S.dun && mkiZone(px, pz)) { let x = px, z = pz; const dx = x - MKI.x, dz = z - MKI.z, d = Math.hypot(dx, dz) || 1, lim = MKI.R + 15;
+      if (d > lim && !mkiOnJetty(x, z)) { x = MKI.x + dx / d * lim; z = MKI.z + dz / d * lim; } player.pos.x = x; player.pos.z = z; } } catch (e) { }
+  return r; })(islandTick);
+// no building over here
+toggleBuild = (o => function () { if (!buildOpen && mkiHere()) { feed('海上集市不能建造，回你的海岛再盖吧', '#ffb48a'); return; } return o.apply(this, arguments); })(toggleBuild);
+/* ---- the fishing boat: docks at the jetty, you step off onto the planks ---- */
+function mkiDock() { return S.boat && Math.hypot(player.pos.x - MKI.x, player.pos.z - MKI.z) < MKI.R + MKI_JL + 12; }
+function mkiDockPos() { const t = MKI.R + MKI_JL + 1.2, s = 2.7; return { x: MKI.x + MKI.jx * t + MKI.jz * s, z: MKI.z + MKI.jz * t - MKI.jx * s }; }
+function mkiLeaveBoat() { try { fishStop(); } catch (e) { } const D = mkiDockPos(); S.boat = false; BOAT.x = D.x; BOAT.z = D.z; BOAT.r = MKI.ja + Math.PI;
+  const t = MKI.R + MKI_JL - 1.2; player.pos.x = MKI.x + MKI.jx * t; player.pos.z = MKI.z + MKI.jz * t; player.face = MKI.ja + Math.PI;
+  try { sfx.pick(); } catch (e) { } if (!S.mki || !S.mki.seen) { mkiSave0().seen = 1; banner('海上集市', mkiCount() + ' 家店开张 · 走进去看看'); } }
+function mkiBoatPush() { if (!S.boat) return; const dx = player.pos.x - MKI.x, dz = player.pos.z - MKI.z, d = Math.hypot(dx, dz) || 1, lim = MKI.R + 5;
+  if (d < lim) { player.pos.x = MKI.x + dx / d * lim; player.pos.z = MKI.z + dz / d * lim; }
+  const t = dx * MKI.jx + dz * MKI.jz, s = dx * MKI.jz - dz * MKI.jx; if (t > MKI.R && t < MKI.R + MKI_JL + .8 && Math.abs(s) < 2.3) { const ns = s < 0 ? -2.3 : 2.3, k = ns - s; player.pos.x += MKI.jz * k; player.pos.z -= MKI.jx * k; } }
+const mkiCount = () => MKI_M.filter(M => mkiOpen(M.t)).length;
+/* ---- nearest open merchant you stand in front of ---- */
+function mkiTick(dt) {
+  if (!MKI.g) return; mkiState();
+  const here = mkiHere(); MKI.t += dt;
+  // the boat always waits at the island you are on
+  try { if (S.isl && !S.boat && !S.dead) { const bm = Math.hypot(BOAT.x - MKI.x, BOAT.z - MKI.z);
+      if (here && mkiLand(player.pos.x, player.pos.z) && bm > MKI.R + MKI_JL + 14) { const D = mkiDockPos(); BOAT.x = D.x; BOAT.z = D.z; BOAT.r = MKI.ja + Math.PI; }
+      else if (!here && Math.hypot(player.pos.x - HOME.x, player.pos.z - HOME.z) < ISL_R + 12 && bm < MKI.R + MKI_JL + 14) { BOAT.x = FB_HOME.x; BOAT.z = FB_HOME.z; BOAT.r = Math.PI / 2; } } } catch (e) { }
+  let best = -1, bd = 3.6;
+  if (here && !S.boat && !S.dead) for (const s of MKI.st) { if (!s.o) continue; const d = Math.hypot(player.pos.x - s.fx, player.pos.z - s.fz); if (d < bd) { bd = d; best = s.i; } }
+  MKI.near = best; if (best >= 0) MKI.cur = best;
+  if (!here) return;
+  // banners flap, merchants look at you, wave when you walk up, keep busy otherwise
+  if (MKI.ban) MKI.ban.forEach((m, i) => { m.rotation.z = Math.sin(MKI.t * 2.2 + i) * .08; });
+  for (const s of MKI.st) { if (!s.o) continue; const h = s.h, wx = HOME.x + h.g.position.x, wz = HOME.z + h.g.position.z, dx = player.pos.x - wx, dz = player.pos.z - wz, d = Math.hypot(dx, dz);
+    let want = 0; if (d < 12) { want = Math.atan2(dx, dz) - s.fa; while (want > Math.PI) want -= 2 * Math.PI; while (want < -Math.PI) want += 2 * Math.PI; want = Math.max(-1, Math.min(1, want)); }
+    s.ry += (want - s.ry) * Math.min(1, dt * 4); h.g.rotation.y = s.fa + s.ry;
+    const near = d < 6; if (near && !s.near0) s.wave = 1.6; s.near0 = near;
+    const aR = h.armR, aL = h.armL; s.idle -= dt;
+    if (s.wave > 0) { s.wave -= dt; aR.rotation.set(-.3, 0, 2.5 + Math.sin(MKI.t * 14) * .35); aL.rotation.set(0, 0, 0); }
+    else { if (s.idle <= 0) { s.idle = 5 + Math.random() * 6; s.act = Math.random() < .5 ? 1 : 2; s.actT = 2.2; } s.actT -= dt;
+      if (s.actT > 0 && s.act === 1) { aL.rotation.set(-1.1, 0, Math.sin(MKI.t * 6) * .35); aR.rotation.set(0, 0, 0); h.head.rotation.x = 0; }
+      else if (s.actT > 0 && s.act === 2) { aR.rotation.set(-.9, 0, 0); aL.rotation.set(-.9 + Math.sin(MKI.t * 9) * .12, 0, 0); h.head.rotation.x = .25; }
+      else { aR.rotation.set(0, 0, 0); aL.rotation.set(0, 0, 0); h.head.rotation.x = 0; } } }
+}
+/* ---- a merchant arrives when his land's chapter is done ---- */
+function mkiArrive() { const m = mkiSave0();
+  if (!MKI.init) { MKI.init = true; let n = 0; if (!m.ok) { for (const M of MKI_M) if (mkiOpen(M.t)) { m.a[M.t] = 1; n++; } m.ok = 1;
+      if (n) setTimeout(() => { try { feed('海上集市（海岛东边，坐渔船过去）有 ' + n + ' 家店开张了', '#ffd27a'); } catch (e) { } }, 6000); } return; }
+  for (const M of MKI_M) if (mkiOpen(M.t) && !m.a[M.t]) { m.a[M.t] = 1; const first = M.t === 1;
+    try { banner(M.shop + ' 开张了', '海上集市 · ' + M.n, 3); } catch (e) { }
+    try { storyTalk([['老陈', first ? '海岛东边那座小岛，以前是渔民赶海的集市。' + M.come + '上渔船往东开一小段就到，码头朝着咱们这边。' : M.come]]); } catch (e) { }
+    try { saveGame(); } catch (e) { } }
+}
+petsTick = (o => function (dt) { const r = o(dt); try { mkiTick(dt); MKI.ck = (MKI.ck || 0) - dt; if (MKI.ck <= 0) { MKI.ck = 1; mkiArrive(); } } catch (e) { } return r; })(petsTick);
+nearMerchant = (o => function () { const r = o(); if (r) return r; return S.isl && MKI.near >= 0 ? 'mki' : null; })(nearMerchant);
+regionHud = (o => function () { if (S.isl && !S.dun && mkiZone(player.pos.x, player.pos.z)) { const e = $('regTxt'); if (e && e.textContent !== '海上集市') { e.textContent = '海上集市'; try { _regTxt = '海上集市'; } catch (er) { } } return; } return o.apply(this, arguments); })(regionHud);
+/* ---- the island maps ---- */
+drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && typeof mctx !== 'undefined') { const c = mctx, k = _mapK || 2, x = tx(MKI.x), z = tz(MKI.z), sc = Math.abs(tx(MKI.x + 10) - x) / 10;
+      c.fillStyle = '#d8c08a'; c.beginPath(); c.arc(x, z, (MKI.R + 3) * sc, 0, 7); c.fill(); c.fillStyle = '#b8ad98'; c.beginPath(); c.arc(x, z, 10 * sc, 0, 7); c.fill();
+      c.strokeStyle = '#9a7450'; c.lineWidth = Math.max(1.5 * k, 3 * sc); c.beginPath(); c.moveTo(tx(MKI.x + MKI.jx * (MKI.R - 2)), tz(MKI.z + MKI.jz * (MKI.R - 2))); c.lineTo(tx(MKI.x + MKI.jx * (MKI.R + MKI_JL)), tz(MKI.z + MKI.jz * (MKI.R + MKI_JL))); c.stroke();
+      for (const s of MKI.st) { c.fillStyle = s.o ? '#ffd27a' : '#6a6058'; c.beginPath(); c.arc(tx(HOME.x + s.cx), tz(HOME.z + s.cz), Math.max(1.6 * k, 1.4 * sc), 0, 7); c.fill(); }
+      if (sc * MKI.R > 14 * k) { c.font = '700 ' + 11 * k + 'px sans-serif'; c.textAlign = 'center'; c.fillStyle = '#ffe9b0'; c.fillText('海上集市', x, z - (MKI.R + 5) * sc); } } } catch (e) { }
+  return o(tx, tz, edgeMark); })(drawExtraRadar);
+/* ---- trade page: the merchant's face, his goods ---- */
+function mkiSvg(F, x) { const E = (typeof FU3_EXP !== 'undefined' && FU3_EXP[x]) || FU3_EXP.idle, sk = F.skin, hc = F.hc;
+  let back = '', hat = '', hair = '', beard = '';
+  if (F.f) back = '<path d="M13 30q-2 22 4 30h30q6-8 4-30z" fill="' + F.hair + '"/>';
+  if (F.hair && F.f) hair = '<path d="M16 28q16-12 32 0q-3-6-16-7q-13 1-16 7z" fill="' + F.hair + '"/>';
+  if (F.beard) beard = '<path d="M17 42q3 16 15 17q12-1 15-17q-4 6-15 6q-11 0-15-6z" fill="' + F.beard + '"/>';
+  const H = {
+    songkok: '<rect x="18" y="10" width="28" height="13" rx="3" fill="' + hc + '"/><rect x="18" y="20" width="28" height="3" fill="#3a3a3a"/>',
+    wool: '<path d="M15 26q2-18 17-18t17 18z" fill="' + hc + '"/><rect x="14" y="22" width="36" height="6" rx="3" fill="#e8e0d0"/><circle cx="32" cy="7" r="4" fill="#e8e0d0"/>',
+    turban: '<path d="M14 25q0-17 18-17t18 17z" fill="' + hc + '"/><path d="M15 21q17-8 34 0M16 16q16-6 32 2" stroke="#c8c0b0" stroke-width="1.6" fill="none"/><circle cx="32" cy="17" r="2.5" fill="#c83a3a"/>',
+    cap: '<path d="M16 24q2-14 16-14t16 14z" fill="' + hc + '"/><path d="M30 23q14-1 24 3q-8 2-24 1z" fill="' + hc + '"/>',
+    fur: '<path d="M11 28q0-22 21-22t21 22z" fill="' + hc + '"/><rect x="9" y="22" width="46" height="8" rx="4" fill="#8a7060"/>',
+    bandana: '<path d="M16 25q1-13 16-13t16 13z" fill="' + hc + '"/><rect x="15" y="21" width="34" height="5" fill="' + hc + '"/><path d="M49 22l7-3-2 7z" fill="' + hc + '"/>',
+    sombrero: '<ellipse cx="32" cy="22" rx="29" ry="5" fill="' + hc + '"/><path d="M21 22q1-15 11-15t11 15z" fill="' + hc + '"/><rect x="21" y="18" width="22" height="3" fill="#c83a3a"/>',
+    hard: '<path d="M15 25q1-16 17-16t17 16z" fill="' + hc + '"/><rect x="12" y="23" width="40" height="4" rx="2" fill="' + hc + '"/><rect x="29" y="11" width="6" height="12" rx="2" fill="#fff" opacity=".4"/><circle cx="32" cy="17" r="3" fill="#fff6c0"/>',
+    helmet: '<path d="M13 27q1-20 19-20t19 20z" fill="' + hc + '"/><rect x="12" y="24" width="40" height="4" rx="2" fill="#2e3a24"/>',
+    none: F.bald ? '<path d="M17 26q15-12 30 0" fill="none" stroke="#c8c4bc" stroke-width="2.4"/>' : ''
+  };
+  hat = H[F.hat] || '';
+  return '<svg viewBox="0 0 64 64" width="58" height="58" aria-hidden="true">' + back +
+    '<ellipse cx="32" cy="38" rx="17" ry="18" fill="' + sk + '" stroke="rgba(60,30,10,.55)" stroke-width="1.4"/>' +
+    '<ellipse cx="14.5" cy="37" rx="3" ry="4.2" fill="' + sk + '" stroke="rgba(60,30,10,.5)" stroke-width="1"/><ellipse cx="49.5" cy="37" rx="3" ry="4.2" fill="' + sk + '" stroke="rgba(60,30,10,.5)" stroke-width="1"/>' +
+    hair + beard + '<g fill="#22160e" stroke="#22160e" stroke-linecap="round">' + E.e + '</g>' +
+    '<path d="M21.5 28q3.5-2 7 0M35.5 28q3.5-2 7 0" stroke="#3a2a20" stroke-width="2.2" fill="none" stroke-linecap="round"/>' +
+    '<circle cx="20" cy="41" r="3.3" fill="#f08c80" opacity=".5"/><circle cx="44" cy="41" r="3.3" fill="#f08c80" opacity=".5"/>' +
+    '<ellipse cx="32" cy="38.5" rx="2.8" ry="3.4" fill="rgba(120,60,30,.28)"/>' +
+    '<g fill="none" stroke="#3a1a10" stroke-linecap="round">' + E.m + '</g>' + hat + '</svg>';
+}
+const MKX = { x: 'happy', say: '', sayT: 0, t: null, sel: null, open: false };
+function mkiFaceSet(x, t) { MKX.x = x; const M = MKI_M[MKI.cur]; const f = document.querySelector('.mkiface'); if (f && M) f.innerHTML = mkiSvg(M.face, x); if (t) { MKX.say = t; MKX.sayT = Date.now(); const s = document.querySelector('.mkisay'); if (s) { s.textContent = t; s.classList.remove('pop'); void s.offsetWidth; s.classList.add('pop'); } } }
+function mkiGoods(M) { const m = mkiSave0(), out = [];
+  for (const [k, n] of M.mat) { const p = mkiMatP(k, n); if (p != null) out.push({ key: 'm' + k, k, n, p, kind: 'mat', name: (MAT[k] && MAT[k].n || k) + ' ×' + n, d: (ITEMS[k] && ITEMS[k].d) || '' }); }
+  out.push({ key: 'd', k: M.dk, n: 1, p: M.dp, kind: 'dish', name: M.dish[1], d: M.dish[2] + '\n' + M.eff });
+  const ck = mkiWeekCub(M.t); if (ck) { const used = m.c[M.t] | 0; out.push({ key: 'c', k: 'cub_' + ck, n: 1, p: mkiCubP(M.t), kind: 'cub', max: Math.max(0, MKI_SPMAX - used), name: (ITEMS['cub_' + ck] && ITEMS['cub_' + ck].n) || ck, d: '本周只有 ' + MKI_SPMAX + ' 只，每周一换一种。放进宠物窝孵化 / 养大。' }); }
+  return out; }
+function mkiEach(g) { return g.kind === 'mat' ? Math.max(1, Math.round(g.p * (1 - ts('shop')))) : g.p; }
+function mkiRender() {
+  const box = $('shopList'), M = MKI_M[MKI.cur]; if (!box || !M) return; const y = box.querySelector('.fu3body') ? box.querySelector('.fu3body').scrollTop : 0;
+  $('shopCoin').textContent = S.coin; const G = mkiGoods(M);
+  let h = '<div class="fu3 mki"><div class="fu3hd" style="background:linear-gradient(135deg,' + '#' + new THREE.Color(M.wall).getHexString() + ',#2a1a10)"><span class="fu3face mkiface">' + mkiSvg(M.face, MKX.x) + '</span><div class="fu3ti"><b>' + M.shop + ' <button class="fu3i mkii" aria-label="说明">!</button></b><span class="fu3say mkisay">' + (MKX.say || '') + '</span></div>' +
+    '<div class="fu3coin">' + svgIcon('coin') + '<b>' + S.coin + '</b></div></div>' +
+    '<div class="mkiwho">' + M.n + ' · ' + M.role + ' · 来自' + (typeof regionLabel === 'function' ? regionLabel(M.t) : '第' + M.t + '区') + '</div><div class="fu3main"><div class="fu3body">';
+  const tile = (g, sub, cls, badge) => '<button class="fu3t ' + (cls || '') + (MKX.sel === g.key ? ' sel' : '') + '" data-s="' + g.key + '"><span class="fu3ic">' + svgIcon(g.k) + '</span>' + (badge ? '<i class="fu3bd">' + badge + '</i>' : '') + '<b>' + g.name + '</b><em>' + sub + '</em></button>';
+  h += '<div class="fu3sec"><b>本地特产</b><span>' + (typeof regionLabel === 'function' ? regionLabel(M.t) : '') + '的材料</span></div><div class="fu3sp">';
+  G.filter(g => g.kind === 'mat').forEach(g => { h += tile(g, mkiEach(g) + ' 币', S.coin < mkiEach(g) ? 'poor' : ''); });
+  h += '</div><div class="fu3sec"><b>特色货</b><span>只有这里有</span></div><div class="fu3sp">';
+  G.filter(g => g.kind !== 'mat').forEach(g => { h += g.kind === 'dish' ? tile(g, g.p + ' 币 · 有 ' + matHave(g.k), 'spc' + (S.coin < g.p ? ' poor' : ''), '料理') : tile(g, g.p + ' 币 · 本周剩 ' + g.max, 'spc lim' + (g.max <= 0 ? ' out' : ''), '幼崽'); });
+  h += '</div></div><div class="fu3det"></div></div></div>';
+  box.innerHTML = h;
+  const ib = box.querySelector('.mkii'); if (ib) ib.addEventListener('click', e => { e.stopPropagation(); oddsPop('海上集市 · 说明', '<p>每完成一个地区的主线，那个地区的商人就会搬来海上集市开店，十个地区一共十家。</p><p><b>本地特产</b>：这个地区的丧尸材料和一样基础材料。价格不会比晶石资源商店便宜，「讨价还价」天赋也打折。</p><p><b>特色料理</b>：只有这家卖，吃了 10 分钟增益。</p><p><b>幼崽 / 蛋</b>：每周一换一种这个地区能养的宠物，每家每周限 1 只。</p><p>商人不收东西，卖东西找海岛上的福叔。</p>'); });
+  const f = box.querySelector('.mkiface'); if (f) f.addEventListener('click', () => mkiFaceSet('wink', M.hi));
+  box.querySelectorAll('.fu3t').forEach(b => b.addEventListener('click', () => { MKX.sel = b.dataset.s; box.querySelectorAll('.fu3t').forEach(x => x.classList.toggle('sel', x === b)); mkiDetail(box); }));
+  mkiDetail(box); const bd = box.querySelector('.fu3body'); if (bd) bd.scrollTop = y;
+}
+function mkiDetail(box) { const d = box.querySelector('.fu3det'), M = MKI_M[MKI.cur]; if (!d || !M) return; d.innerHTML = '';
+  const g = mkiGoods(M).find(x => x.key === MKX.sel); if (!g) { d.innerHTML = '<div class="fu3hint">点一样东西看看</div>'; return; }
+  const each = mkiEach(g), max = g.kind === 'cub' ? g.max : 99;
+  d.innerHTML = '<div class="fu3dh"><span class="fu3ic">' + svgIcon(g.k) + '</span><div><b>' + g.name + '</b><span style="white-space:pre-line">' + g.d + '\n每份 ' + each + ' 币' + (g.kind === 'cub' ? ' · 本周还能买 ' + g.max + ' 只' : '') + '</span></div></div>';
+  d.appendChild(qtyCtl(Math.min(max, Math.floor(S.coin / each)), n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => mkiBuy(g, n)));
+}
+function mkiBuy(g, n) { const each = mkiEach(g), max = g.kind === 'cub' ? g.max : 99; n = Math.min(n, max, Math.floor(S.coin / each));
+  if (n <= 0) { mkiFaceSet('wow', g.kind === 'cub' && g.max <= 0 ? '这周的已经卖完啦，下周一再来。' : '钱不够哦。'); return; }
+  S.coin -= each * n; try { gain(g.k, g.n * n); } catch (e) { matAdd(g.k, g.n * n); }
+  if (g.kind === 'cub') { const m = mkiSave0(), t = MKI_M[MKI.cur].t; m.c[t] = (m.c[t] | 0) + n; }
+  try { sfx.pick(); } catch (e) { } refreshHud(); saveGame(); mkiFaceSet('happy', ['谢谢惠顾！', '好眼光！', '慢走，常来！'][Math.floor(Math.random() * 3)]); mkiRender(); }
+renderShop = (o => function () {
+  const sh = $('shop'); if (shopCtx !== 'mki') { MKX.open = false; return o(); }
+  if (sh) sh.classList.add('fu3on');
+  if (!MKX.open) { MKX.open = true; MKX.sel = null; MKX.x = 'happy'; MKX.say = MKI_M[MKI.cur].hi; MKX.sayT = Date.now();
+    if (typeof setInterval === 'function' && typeof clearInterval === 'function') { clearInterval(MKX.t); MKX.t = setInterval(() => {
+      if (!sh || !sh.classList.contains('show') || shopCtx !== 'mki') { clearInterval(MKX.t); MKX.open = false; return; }
+      if (Date.now() - MKX.sayT > 2200) { const r = Math.random(); mkiFaceSet(r < .45 ? 'idle' : r < .65 ? 'blink' : r < .82 ? 'wink' : 'happy'); } }, 1800); } }
+  try { mkiRender(); } catch (e) { console.error(e); }
+})(renderShop);
+shopSave = (o => function () { const r = o(); try { if (S.mki) r.mki = S.mki; } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o(d); S.mki = null; MKI.init = false; try { const m = d && d.sh && d.sh.mki; if (m) S.mki = { a: Object.assign({}, m.a || {}), w: String(m.w || ''), c: Object.assign({}, m.c || {}), ok: m.ok | 0, seen: m.seen | 0 }; } catch (e) { } })(shopLoad);
+(function mkiCss() { const st = document.createElement('style'); st.textContent =
+  '.mkiwho{font-size:12px;color:#cdbcaa;margin:-3px 2px 0}';
+  try { document.head.appendChild(st); } catch (e) { } })();
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -43094,4 +43448,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797064387').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797068496').catch(()=>{});</script></body></html>
