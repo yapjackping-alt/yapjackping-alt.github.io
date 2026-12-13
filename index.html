@@ -43623,6 +43623,133 @@ try { skinFxTick = (o => function (dt) { o(dt); try { if (!INSP.open || !INSP.b 
 /* ---------- 按钮指南 ---------- */
 try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bBuild')) || GUIDE[GUIDE.length - 1];
   if (g && !g[1].some(y => y[0] === 'bInstr')) g[1].push(['bInstr', '演奏乐器', '走到海岛上的钢琴、架子鼓、吉他架或中国鼓旁边，点「演奏」就能弹。可以几根手指一起按，吉他先点和弦再划过琴弦（电脑：钢琴用 A-L 和 W-P，鼓用数字键）']); } catch (e) { }
+/* ============ 壁灯 + 冰灯 2.0 (owner 14 Dec: 去设计壁灯和冰灯) ============
+   Two new wall lamps (k 'free', flat — place them against a wall like the 挂画):
+     wlamp  铜壁灯  — scrolled brass back plate, curled arm, a hanging hexagonal glass lantern with a candle flame.
+     wlamp2 现代壁灯 — slim metal back plate, a half-cylinder shade that washes light up and down the wall.
+   冰灯 (icelamp, z_frost.js) is rebuilt: octagonal ice plinth with a snow cap, a hexagonal carved ice lantern
+   (corner pillars, window frames, see-through panes), upturned pagoda roof with icicles and a frost finial,
+   and a glowing core that slowly turns cyan → blue → violet.
+   All lamps glow brighter at night (DN.night) and share the 6-lamp light budget (_lamps via f3Glow). */
+const LAMP2 = {
+  wlamp: ['铜壁灯', 'Brass wall lamp', { wood: 1, metal: 3 }, .3, .12, '铜灯架挂着一盏玻璃灯笼，里面点着蜡烛 · 靠墙放'],
+  wlamp2: ['现代壁灯', 'Modern wall light', { metal: 3 }, .2, .1, '半圆灯罩，光往上下两边洗墙 · 靠墙放']
+};
+for (const k in LAMP2) { const [n, en, cost, hw, hd, d] = LAMP2[k];
+  BT[k] = { name: T2(n, en), cat: 'fu', k: 'free', cost, hp: 90, hw, hd, ob: [], desc: T2(d, en) }; }
+try { BT.icelamp.desc = T2('雕花冰灯笼，冰顶挂着冰凌，里面的光慢慢变色', 'A carved ice lantern; its light slowly changes colour'); } catch (e) { }
+
+function lp2Mesh(type) {
+  const g = new THREE.Group(), u = g.userData, P = (m, geo, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); g.add(o); return o; };
+  const ph = (c, o) => new THREE.MeshPhongMaterial(Object.assign({ color: c, shininess: 60, specular: 0x554433 }, o || {}));
+  u.lamps = [];
+  if (type === 'wlamp') {
+    const brass = ph(0xb58a3a, { specular: 0xffe0a0, shininess: 80 }), dark = ph(0x3a2a18);
+    /* back plate: a scrolled shield outline, bevelled */
+    const s = new THREE.Shape(); s.moveTo(0, -.24); s.bezierCurveTo(.1, -.24, .13, -.14, .11, -.06); s.bezierCurveTo(.16, .02, .16, .14, .08, .2);
+    s.bezierCurveTo(.05, .26, 0, .28, 0, .3); s.bezierCurveTo(0, .28, -.05, .26, -.08, .2); s.bezierCurveTo(-.16, .14, -.16, .02, -.11, -.06); s.bezierCurveTo(-.13, -.14, -.1, -.24, 0, -.24);
+    const pl = P(brass, new THREE.ExtrudeGeometry(s, { depth: .02, bevelEnabled: true, bevelThickness: .01, bevelSize: .01, bevelSegments: 2, curveSegments: 10 }), 0, 1.82, -.1);
+    P(dark, new THREE.SphereGeometry(.035, 10, 8), 0, 1.86, -.06);
+    /* curled arm (tube) out from the plate, then down to the hook */
+    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 1.86, -.07), new THREE.Vector3(0, 1.95, .06), new THREE.Vector3(0, 1.98, .2), new THREE.Vector3(0, 1.94, .32), new THREE.Vector3(0, 1.86, .34)]);
+    P(brass, new THREE.TubeGeometry(c, 24, .016, 6, false));
+    const cu = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 1.9, -.06), new THREE.Vector3(0, 1.8, 0), new THREE.Vector3(0, 1.83, .08), new THREE.Vector3(0, 1.9, .07)]);
+    P(brass, new THREE.TubeGeometry(cu, 16, .011, 6, false));
+    /* hanging lantern (hex) */
+    const L = new THREE.Group(); L.position.set(0, 1.83, .34); g.add(L); u.swing = L;
+    const add = (m, geo, y) => { const o = new THREE.Mesh(geo, m); o.position.y = y; L.add(o); return o; };
+    add(brass, new THREE.TorusGeometry(.025, .006, 6, 12), 0).rotation.x = Math.PI / 2;
+    add(brass, new THREE.ConeGeometry(.11, .1, 6), -.07);
+    add(brass, new THREE.CylinderGeometry(.115, .115, .02, 6), -.125);
+    add(new THREE.MeshPhongMaterial({ color: 0xfff1d0, transparent: true, opacity: .3, shininess: 120, specular: 0xffffff, depthWrite: false }), new THREE.CylinderGeometry(.1, .085, .22, 6, 1, true), -.245);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + Math.PI / 6, b = new THREE.Mesh(new THREE.BoxGeometry(.012, .23, .012), brass); b.position.set(Math.cos(a) * .095, -.245, Math.sin(a) * .095); L.add(b); }
+    add(brass, new THREE.CylinderGeometry(.09, .07, .03, 6), -.37);
+    add(brass, new THREE.ConeGeometry(.03, .05, 6), -.4).rotation.x = Math.PI;
+    add(ph(0xf4ead8, { emissive: 0x302010 }), new THREE.CylinderGeometry(.025, .025, .08, 10), -.31);
+    const fl = add(new THREE.MeshBasicMaterial({ color: 0xffd27a }), new THREE.ConeGeometry(.018, .05, 8), -.245); u.flame = fl;
+    u.lamps.push(lp2Glow(L, 0, -.245, 0, .75, 0xffc070, 'rgba(255,200,110,.95)'));
+  } else if (type === 'wlamp2') {
+    const met = ph(0x2e3238, { specular: 0x8899aa, shininess: 90 }), inn = new THREE.MeshBasicMaterial({ color: 0xfff0d8, side: THREE.DoubleSide });
+    const s = new THREE.Shape(); s.moveTo(-.05, -.16); s.lineTo(.05, -.16); s.lineTo(.05, .16); s.lineTo(-.05, .16); s.lineTo(-.05, -.16);
+    P(met, new THREE.ExtrudeGeometry(s, { depth: .015, bevelEnabled: true, bevelThickness: .006, bevelSize: .006, bevelSegments: 1 }), 0, 1.9, -.095);
+    const sh = P(met, new THREE.CylinderGeometry(.11, .11, .3, 20, 1, true, -Math.PI / 2, Math.PI), 0, 1.9, -.07); sh.material = met.clone(); sh.material.side = THREE.DoubleSide;
+    P(inn, new THREE.CylinderGeometry(.104, .104, .3, 20, 1, true, -Math.PI / 2, Math.PI), 0, 1.9, -.07);
+    for (const y of [-.152, .152]) P(ph(0xc8a050), new THREE.TorusGeometry(.108, .006, 4, 20, Math.PI), 0, 1.9 + y, -.07).rotation.set(Math.PI / 2, 0, Math.PI);
+    /* light washes up and down the wall */
+    u.lamps.push(lp2Glow(g, 0, 2.22, -.06, .9, 0xffe2b0, 'rgba(255,225,170,.8)'));
+    u.lamps.push(lp2Glow(g, 0, 1.58, -.06, .9, 0, 'rgba(255,225,170,.8)'));
+    for (const dy of [1, -1]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(.5, .8), new THREE.MeshBasicMaterial({ map: lp2Wash(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      w.position.set(0, 1.9 + dy * .5, -.075); w.rotation.z = dy > 0 ? 0 : Math.PI; g.add(w); u.lamps.push({ s: w, k: .55 }); }
+  } else if (type === 'icelamp') {
+    const ice = (c, a, e) => new THREE.MeshPhongMaterial({ color: c, transparent: true, opacity: a, shininess: 70, specular: 0xffffff, emissive: e || 0x12304a, flatShading: true, depthWrite: a > .8 });
+    const I = ice(0x9ed6f2, .72, 0x08243c), Ip = ice(0xd8f2ff, .2, 0x0a2a44), Ir = ice(0xb4e2f8, .8, 0x0a2840), snow = new THREE.MeshLambertMaterial({ color: 0xf6fbff, flatShading: true });
+    /* plinth: octagonal ice block with a lumpy snow cap */
+    P(I, new THREE.CylinderGeometry(.34, .4, .24, 8), 0, .12, 0).rotation.y = Math.PI / 8;
+    const cap = P(snow, new THREE.CylinderGeometry(.36, .35, .05, 8), 0, .265, 0); cap.rotation.y = Math.PI / 8;
+    for (let i = 0; i < 5; i++) { const a = i * 1.3; P(snow, new THREE.DodecahedronGeometry(.05 + (i % 2) * .02), Math.cos(a) * .28, .28, Math.sin(a) * .28); }
+    /* lantern: hex prism of thin panes + six thick corner pillars + window frames */
+    const H = .52, B = .29, R = .22;
+    P(Ip, new THREE.CylinderGeometry(R, R, H, 6, 1, true), 0, B + H / 2, 0);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2;
+      const pil = P(I, new THREE.BoxGeometry(.05, H + .02, .05), Math.cos(a) * R, B + H / 2, Math.sin(a) * R); pil.rotation.y = -a;
+      const am = a + Math.PI / 6, fx = Math.cos(am) * R * .87, fz = Math.sin(am) * R * .87;
+      const bar = P(I, new THREE.BoxGeometry(.19, .025, .02), fx, B + H * .62, fz); bar.rotation.y = -am + Math.PI / 2;
+      const arc = P(I, new THREE.TorusGeometry(.07, .012, 4, 10, Math.PI), fx, B + H * .62, fz); arc.rotation.y = -am + Math.PI / 2; }
+    P(I, new THREE.CylinderGeometry(R + .04, R + .04, .04, 6), 0, B + .02, 0);
+    P(I, new THREE.CylinderGeometry(R + .06, R + .03, .05, 6), 0, B + H, 0);
+    /* roof: pagoda cone with upturned corner horns, icicles, frost finial */
+    P(ice(0x86c8ec, .78, 0x0a2840), new THREE.ConeGeometry(.38, .26, 6), 0, B + H + .15, 0);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2;
+      const h = P(I, new THREE.ConeGeometry(.018, .08, 4), Math.cos(a) * .37, B + H + .07, Math.sin(a) * .37); h.rotation.set(Math.sin(a) * .9, 0, -Math.cos(a) * .9);
+      for (let j = 0; j < 2; j++) { const b = a + (j ? .32 : -.32), ic = P(ice(0xeaf9ff, .8), new THREE.ConeGeometry(.012, .07 + ((i + j) % 3) * .035, 4), Math.cos(b) * .33, B + H, Math.sin(b) * .33); ic.rotation.x = Math.PI; ic.position.y -= .04; } }
+    const fin = P(ice(0xbff0ff, .9, 0x2a6a9a), new THREE.OctahedronGeometry(.06), 0, B + H + .34, 0); fin.scale.y = 1.6; u.fin = fin;
+    /* glowing core + flame inside */
+    const core = P(new THREE.MeshBasicMaterial({ color: 0x9ae6ff }), new THREE.IcosahedronGeometry(.095, 1), 0, B + .24, 0); u.core = core;
+    u.lamps.push(lp2Glow(g, 0, B + .24, 0, .45, 0, 'rgba(220,250,255,1)'));
+    P(new THREE.MeshBasicMaterial({ color: 0xffffff }), new THREE.ConeGeometry(.02, .07, 6), 0, B + .31, 0);
+    const gl = lp2Glow(g, 0, B + .25, 0, 1.25, 0x8ad8ff, 'rgba(150,220,255,.9)'); if (gl.L) { gl.L.position.set(0, B + H + .7, .3); gl.Lk = .55; } u.lamps.push(gl); u.ice = 1;
+  }
+  return g;
+}
+function lp2Glow(par, x, y, z, s, light, col) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(col, 'rgba(0,0,0,0)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  sp.scale.set(s, s, 1); sp.position.set(x, y, z); sp.renderOrder = 6; par.add(sp); let L = null;
+  if (light && typeof _lamps !== 'undefined' && _lamps < 6) { _lamps++; L = new THREE.PointLight(light, 1, 7); L.position.set(x, y, z + .15); par.add(L); par.userData.lit = 1; }
+  return { s: sp, L, k: 1, s0: s };
+}
+let _lp2W = null;
+function lp2Wash() { if (_lp2W) return _lp2W; const W = 64, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), im = x.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let i = 0; i < W; i++) { const v = y / H, hw = .14 + .36 * v, h = (i + .5) / W - .5, a = Math.exp(-(h * h) / (2 * hw * hw * .35)) * Math.pow(1 - v, 1.6) * .8, o = (y * W + i) * 4;
+    im.data[o] = 255; im.data[o + 1] = 222; im.data[o + 2] = 165; im.data[o + 3] = Math.round(255 * a); }
+  x.putImageData(im, 0, 0); _lp2W = new THREE.CanvasTexture(c); return _lp2W; }
+buildMesh = (o => function (type) { if (LAMP2[type] || type === 'icelamp') { try { return lp2Mesh(type); } catch (e) { } } return o(type); })(buildMesh);
+/* night brightness, candle flicker, lantern sway, ice colour cycle */
+const LP2C = [[.55, .9, 1], [.45, .6, 1], [.72, .55, 1], [.5, .95, .9]];
+petsTick = (o => function (dt) { const r = o(dt); try { if (S.isl && typeof builds !== 'undefined') {
+  const t = (typeof mtNow === 'function' ? mtNow() : Date.now()) / 1000, n = typeof DN !== 'undefined' ? DN.night || 0 : 0, k = .35 + .9 * n;
+  for (const b of builds) { const u = b.g && b.g.userData; if (!u || !u.lamps) continue;
+    const fl = u.flame ? .85 + .15 * Math.sin(t * 17 + b.x) * Math.sin(t * 7.3) : 1;
+    for (const l of u.lamps) { l.s.material.opacity = Math.min(1, k * l.k * fl); if (l.L) l.L.intensity = (.15 + 1.1 * n) * fl * (l.Lk || 1); }
+    if (u.flame) u.flame.scale.set(1, fl * 1.1, 1);
+    if (u.swing) u.swing.rotation.x = Math.sin(t * 1.3 + b.z) * .04;
+    if (u.ice) { const p = (t * .08 + b.x * .01) % 1 * LP2C.length, i = Math.floor(p), f = p - i, a = LP2C[i], c = LP2C[(i + 1) % LP2C.length];
+      const R = a[0] + (c[0] - a[0]) * f, G = a[1] + (c[1] - a[1]) * f, Bb = a[2] + (c[2] - a[2]) * f;
+      u.core.material.color.setRGB(R, G, Bb); u.core.rotation.y += (dt || 0) * .6; for (const l of u.lamps) { l.s.material.color.setRGB(R, G, Bb); if (l.L) l.L.color.setRGB(R, G, Bb); }
+      if (u.fin) u.fin.rotation.y += (dt || 0) * .9; } } } } catch (e) { } return r; })(petsTick);
+/* furniture tab + tier-2 blueprints like the other furniture */
+try { const fu = B5_TABS.find(t => t[0] === 'fu')[2]; for (const k in LAMP2) if (!fu.includes(k)) fu.push(k);
+  for (const k in LAMP2) { if (BPX[k]) continue; BPX[k] = [2, BT[k].name]; BT[k].bp = 1; if (!BP[k]) BP[k] = { n: BT[k].name, d: '', cv: 0 }; (BPPOOL[2] = BPPOOL[2] || []).push(bpPrize(k)); } } catch (e) { console.warn('lamps2', e); }
+
+/* ---- 神马 ▲/▼ box covered open pages (owner 14 Dec: 开页面骑马的时候那个飞上下的一直有在挡画面):
+   skhBtns only ran from skinFxTick, which stops while a window pauses the game, so the box stayed on top.
+   Now a 200 ms timer also checks, and any open window / dialog / instrument sheet / build mode hides it. */
+function skhPageOpen() { try { if (S.paused || S.dead) return true; const B = document.body.classList;
+  if (B.contains('instrOn') || B.contains('gvOn') || B.contains('bOpen')) return true;
+  for (const e of document.querySelectorAll('.overlay.show, #npcDlg.show, #storyDlg.show, #bstM.show, #walletM.show, [data-modal]')) { const c = getComputedStyle(e);
+    if (c.display !== 'none' && c.visibility !== 'hidden' && +c.opacity > .05 && e.offsetWidth > 0) return true; } return false; } catch (e) { return false; } }
+try { if (typeof skhBtns === 'function') {
+  skhBtns = (o => function () { o(); const box = $('skhBox'); if (box && box.style.display !== 'none' && skhPageOpen()) { box.style.display = 'none'; _skhVis = 0; SKH.up = SKH.dn = 0; box.querySelectorAll('button').forEach(b => b.classList.remove('on')); } })(skhBtns);
+  setInterval(() => { try { skhBtns(); } catch (e) { } }, 200); } } catch (e) { }
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -45107,4 +45234,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797154405').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797189994').catch(()=>{});</script></body></html>
