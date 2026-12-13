@@ -7869,7 +7869,7 @@ function animalDie(a) {
 }
 function animalUpdate(a, dt) {
   if (a.dead) { a.deadT += dt; a.g.rotation.z = Math.min(1.5, a.deadT * 5); if (a.deadT > 2.5) a.g.position.y -= dt * .5; if (a.deadT > 4.2) { scene.remove(a.g); a.removed = true; } return; }
-  const px = player.pos.x - a.pos.x, pz = player.pos.z - a.pos.z, d = Math.hypot(px, pz) || .01, alive = !S.dead && !S.isl;
+  const px = player.pos.x - a.pos.x, pz = player.pos.z - a.pos.z, d = Math.hypot(px, pz) || .01, alive = !S.dead && !S.isl && !(typeof skhHigh === "function" && skhHigh());
   let mx = 0, mz = 0, speed = a.spd, chase = false;
   a.angry = Math.max(0, a.angry - dt); a.scared = Math.max(0, a.scared - dt); a.panicT = Math.max(0, (a.panicT || 0) - dt);
   // timid animals sense zombies close by and run before they are bitten (owner 5 Dec)
@@ -37572,6 +37572,18 @@ try { const st = document.createElement('style'); st.textContent =
   '#skhAlt{font:800 11px/1 var(--font-hud,sans-serif);color:#dff8ff;text-shadow:0 1px 3px #000;padding:3px 7px;border-radius:9px;background:rgba(0,0,0,.35);white-space:nowrap}' +
   '@media (max-height:500px){#skhBox{top:40%;right:calc(env(safe-area-inset-right) + 150px)}#skhBox button{width:44px;height:44px}}';
   document.head.appendChild(st); } catch (e) { }
+
+/* High in the sky (owner 13 Dec): zombies below can't see / hunt / hit you, and you don't hear them.
+   Above SKH_HI zTarget reports you as out of reach (same trick as when you are dead): chasing stops,
+   bites / skills / region moves never start (they all need a chase). Bosses hold still. Animals (n_food alive). */
+zTarget = (o => function (z) { const t = o(z); if (t && !t.peer && skhHigh()) t.d = 1e9; return t; })(zTarget);
+awTick = (o => function (dt) { if (skhHigh()) return; return o.apply(this, arguments); })(awTick);
+updateBoss = (o => function (b, dt) {
+  if (skhHigh() && !b.pvp) { b.state = 'idle'; b.st = 0; try { slamRing.visible = false; boltRings.forEach(m => { m.visible = false; }); if (b._ftg) ftgHide(b._ftg); if (b.sig && typeof sigEnd === 'function') sigEnd(b); } catch (e) { } return; }
+  return o.apply(this, arguments); })(updateBoss);
+// voices / footsteps of zombies fade out as you climb (gone above 8 m)
+zombieVoice = (o => function (z) { if (skhOn() && SKH.L > 8) return; return o.apply(this, arguments); })(zombieVoice);
+zombieAudio = (o => function (dt) { if (skhOn() && SKH.L > 8) return; return o.apply(this, arguments); })(zombieAudio);
 /* ============ 小提示 (owner 30 Nov: 任何在屏幕中间的提示词，直接在手机中间上面小提示就行，不用一直这样提示很挡视野) ============
    banner() used to write big glowing text at 26 % (36 % in landscape) of the screen height for 3 s or more — right over the fight.
    Now every banner is a small dark pill at the TOP middle (under the notch), the second line follows on the same pill in a smaller
@@ -43217,6 +43229,162 @@ shopSave = (o => function () { const r = o.apply(this, arguments); try { r.fdg =
 shopLoad = (o => function (d) { o.apply(this, arguments); try { S.fdGift = (d && d.sh && d.sh.fdg) | 0; } catch (e) { } })(shopLoad);
 setInterval(() => { try { if (S.started && !S.dead && !S.fdGift && S.seedGift) { S.fdGift = 1; for (const c in FD_CROPS) matAdd(FD_CROPS[c].seed, 3);
   feed(T2('又送你五种新种子：西瓜、草莓、玉米、番茄、土豆，每种 3 颗', 'Five new kinds of seeds, 3 each: watermelon, strawberry, corn, tomato, potato'), '#8fe05a'); saveGame(); } } catch (e) { } }, 3000);
+/* ============ 主线界面 2.0（owner 13 Dec：主线界面太简陋了，去做更加详细的界面）============
+   只换「任务书 → 主线」这一页（委托 / 区域挑战 / 今日目标 / 剧情档案 / 村庄任务 不动）。
+   上：第一部总进度；中：当前章节大卡（地区、等级、步骤进度、当前目标 + 进度条 + 奖励 + 在地图上看 / 重听对话）；
+   章节轨道（序章…第 10 章 + 第二部，点一下看那一章）；下：所选章节详情（开场一句、出场人物、步骤时间线、章节奖励）。
+   未解锁章节只显示等级和奖励，步骤藏起来（不剧透）。 */
+const STB = { sel: null };
+const STB_LC = ['#c8a26a', '#5aa8c8', '#6a9a4a', '#d8a84a', '#7a9a3a', '#9ad0f0', '#a07a5a', '#d8603a', '#e8502a', '#8a6ad8', '#ff7a3a'];
+const STB_KN = { talk: '对话', goto: '前往', reach: '抵达', kill: '战斗', boss: '首领', pboss: '首领', crate: '搜刮', search: '搜索', have: '收集', event: '事件',
+  clue: '调查', defend: '守住', escort: '护送', dun: '副本', ug: '地洞', lv: '成长', fmap: '买地图', btype: '战斗', cook: '烹饪', build: '建造' };
+const STB_IC = {
+  reach: '<path d="M24 44s-13-13-13-23a13 13 0 0 1 26 0c0 10-13 23-13 23z" stroke="currentColor" stroke-width="3" fill="none"/><circle cx="24" cy="21" r="5" fill="currentColor"/>',
+  clue: '<path d="M10 8h20l8 8v24H10z M30 8v8h8" stroke="currentColor" stroke-width="3" fill="none" stroke-linejoin="round"/><path d="M16 24h16M16 31h12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>',
+  defend: '<path d="M24 5l16 6v12c0 10-7 17-16 20C15 40 8 33 8 23V11z" stroke="currentColor" stroke-width="3" fill="none" stroke-linejoin="round"/>',
+  escort: '<circle cx="17" cy="13" r="5" fill="currentColor"/><circle cx="32" cy="16" r="4" fill="currentColor"/><path d="M8 40c0-9 4-15 9-15s9 6 9 15M25 40c0-7 3-12 7-12s7 5 7 12" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/>',
+  dun: '<path d="M8 42V18L24 6l16 12v24 M18 42V28h12v14" stroke="currentColor" stroke-width="3" fill="none" stroke-linejoin="round"/>',
+  lv: '<path d="M24 6l14 16h-8v18H18V22h-8z" stroke="currentColor" stroke-width="3" fill="none" stroke-linejoin="round"/>',
+  fmap: '<path d="M6 12l12-5 12 5 12-5v29l-12 5-12-5-12 5z M18 7v29 M30 12v29" stroke="currentColor" stroke-width="3" fill="none" stroke-linejoin="round"/>'
+};
+STB_IC.ug = STB_IC.dun; STB_IC.pboss = null;
+function stbIco(k) { const m = { pboss: 'boss', btype: 'kill' }[k] || k; const p = STB_IC[m] || (typeof VB_IC !== 'undefined' && VB_IC[m]) || (typeof VB_IC !== 'undefined' && VB_IC.have) || '';
+  return '<svg viewBox="0 0 48 48">' + p + '</svg>'; }
+const stbPin = '<svg viewBox="0 0 24 24"><path d="M12 22s-7-7-7-12a7 7 0 0 1 14 0c0 5-7 12-7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#1a1410"/></svg>';
+function stbLand(C) { const t = C && C.tier; return t && typeof BIOMES !== 'undefined' && BIOMES[t - 1] ? BIOMES[t - 1].n : ''; }
+function stbWho(s) { if (s.npc && typeof NPC_BY !== 'undefined' && NPC_BY[s.npc]) return NPC_BY[s.npc].n; return ''; }
+function stbWhere(s) { if (s.place) return s.place; if (s.k === 'reach' && s.tier && typeof BIOMES !== 'undefined' && BIOMES[s.tier - 1]) return BIOMES[s.tier - 1].n; return ''; }
+/* reward tiles (own dark style) */
+function stbTiles(R) { const L = []; if (!R) return '';
+  if (R.xp) L.push(['xp', R.xp, 1, T2('经验', 'XP')]); if (R.coin) L.push(['coin', R.coin, 0, T2('余烬币', 'Coins')]);
+  if (R.estone) L.push(['estone', R.estone, 2, T2('强化石', 'Enhance Stone')]); if (R.gem) L.push(['gem', R.gem, 3, T2('晶石', 'Gems')]);
+  if (R.gear) L.push(['gear', 0, Math.min(5, R.gear), (typeof GQ !== 'undefined' && GQ[R.gear] ? GQ[R.gear].n : '') + T2('装备', ' gear')]);
+  return '<div class="sb6tl">' + L.map(([k, n, r, nm]) => { const rc = typeof VB_RC !== 'undefined' ? VB_RC[r] : '#888'; let ic = ''; if (k === 'gear') ic = '<svg viewBox="0 0 48 48"><path d="M16 6l8 4 8-4 10 6-4 10-4-2v22H14V20l-4 2-4-10z" fill="' + rc + '" fill-opacity=".35" stroke="' + rc + '" stroke-width="2.6" stroke-linejoin="round"/><path d="M24 10v32" stroke="' + rc + '" stroke-width="2"/></svg>'; else try { ic = vbIcon(k); } catch (e) { }
+    return '<div class="sb6t" style="--rc:' + rc + '"><i>' + ic + '</i>' + (n ? '<b>' + (n >= 10000 ? Math.round(n / 1000) + 'k' : n) + '</b>' : '') + '<small>' + nm + '</small></div>'; }).join('') + '</div>'; }
+function stbStepRw(i, j) { try { const R = stStepRw(i, j); return R; } catch (e) { return null; } }
+function stbReplay(i) { const C = STORY[i], done = i < S.story.c; closePanel('story'); storyTalk(C.intro.concat(done ? C.end || [] : [])); setTimeout(stShowNext, 150); }
+function stbMap() { try { const t = (typeof qmTarget === 'function' ? qmTarget() : null) || QM.tg; if (!t) { feed(T2('这一步没有固定地点', 'No fixed place for this step'), '#c9a88a'); return; } closePanel('story'); showOnMap(t); } catch (e) { } }
+function stbBtn(txt, cls, fn) { const b = document.createElement('button'); b.className = 'sb6b ' + (cls || ''); b.textContent = txt; b.addEventListener('click', e => { e.stopPropagation(); fn(); }); return b; }
+
+function stbRender() {
+  const box = $('storyList'); if (!box) return; box.innerHTML = '';
+  const N = STORY.length, cc = Math.min(S.story.c, N), fin = stDone();
+  if (STB.sel == null || STB.sel > N) STB.sel = Math.min(cc, N - 1);
+  const W = document.createElement('div'); W.className = 'sb6'; box.appendChild(W);
+  /* ---- 1. 总进度 ---- */
+  let tot = 0, got = 0; STORY.forEach((C, i) => { tot += C.steps.length; got += i < cc ? C.steps.length : i === cc ? S.story.s : 0; });
+  const pct = Math.round(got / Math.max(1, tot) * 100);
+  W.insertAdjacentHTML('beforeend', '<div class="sb6top"><div><b>' + T2('第一部 · 余烬与种子', 'Part 1 · Embers and the Seed') + '</b><small>' +
+    T2('章节 ', 'Chapters ') + Math.min(cc, N) + ' / ' + N + ' · ' + T2('步骤 ', 'Steps ') + got + ' / ' + tot + '</small></div><em>' + pct + '%</em><div class="sb6pb"><i style="width:' + pct + '%"></i></div></div>');
+  /* ---- 2. 当前章节大卡 ---- */
+  if (fin) W.insertAdjacentHTML('beforeend', '<div class="sb6hero fin" style="--lc:#ffb04a"><div class="sb6hn">' + T2('第一部 完', 'Part 1 complete') + '</div><div class="sb6ht">' + T2('故事未完待续', 'To be continued') + '</div><p>' + T2('光吞没了一切之后，发生了什么？第二部还在路上。', 'What happened after the light swallowed everything? Part 2 is on its way.') + '</p></div>');
+  else {
+    const C = STORY[cc], st = C.steps[S.story.s], lock = stLocked(), lc = STB_LC[cc] || '#c8a26a', land = stbLand(C);
+    const H = document.createElement('div'); H.className = 'sb6hero'; H.style.setProperty('--lc', lc);
+    let h = '<div class="sb6hn">' + chN(cc) + (land ? '<span class="sb6chip">' + stbPin + land + '</span>' : '') + '<span class="sb6chip">Lv.' + C.lv + '+</span></div>' +
+      '<div class="sb6ht">' + C.t + '</div>';
+    if (lock) { h += '<div class="sb6lk"><b>' + T2('Lv.' + C.lv + ' 开启', 'Opens at Lv.' + C.lv) + '</b><span>' + T2('还差 ' + (C.lv - S.level) + ' 级 · 先做委托、区域挑战或今日目标升级', (C.lv - S.level) + ' more levels · level up with commissions, region challenges or daily goals') + '</span></div>'; }
+    else {
+      const k = C.steps.length, s = S.story.s; h += '<div class="sb6seg">' + C.steps.map((x, j) => '<i class="' + (j < s ? 'ok' : j === s ? 'now' : '') + '"></i>').join('') + '</div><div class="sb6sc">' + T2('第 ' + (s + 1) + ' / ' + k + ' 步', 'Step ' + (s + 1) + ' / ' + k) + '</div>';
+      if (st) { const n = st.n || 0, p = Math.min(n, Math.floor(S.story.p || 0)), who = stbWho(st), wh = stbWhere(st);
+        h += '<div class="sb6goal"><span class="sb6gi">' + stbIco(st.k) + '</span><div><small>' + T2('当前目标', 'Current goal') + ' · ' + (STB_KN[st.k] || T2('任务', 'Task')) + '</small><b>' + st.d + '</b>' +
+          ((who || wh) ? '<div class="sb6where">' + (who ? '<span>' + T2('找 ', 'Find ') + who + '</span>' : '') + (wh ? '<span>' + stbPin + wh + '</span>' : '') + '</div>' : '') +
+          (n > 1 ? '<div class="sb6gp"><i style="width:' + (p / n * 100) + '%"></i><em>' + p + ' / ' + n + '</em></div>' : '') + '</div></div>' +
+          '<div class="sb6rwl">' + T2('这一步奖励', 'Step reward') + '</div>' + stbTiles(stbStepRw(cc, s)); }
+    }
+    H.innerHTML = h;
+    const bt = document.createElement('div'); bt.className = 'sb6bts';
+    if (!lock) bt.appendChild(stbBtn(T2('在地图上看', 'Show on map'), 'go', stbMap));
+    if (!lock && S.story.seen === cc) bt.appendChild(stbBtn(T2('重听对话', 'Replay talk'), '', () => stbReplay(cc)));
+    if (bt.children.length) H.appendChild(bt);
+    W.appendChild(H);
+  }
+  /* ---- 3. 章节轨道 ---- */
+  const R = document.createElement('div'); R.className = 'sb6rail';
+  STORY.forEach((C, i) => { const done = i < cc, cur = i === cc && !fin, lock = !done && S.level < C.lv;
+    const b = document.createElement('button'); b.className = 'sb6node' + (done ? ' ok' : cur ? ' cur' : '') + (lock ? ' lk' : '') + (STB.sel === i ? ' sel' : '');
+    b.style.setProperty('--lc', STB_LC[i] || '#c8a26a');
+    b.innerHTML = '<i>' + (done ? '✓' : i === 0 ? T2('序', 'P') : i) + '</i><small>' + (lock && !cur ? 'Lv.' + C.lv : C.t) + '</small>';
+    b.addEventListener('click', () => { STB.sel = i; stbRender(); const d = box.querySelector('.sb6det'); if (d && d.scrollIntoView) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+    R.appendChild(b); });
+  R.insertAdjacentHTML('beforeend', '<button class="sb6node lk p2" disabled><i>Ⅱ</i><small>' + T2('第二部', 'Part 2') + '</small></button>');
+  W.appendChild(R);
+  setTimeout(() => { const s = R.querySelector('.sel'); if (s) R.scrollLeft = Math.max(0, s.offsetLeft - R.clientWidth / 2 + s.offsetWidth / 2); }, 0);
+  /* ---- 4. 所选章节详情 ---- */
+  const i = STB.sel, C = STORY[i], done = i < cc, cur = i === cc && !fin, lock = !done && !cur && S.level < C.lv, future = !done && !cur;
+  const D = document.createElement('div'); D.className = 'sb6det' + (done ? ' ok' : cur ? ' cur' : ' fu'); D.style.setProperty('--lc', STB_LC[i] || '#c8a26a');
+  const land = stbLand(C);
+  let h = '<div class="sb6dh"><div><small>' + chN(i) + (land ? ' · ' + land : '') + '</small><b>' + C.t + '</b></div><span class="sb6st">' +
+    (done ? T2('已完成', 'Done') : cur ? (stLocked() ? T2('等级不足', 'Level too low') : T2('进行中', 'In progress')) : lock ? 'Lv.' + C.lv + T2(' 开启', '') : T2('未开始', 'Not started')) + '</span></div>';
+  if (!future && C.intro && C.intro[0]) { const L = C.intro[0]; h += '<blockquote class="sb6q"><b>' + L[0] + '</b>' + L[1] + '</blockquote>'; }
+  /* 出场人物：已经走到的对话步骤 */
+  if (!future) { const ppl = []; C.steps.forEach((s, j) => { const w = stbWho(s); if (w && ppl.indexOf(w) < 0 && (done || j <= S.story.s)) ppl.push(w); });
+    if (ppl.length) h += '<div class="sb6ppl"><small>' + T2('出场人物', 'Characters') + '</small>' + ppl.map(n => '<span>' + n + '</span>').join('') + '</div>'; }
+  /* 步骤时间线 */
+  if (future) h += '<div class="sb6hid">' + stbIco('lv') + '<span>' + T2('这一章有 ' + C.steps.length + ' 个步骤，到时候才知道发生什么。', C.steps.length + ' steps. You will find out when you get there.') + '</span></div>';
+  else { h += '<div class="sb6tm">' + C.steps.map((s, j) => { const ok = done || j < S.story.s, now = cur && j === S.story.s, hid = cur && j > S.story.s + 1;
+      const who = stbWho(s), wh = stbWhere(s), R = stbStepRw(i, j), n = s.n || 0;
+      if (hid) return j === S.story.s + 2 ? '<div class="sb6row hid"><span class="sb6dot">' + stbIco('lv') + '</span><div><b>' + T2('还有 ' + (C.steps.length - j) + ' 步', (C.steps.length - j) + ' more steps') + '</b><small>' + T2('继续推进剧情才会解锁', 'Keep going to reveal them') + '</small></div></div>' : '';
+      return '<div class="sb6row' + (ok ? ' ok' : now ? ' now' : '') + '"><span class="sb6dot">' + (ok ? '<svg viewBox="0 0 48 48"><path d="M10 25l9 9 19-20" stroke="currentColor" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>' : stbIco(s.k)) + '</span><div>' +
+        '<small>' + (STB_KN[s.k] || T2('任务', 'Task')) + (who ? ' · ' + who : '') + (wh ? ' · ' + wh : '') + '</small><b>' + s.d + (now && n > 1 ? ' <em>' + Math.floor(S.story.p || 0) + '/' + n + '</em>' : '') + '</b>' +
+        (!ok && R ? '<span class="sb6sr">' + [R.coin && R.coin + T2(' 币', ' coins'), R.xp && T2('经验 ', 'XP ') + R.xp].filter(Boolean).join(' · ') + '</span>' : '') + '</div></div>'; }).join('') + '</div>'; }
+  h += '<div class="sb6rwl">' + T2('章节完成奖励', 'Chapter reward') + '</div>' + stbTiles(C.rw);
+  D.innerHTML = h;
+  const bt = document.createElement('div'); bt.className = 'sb6bts';
+  if (done || (cur && S.story.seen === i)) bt.appendChild(stbBtn(T2('重听对话', 'Replay talk'), '', () => stbReplay(i)));
+  if (done && typeof SARC_ON !== 'undefined' && SARC_ON) bt.appendChild(stbBtn(T2('剧情档案', 'Story log'), '', () => { ST2.book = 'arc'; renderStory(); }));
+  if (bt.children.length) D.appendChild(bt);
+  W.appendChild(D);
+}
+renderStory = (o => function () { const r = o.apply(this, arguments);
+  try { if (typeof ST2 === 'undefined' || ST2.book === 'story') stbRender(); } catch (e) { console.warn('stbook', e); } return r; })(renderStory);
+/* 打开任务书时默认选中当前章节 */
+openPanel = (o => function (id) { if (id === 'story') STB.sel = null; return o.apply(this, arguments); })(openPanel);
+
+(() => { const s = document.createElement('style'); s.textContent =
+  '.sb6{display:flex;flex-direction:column;gap:10px;text-align:left;width:100%;max-width:560px;margin:0 auto}' +
+  '.sb6top{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,224,138,.18)}' +
+  '.sb6top b{display:block;color:#ffe08a;font-size:14px}.sb6top small{color:#b8a890;font-size:11px}.sb6top em{font-style:normal;font-size:20px;font-weight:700;color:#ffcf6a}' +
+  '.sb6pb{grid-column:1/3;height:6px;border-radius:3px;background:rgba(0,0,0,.4);overflow:hidden}.sb6pb i{display:block;height:100%;background:linear-gradient(90deg,#c8762a,#ffd36a)}' +
+  '.sb6hero{position:relative;padding:14px 14px 12px;border-radius:14px;overflow:hidden;background:linear-gradient(150deg,color-mix(in srgb,var(--lc) 34%,#1a1310),#16110e 70%);border:1px solid color-mix(in srgb,var(--lc) 60%,transparent);box-shadow:0 6px 20px rgba(0,0,0,.35)}' +
+  '.sb6hero::after{content:"";position:absolute;right:-30px;top:-30px;width:140px;height:140px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--lc) 40%,transparent),transparent 70%);pointer-events:none}' +
+  '.sb6hn{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:#e8d8b8;letter-spacing:1px}' +
+  '.sb6chip{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:10px;background:rgba(0,0,0,.35);color:#f2e2c2;font-size:11px;letter-spacing:0}.sb6chip svg{width:11px;height:11px;color:var(--lc)}' +
+  '.sb6ht{font-size:22px;font-weight:700;color:#fff3dc;margin:4px 0 8px;text-shadow:0 2px 6px rgba(0,0,0,.5)}.sb6hero.fin p{color:#d8c8a8;font-size:13px;margin:0}' +
+  '.sb6seg{display:flex;gap:3px}.sb6seg i{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.12)}.sb6seg i.ok{background:var(--lc)}.sb6seg i.now{background:linear-gradient(90deg,var(--lc),rgba(255,255,255,.12));animation:sb6p 1.4s ease-in-out infinite}' +
+  '@keyframes sb6p{50%{opacity:.55}}.sb6sc{font-size:11px;color:#b8a890;margin:4px 0 8px}' +
+  '.sb6goal{display:flex;gap:10px;padding:10px;border-radius:10px;background:rgba(0,0,0,.32);border-left:3px solid var(--lc)}.sb6goal>div{flex:1;min-width:0}' +
+  '.sb6gi{flex:0 0 40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--lc) 30%,#000);color:#fff3dc}.sb6gi svg{width:26px;height:26px}' +
+  '.sb6goal small{color:var(--lc);font-size:11px;filter:brightness(1.3)}.sb6goal b{display:block;color:#fff;font-size:15px;line-height:1.35;margin-top:1px}' +
+  '.sb6where{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}.sb6where span{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:#e8d8b8;background:rgba(255,255,255,.07);padding:2px 7px;border-radius:8px}.sb6where svg{width:11px;height:11px;color:#ffcf6a}' +
+  '.sb6gp{position:relative;height:16px;margin-top:7px;border-radius:8px;background:rgba(0,0,0,.45);overflow:hidden}.sb6gp i{display:block;height:100%;background:linear-gradient(90deg,var(--lc),#ffe08a)}.sb6gp em{position:absolute;inset:0;text-align:center;font:600 11px/16px sans-serif;font-style:normal;color:#fff;text-shadow:0 1px 2px #000}' +
+  '.sb6lk{padding:10px;border-radius:10px;background:rgba(0,0,0,.35)}.sb6lk b{display:block;color:#ffcf6a;font-size:15px}.sb6lk span{color:#c8b898;font-size:12px}' +
+  '.sb6rwl{font-size:11px;color:#b8a890;margin:10px 0 5px;letter-spacing:1px}' +
+  '.sb6tl{display:flex;flex-wrap:wrap;gap:6px}.sb6t{width:52px;position:relative;text-align:center}' +
+  '.sb6t i{display:flex;width:46px;height:46px;margin:0 auto;border-radius:9px;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,#3a2e26,#1a1410);box-shadow:inset 0 0 0 2px var(--rc),inset 0 -12px 16px -10px var(--rc)}' +
+  '.sb6t i svg,.sb6t i img{width:30px;height:30px}.sb6t b{position:absolute;right:3px;top:30px;font-size:11px;color:#fff;text-shadow:0 1px 2px #000,0 0 2px #000}.sb6t small{display:block;font-size:10px;color:#c8b898;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '.sb6bts{display:flex;gap:8px;margin-top:12px}#storyList .sb6b{margin:0;min-height:0;height:auto;line-height:1.2;letter-spacing:0;white-space:nowrap;box-shadow:none;flex:1;padding:9px 6px;border-radius:10px;border:1px solid rgba(255,224,138,.35);background:rgba(255,255,255,.06);color:#ffe8c0;font-size:13px}#storyList .sb6b.go{background:linear-gradient(180deg,#e8902a,#b8601a);border-color:#ffb04a;color:#fff;font-weight:700}' +
+  '.sb6rail{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:4px 2px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch;touch-action:pan-x}.sb6rail::-webkit-scrollbar{display:none}' +
+  '.sb6node{flex:0 0 66px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#c8b898}' +
+  '.sb6node i{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;font-size:13px;background:rgba(0,0,0,.4);border:2px solid rgba(255,255,255,.15)}' +
+  '.sb6node small{font-size:10px;max-width:62px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '.sb6node.ok i{background:var(--lc);border-color:var(--lc);color:#1a1410}.sb6node.cur i{border-color:var(--lc);color:#fff;box-shadow:0 0 10px var(--lc)}.sb6node.lk{opacity:.5}' +
+  '.sb6node.sel{background:rgba(255,224,138,.12);border-color:rgba(255,224,138,.55);color:#ffe8c0}.sb6node.p2 i{font-size:12px}' +
+  '.sb6det{padding:12px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid color-mix(in srgb,var(--lc) 40%,transparent)}' +
+  '.sb6dh{display:flex;align-items:flex-start;gap:8px}.sb6dh>div{flex:1}.sb6dh small{color:var(--lc);font-size:11px;filter:brightness(1.3)}.sb6dh b{display:block;color:#fff3dc;font-size:17px}' +
+  '.sb6st{font-size:11px;padding:3px 8px;border-radius:8px;background:rgba(0,0,0,.35);color:#e8d8b8;white-space:nowrap}.sb6det.ok .sb6st{color:#8ee08a}.sb6det.cur .sb6st{color:#ffcf6a}' +
+  '.sb6q{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--lc);background:rgba(0,0,0,.25);border-radius:0 8px 8px 0;color:#d8c8a8;font-size:12px;line-height:1.5}.sb6q b{color:#ffe08a;margin-right:6px}' +
+  '.sb6ppl{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:10px}.sb6ppl small{color:#b8a890;font-size:11px;margin-right:2px}.sb6ppl span{font-size:11px;padding:2px 8px;border-radius:10px;background:color-mix(in srgb,var(--lc) 25%,#000);color:#fff3dc}' +
+  '.sb6tm{position:relative;margin-top:12px;padding-left:4px}.sb6tm::before{content:"";position:absolute;left:19px;top:14px;bottom:14px;width:2px;background:rgba(255,255,255,.1)}' +
+  '.sb6row{position:relative;display:flex;gap:10px;padding:6px 0}.sb6row>div{flex:1;min-width:0}' +
+  '.sb6dot{flex:0 0 32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#221a15;border:2px solid rgba(255,255,255,.15);color:#a89878;z-index:1}.sb6dot svg{width:18px;height:18px}' +
+  '.sb6row small{display:block;font-size:10px;color:#9a8a70}.sb6row b{display:block;font-size:13px;color:#d8c8a8;font-weight:500;line-height:1.35}.sb6row em{font-style:normal;color:#ffcf6a;font-size:12px}' +
+  '.sb6sr{display:inline-block;margin-top:2px;font-size:10px;color:#c8a86a;background:rgba(255,200,100,.08);padding:1px 6px;border-radius:6px}' +
+  '.sb6row.ok .sb6dot{background:var(--lc);border-color:var(--lc);color:#1a1410}.sb6row.ok b{color:#9a8a78;text-decoration:line-through;text-decoration-color:rgba(255,255,255,.25)}' +
+  '.sb6row.now .sb6dot{border-color:var(--lc);color:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--lc) 25%,transparent)}.sb6row.now b{color:#fff;font-weight:700}' +
+  '.sb6row.hid{opacity:.45}.sb6hid{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px;border-radius:10px;background:rgba(0,0,0,.25);color:#b8a890;font-size:12px}.sb6hid svg{width:22px;height:22px;flex:0 0 22px}' +
+  '@media (orientation:landscape) and (max-height:500px){.sb6{max-width:none;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.sb6top{grid-column:1/3}.sb6hero{grid-column:1;grid-row:2}.sb6rail{grid-column:1;grid-row:3}.sb6det{grid-column:2;grid-row:2/5}.sb6ht{font-size:19px}}';
+  try { (document.head || document.body).appendChild(s); } catch (e) { } })();
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -44696,4 +44864,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797145729').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797146114').catch(()=>{});</script></body></html>
