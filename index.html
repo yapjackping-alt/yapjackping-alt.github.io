@@ -7507,6 +7507,130 @@ $('portClose').addEventListener('click', () => closePanel('port'));
 let _portShown = false;
 function portTick() { const s = padNear(); if (s !== _portShown) { _portShown = s; $('bPort').style.display = s ? 'block' : 'none'; } }
 setLayerVisuals();
+/* ============ 渡烬号: the boat at the pier that takes you to the mainland (owner 14 Dec: 把一开始那艘传送船的建模改好看) ============
+   The old boat was six boxes. Now a small two-masted-look harbour ketch built from real shapes:
+   - a lofted wooden hull (cross sections along the length, sheer rising to the bow, flat transom), navy topsides with a
+     gold line, white rubbing strake, red bottom under the waterline (vertex colours, smooth),
+   - varnished plank deck, rail tubes on posts, a white wheelhouse with teal trim, round portholes that glow at night,
+   - mast + boom, a billowing cream mainsail and jib (subdivided, they breathe in the wind), stays, a red pennant,
+   - lanterns (bow and wheelhouse), red / green side lights, a life ring, fenders on the pier side, rope coils,
+     and the name 渡烬号 on the transom.
+   Same group boatG (a7_island keeps its bob); if anything fails the old boxes stay. Local frame: bow at +x, pier side −z. */
+const FERRY = { ok: false, sail: [], flag: null, glow: [], lights: [], t: 0 };
+function ferryBuild() {
+  const G = new THREE.Group(), L = 7.2, X0 = -3.2, X1 = X0 + L;
+  const lam = (c, o) => new THREE.MeshLambertMaterial(Object.assign({ color: c }, o || {}));
+  const pho = (c, o) => new THREE.MeshPhongMaterial(Object.assign({ color: c, shininess: 30, specular: 0x333333 }, o || {}));
+  const M = { wood: pho(0x9a6236, { shininess: 50 }), dark: lam(0x4a2e1a), white: pho(0xf2eee4), teal: pho(0x2f7f86), gold: pho(0xd9a63c, { shininess: 80, specular: 0x887744 }),
+    rope: lam(0xc8b080), sail: lam(0xf3ead6, { side: THREE.DoubleSide }), red: lam(0xc8342a), glass: new THREE.MeshBasicMaterial({ color: 0xffd98a }), metal: pho(0x8a9096, { shininess: 70 }) };
+  const at = (m, x, y, z, p) => { m.position.set(x, y, z); (p || G).add(m); return m; };
+  // ---- hull: half-beam b(u), sheer height s(u), keel depth k(u) along u = 0 (stern) .. 1 (bow)
+  const B = u => { const tail = .86 + .14 * Math.sin(Math.min(1, u / .35) * Math.PI / 2); const bow = u > .55 ? Math.cos((u - .55) / .45 * Math.PI / 2) : 1; return 1.28 * tail * Math.pow(Math.max(0, bow), .75); };
+  const SH = u => .78 + .42 * Math.pow(u, 2.4);          // gunwale height, sweeps up to the bow
+  const KL = u => -.62 + .12 * Math.pow(u, 3) + .08 * (1 - u); // keel line
+  const NU = 30, NS = 10, P = [], C = [], I = [];
+  const cNavy = [.12, .2, .34], cGold = [.9, .7, .28], cWhite = [.95, .94, .9], cRed = [.66, .17, .14], cWl = [.9, .9, .86];
+  const col = y => y < -.24 ? cRed : y < -.18 ? cWl : y < .62 ? cNavy : y < .67 ? cGold : y < .74 ? cNavy : cWhite;
+  for (let i = 0; i <= NU; i++) { const u = i / NU, x = X0 + L * u, b = B(u), s = SH(u), k = KL(u);
+    for (let j = 0; j <= NS * 2; j++) { const t = j / NS - 1, a = Math.abs(t), sg = Math.sign(t) || 1;   // -1 .. 1 across, 0 = keel
+      const z = sg * b * Math.sin(a * Math.PI / 2), y = k + (s - k) * (1 - Math.cos(a * Math.PI / 2)) * (.15 + .85 * a);
+      P.push(x, y, z); C.push(...col(y)); } }
+  const W = NS * 2 + 1;
+  for (let i = 0; i < NU; i++) for (let j = 0; j < NS * 2; j++) { const a = i * W + j, b = a + W; I.push(a, b, a + 1, b, b + 1, a + 1); }
+  // transom (flat stern) as a fan
+  { const o = P.length / 3; P.push(X0, (SH(0) + KL(0)) / 2, 0); C.push(...cNavy); for (let j = 0; j <= NS * 2; j++) { P.push(P[j * 3], P[j * 3 + 1], P[j * 3 + 2]); C.push(...col(P[j * 3 + 1])); }
+    for (let j = 0; j < NS * 2; j++) I.push(o, o + 2 + j, o + 1 + j); }
+  const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); hg.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); hg.setIndex(I); hg.computeVertexNormals();
+  const hull = new THREE.Mesh(hg, pho(0xffffff, { vertexColors: true, side: THREE.DoubleSide, shininess: 45 })); G.add(hull); hull.userData.noRecv = 1;
+  // ---- deck: outline of the gunwale, a little below it, plank texture
+  const gun = []; for (let i = 0; i <= NU; i++) { const u = i / NU; gun.push([X0 + L * u, SH(u), B(u)]); }
+  { const sh = new THREE.Shape(); sh.moveTo(X0, -B(0) * .97); for (const g of gun) sh.lineTo(g[0], -g[2] * .97); for (let i = gun.length - 1; i >= 0; i--) sh.lineTo(gun[i][0], gun[i][2] * .97);
+    const dg = new THREE.ShapeGeometry(sh, 2); dg.rotateX(Math.PI / 2);
+    // deck height follows the sheer
+    const pa = dg.attributes.position; for (let i = 0; i < pa.count; i++) { const u = (pa.getX(i) - X0) / L; pa.setY(i, SH(Math.min(1, Math.max(0, u))) - .07); } dg.computeVertexNormals();
+    let dm = M.wood; try { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const c = cv.getContext('2d'); c.fillStyle = '#a8703f'; c.fillRect(0, 0, 256, 64);
+      for (let r = 0; r < 8; r++) { c.fillStyle = r % 2 ? '#9c6537' : '#b27a47'; c.fillRect(0, r * 8, 256, 7); c.fillStyle = '#5a361c'; c.fillRect(0, r * 8 + 7, 256, 1); for (let q = 0; q < 3; q++) c.fillRect(((r * 97 + q * 83) % 256), r * 8, 1, 7); }
+      const tx = new THREE.CanvasTexture(cv); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; dm = pho(0xffffff, { map: tx, shininess: 40 });
+      const uv = []; for (let i = 0; i < pa.count; i++) uv.push(pa.getX(i) / 2.2, pa.getZ(i) / 1.1); dg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); } catch (e) { }
+    G.add(new THREE.Mesh(dg, dm)); }
+  // ---- rails: white rubbing strake + varnished cap rail on posts, both sides
+  for (const sd of [-1, 1]) { const pts = gun.map(g => new THREE.Vector3(g[0], g[1] + .02, sd * g[2])); const cv = new THREE.CatmullRomCurve3(pts);
+    G.add(new THREE.Mesh(new THREE.TubeGeometry(cv, 40, .05, 6, false), M.white));
+    const top = new THREE.CatmullRomCurve3(gun.slice(3, NU - 1).map(g => new THREE.Vector3(g[0], g[1] + .42, sd * g[2] * .97))); G.add(new THREE.Mesh(new THREE.TubeGeometry(top, 36, .035, 6, false), M.wood));
+    for (let i = 3; i < NU - 1; i += 3) { const g = gun[i]; at(new THREE.Mesh(new THREE.CylinderGeometry(.025, .03, .42, 6), M.metal), g[0], g[1] + .21, sd * g[2] * .97); } }
+  // ---- wheelhouse (aft of the middle): rounded footprint, white walls, teal trim, glowing portholes, curved roof
+  { const cx = -1.2, w = 1.9, d = 1.7, h = 1.25, y0 = SH(.28) - .07, r = .28, fp = new THREE.Shape();
+    fp.moveTo(-w / 2 + r, -d / 2); fp.lineTo(w / 2 - r, -d / 2); fp.quadraticCurveTo(w / 2, -d / 2, w / 2, -d / 2 + r); fp.lineTo(w / 2, d / 2 - r); fp.quadraticCurveTo(w / 2, d / 2, w / 2 - r, d / 2); fp.lineTo(-w / 2 + r, d / 2); fp.quadraticCurveTo(-w / 2, d / 2, -w / 2, d / 2 - r); fp.lineTo(-w / 2, -d / 2 + r); fp.quadraticCurveTo(-w / 2, -d / 2, -w / 2 + r, -d / 2);
+    const wg = new THREE.ExtrudeGeometry(fp, { depth: h, bevelEnabled: false, curveSegments: 6 }); wg.rotateX(-Math.PI / 2); at(new THREE.Mesh(wg, M.white), cx, y0, 0);
+    const tg = new THREE.ExtrudeGeometry(fp, { depth: .1, bevelEnabled: true, bevelSize: .05, bevelThickness: .03, bevelSegments: 2, curveSegments: 6 }); tg.rotateX(-Math.PI / 2); at(new THREE.Mesh(tg, M.teal), cx, y0, 0);
+    const rg = new THREE.ExtrudeGeometry(fp, { depth: .08, bevelEnabled: true, bevelSize: .12, bevelThickness: .05, bevelSegments: 3, curveSegments: 6 }); rg.rotateX(-Math.PI / 2); at(new THREE.Mesh(rg, M.wood), cx, y0 + h, 0).scale.set(1.04, 1, 1.04);
+    at(new THREE.Mesh(new THREE.BoxGeometry(w * .6, .05, .14), M.gold), cx, y0 + h + .16, 0);
+    // portholes: brass rim + glass, two per side, one in front (window)
+    const ph = (x, z, ry) => { const g = new THREE.Group(); at(g, x, y0 + h * .62, z).rotation.y = ry; g.add(new THREE.Mesh(new THREE.TorusGeometry(.14, .035, 6, 16), M.gold)); const gl = new THREE.Mesh(new THREE.CircleGeometry(.13, 16), M.glass.clone()); gl.position.z = .005; g.add(gl); FERRY.glow.push(gl.material); };
+    for (const sd of [-1, 1]) for (const ox of [-.45, .35]) ph(cx + ox, sd * (d / 2 + .01), sd > 0 ? 0 : Math.PI);
+    { const fw = new THREE.Mesh(new THREE.PlaneGeometry(1.1, .5), M.glass.clone()); at(fw, cx + w / 2 + .012, y0 + h * .66, 0).rotation.y = Math.PI / 2; FERRY.glow.push(fw.material);
+      at(new THREE.Mesh(new THREE.BoxGeometry(.04, .58, 1.2), M.teal), cx + w / 2 + .005, y0 + h * .66, 0); at(new THREE.Mesh(new THREE.BoxGeometry(.05, .5, .04), M.teal), cx + w / 2 + .02, y0 + h * .66, 0); }
+    // door at the back + lantern beside it
+    at(new THREE.Mesh(new THREE.BoxGeometry(.04, .95, .6), M.wood), cx - w / 2 - .01, y0 + .5, .3); at(new THREE.Mesh(new THREE.SphereGeometry(.03, 6, 6), M.gold), cx - w / 2 - .04, y0 + .5, .1);
+    // life ring on the pier side, red/white quarters
+    { const lr = new THREE.Group(); at(lr, cx + .1, y0 + .62, -d / 2 - .06); for (let q = 0; q < 4; q++) { const t = new THREE.Mesh(new THREE.TorusGeometry(.26, .07, 6, 8, Math.PI / 2), q % 2 ? M.white : M.red); t.rotation.z = q * Math.PI / 2; lr.add(t); } }
+    // stove pipe with a cap
+    at(new THREE.Mesh(new THREE.CylinderGeometry(.06, .07, .5, 8), M.dark), cx - .5, y0 + h + .35, -.45); at(new THREE.Mesh(new THREE.ConeGeometry(.13, .12, 8), M.dark), cx - .5, y0 + h + .64, -.45);
+    FERRY.cab = { cx, y0, h, w }; }
+  // ---- mast, boom, bowsprit, stays
+  const mx = .55, my = SH(.52) - .07, mh = 6.4, top = my + mh;
+  at(new THREE.Mesh(new THREE.CylinderGeometry(.07, .1, mh, 10), M.wood), mx, my + mh / 2, 0);
+  at(new THREE.Mesh(new THREE.CylinderGeometry(.11, .11, .14, 10), M.gold), mx, my + .4, 0);
+  at(new THREE.Mesh(new THREE.BoxGeometry(.9, .06, .06), M.wood), mx, top - 1.6, 0);   // spreaders
+  const boom = at(new THREE.Mesh(new THREE.CylinderGeometry(.05, .055, 3.4, 8), M.wood), mx - 1.65, my + 1.05, 0); boom.rotation.z = Math.PI / 2 - .04;
+  const bsx = X1 + .9, bsy = SH(1) + .05; { const bs = at(new THREE.Mesh(new THREE.CylinderGeometry(.04, .06, 1.4, 8), M.wood), X1 + .25, SH(1) - .02, 0); bs.rotation.z = Math.PI / 2 - .1; }
+  const line = (a, b, r, m) => { const v = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = v.length(), o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 4), m || M.dark);
+    o.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize()); G.add(o); return o; };
+  line([mx, top, 0], [bsx, bsy, 0], .012); line([mx, top, 0], [X0 + .15, SH(0) + .1, 0], .012);
+  for (const sd of [-1, 1]) { line([mx, top - 1.6, 0], [mx - .2, SH(.52) + .05, sd * B(.52) * .95], .01); line([mx + .45 * sd * 0, top - 1.6, sd * .45], [mx - .2, SH(.52) + .05, sd * B(.52) * .95], .01); }
+  // ---- sails: subdivided triangles that billow (vertex z pushed out by a sin bump, moved every frame)
+  const sailMesh = (A, Bp, Cp, n, k) => { const P2 = [], U = [], I2 = []; for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) { const a = i / n, b = j / n, c = 1 - a - b;
+      P2.push(A[0] * c + Bp[0] * a + Cp[0] * b, A[1] * c + Bp[1] * a + Cp[1] * b, A[2] * c + Bp[2] * a + Cp[2] * b); U.push(a * b * c * 27); }
+    const idx = (i, j) => { let o = 0; for (let q = 0; q < i; q++) o += n - q + 1; return o + j; };
+    for (let i = 0; i < n; i++) for (let j = 0; j < n - i; j++) { I2.push(idx(i, j), idx(i + 1, j), idx(i, j + 1)); if (j < n - i - 1) I2.push(idx(i + 1, j), idx(i + 1, j + 1), idx(i, j + 1)); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P2, 3)); g.setIndex(I2); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, M.sail); G.add(m); FERRY.sail.push({ m, base: P2.slice(), w: U, k }); return m; };
+  sailMesh([mx, my + 1.15, 0], [mx, top - .35, 0], [mx - 3.25, my + 1.12, 0], 10, .55);          // main
+  sailMesh([mx + .12, my + .95, 0], [mx + .1, top - .6, 0], [bsx - .1, bsy + .05, 0], 8, .4);  // jib
+  // pennant at the masthead
+  { const fg = new THREE.PlaneGeometry(1, .28, 8, 1); fg.translate(.5, 0, 0); const pa = fg.attributes.position; for (let i = 0; i < pa.count; i++) pa.setY(i, pa.getY(i) * (1 - pa.getX(i) * .85));
+    const f = new THREE.Mesh(fg, lam(0xd8402c, { side: THREE.DoubleSide })); at(f, mx, top + .05, 0); FERRY.flag = { m: f, base: Array.from(pa.array) };
+    at(new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), M.gold), mx, top + .2, 0); }
+  // ---- lanterns + side lights
+  const lantern = (x, y, z) => { const g = new THREE.Group(); at(g, x, y, z); g.add(new THREE.Mesh(new THREE.CylinderGeometry(.09, .11, .04, 8), M.dark)); const gl = new THREE.Mesh(new THREE.CylinderGeometry(.075, .075, .2, 8), M.glass.clone()); gl.position.y = .12; g.add(gl); FERRY.glow.push(gl.material);
+    const tp = new THREE.Mesh(new THREE.ConeGeometry(.12, .1, 8), M.dark); tp.position.y = .27; g.add(tp); return g; };
+  lantern(X1 - .5, SH(.93) + .05, 0); lantern(FERRY.cab.cx - FERRY.cab.w / 2 + .1, FERRY.cab.y0 + FERRY.cab.h + .1, .6);
+  for (const sd of [-1, 1]) { const s = new THREE.Mesh(new THREE.BoxGeometry(.14, .12, .05), new THREE.MeshBasicMaterial({ color: sd > 0 ? 0x4cff7a : 0xff4a3a })); at(s, X0 + L * .62, SH(.62) + .12, sd * B(.62) * 1.0); FERRY.lights.push(s.material); }
+  // ---- fenders on the pier side, rope coils, a crate
+  for (const fx of [-1.8, .2, 2]) { const u = (fx - X0) / L; at(new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .5, 10), lam(0xf0f0ea)), fx, SH(u) - .35, -B(u) - .1); line([fx, SH(u) + .02, -B(u) + .05], [fx, SH(u) - .12, -B(u) - .1], .01, M.rope); }
+  for (const [x, z] of [[X1 - 1.2, .45], [X0 + .5, -.5]]) { const t = new THREE.Mesh(new THREE.TorusGeometry(.18, .05, 6, 14), M.rope); t.rotation.x = Math.PI / 2; at(t, x, SH((x - X0) / L) - .02, z); }
+  { const cr = at(new THREE.Mesh(new THREE.BoxGeometry(.5, .4, .5), M.wood), X1 - 2.3, SH(.68) + .13, -.45); cr.rotation.y = .3; }
+  // ---- name on the transom
+  try { const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const c = cv.getContext('2d'); c.font = 'bold 44px serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#f2cf6a'; c.fillText('渡烬号', 128, 34);
+    const nm = new THREE.Mesh(new THREE.PlaneGeometry(1.4, .35), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true })); at(nm, X0 - .02, SH(0) - .15, 0).rotation.y = -Math.PI / 2;
+    const nm2 = nm.clone(); nm2.scale.set(.6, .6, 1); for (const sd of [-1, 1]) { const q = nm2.clone(); at(q, X1 - 1.3, SH(.8) - .12, sd * (B(.8) + .02)); q.rotation.y = sd > 0 ? 0 : Math.PI; } } catch (e) { }
+  G.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = !o.userData.noRecv; } });
+  return G;
+}
+(() => { try { if (!boatG) return; const g = ferryBuild(); for (const c of [...boatG.children]) boatG.remove(c); g.position.y = .05; boatG.add(g); boatG.userData.sail = null; FERRY.ok = true; FERRY.g = g; } catch (e) { console.warn('ferry', e); } })();
+function ferryTick(dt) {
+  if (!FERRY.ok || !S.isl || !boatG || !boatG.visible) return; FERRY.t += dt; const t = FERRY.t;
+  if (Math.hypot(player.pos.x - PAD.x, player.pos.z - PAD.z) > 120) return;
+  const ws = (typeof WIND !== 'undefined') ? WIND.s : .3;
+  // sails breathe: the middle of each sail pushed out to one side, more in a gust
+  for (const s of FERRY.sail) { const pa = s.m.geometry.attributes.position, b = s.base, k = s.k * (.55 + .7 * ws) * (1 + .12 * Math.sin(t * 1.7 + s.k * 5));
+    for (let i = 0; i < pa.count; i++) pa.setZ(i, b[i * 3 + 2] + s.w[i] * k + Math.sin(t * 3 + b[i * 3 + 1]) * .02 * s.w[i]); pa.needsUpdate = true; s.m.geometry.computeVertexNormals(); }
+  if (FERRY.flag) { const pa = FERRY.flag.m.geometry.attributes.position, b = FERRY.flag.base; for (let i = 0; i < pa.count; i++) { const x = b[i * 3]; pa.setZ(i, Math.sin(x * 5 - t * 7) * .12 * x); } pa.needsUpdate = true; }
+  const n = (typeof DN !== 'undefined' && DN.night) || 0, br = .35 + .65 * n;
+  for (const m of FERRY.glow) m.color.setRGB(br * (.95 + .05 * Math.sin(t * 9)), br * .8, br * .45);
+  for (const m of FERRY.lights) m.opacity = 1;
+}
+islandTick = (o => function (dt) { const r = o.apply(this, arguments); try { ferryTick(dt || 0); } catch (e) { } return r; })(islandTick);
 
 /* ============ food: hunger, wild plants, hunting, cooking pots, buffs and pet dogs ============
    Hunger slowly drops (twice as slow on the island). Eat fruit raw, or cook meat and fruit in a pot for dishes that
@@ -21152,13 +21276,14 @@ function tpWindMat(flower) {
 #ifdef USE_INSTANCING
 vec4 gp=instanceMatrix*vec4(0.,0.,0.,1.);
 vec2 wd=vec2(uWx,uWz);
+mat3 im3=mat3(instanceMatrix);vec3 ww=vec3(wd.x,0.,wd.y);vec3 isc=vec3(dot(im3[0],im3[0]),dot(im3[1],im3[1]),dot(im3[2],im3[2]));vec3 lw=vec3(dot(im3[0],ww),dot(im3[1],ww),dot(im3[2],ww))/max(isc,vec3(1e-4));
 float band=sin(dot(gp.xz,wd)*.05-uT*1.25)+.35*sin(dot(gp.xz,vec2(-wd.y,wd.x))*.031-uT*.7);
 float gust=pow(max(0.,band*.75),3.)*(.5+1.3*uWs);
 float hy=position.y*${flower ? '2.2' : '1.0'};
 float bend=(gust*.75+.035*(.5+uWs)*sin(uT*2.1+gp.x*.7+gp.z*.5)+.06*uWs)*hy*hy*${flower ? '.18' : '1.'};
-transformed.x+=wd.x*bend;transformed.z+=wd.y*bend;transformed.y-=bend*.35*hy;
+transformed.x+=lw.x*bend;transformed.z+=lw.z*bend;transformed.y-=bend*.35*hy;
 #endif`); };
-  m.customProgramCacheKey = () => flower ? 'tpflw3' : 'tpgrs3'; return m; }
+  m.customProgramCacheKey = () => flower ? 'tpflw4' : 'tpgrs4'; return m; }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); TPW.u.uT.value += dt || 0; return r; })(petsTick);
 function tpMeshes() {
   if (TPAINT.meshes) return TPAINT.meshes; const M = {};
@@ -38262,12 +38387,13 @@ vec4 gp=instanceMatrix*vec4(0.,0.,0.,1.);
 float fd=smoothstep(uR,uR-7.,distance(gp.xz,uP));
 transformed*=fd;
 vec2 wd=vec2(uWx,uWz);
+mat3 im3=mat3(instanceMatrix);vec3 ww=vec3(wd.x,0.,wd.y);vec3 isc=vec3(dot(im3[0],im3[0]),dot(im3[1],im3[1]),dot(im3[2],im3[2]));vec3 lw=vec3(dot(im3[0],ww),dot(im3[1],ww),dot(im3[2],ww))/max(isc,vec3(1e-4));
 float band=sin(dot(gp.xz,wd)*.05-uT*1.25)+.35*sin(dot(gp.xz,vec2(-wd.y,wd.x))*.031-uT*.7);
 float gust=pow(max(0.,band*.75),3.)*(.5+1.3*uWs);
 float bend=(gust*.75+.035*(.5+uWs)*sin(uT*2.1+gp.x*.7+gp.z*.5)+.06*uWs)*position.y*position.y;
-transformed.x+=wd.x*bend;transformed.z+=wd.y*bend;transformed.y-=bend*.35*position.y;
+transformed.x+=lw.x*bend;transformed.z+=lw.z*bend;transformed.y-=bend*.35*position.y;
 #endif`); };
-  m.customProgramCacheKey = () => 'grs3';
+  m.customProgramCacheKey = () => 'grs4';
 }
 function grsPal(B) {
   if (B.snow) return null;
@@ -45234,4 +45360,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797189994').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797225353').catch(()=>{});</script></body></html>
