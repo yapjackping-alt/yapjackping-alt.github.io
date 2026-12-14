@@ -44635,6 +44635,64 @@ function fprTick(dt) {
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   try { BIO2.u.uB2Sun.value = Math.max(.15, 1 - (DN.night || 0)) * (gq === 'low' ? 0 : 1); BIO2.u.uB2Q.value = gq === 'low' ? 0 : 1; BIO2.tm = (BIO2.tm + dt) % 4096; BIO2.u.uB2T.value = BIO2.tm; BIO2.u.uB2K.value = .75 + .6 * (typeof WIND !== 'undefined' ? WIND.s : .3); b2Island(); b2Weather(dt); fprTick(dt); } catch (e) { }
   return r; })(petsTick);
+/* ============ 风成砂岩 · 层理 (owner 14 Dec: 沙漠下雨沙会硬化，风再把新沙盖上去，一层一层叠成风景) ============
+   Cross-bedded sandstone for the desert (land 3): 层叠岩丘 (terraced mesas, hard layers overhang, soft ones are cut back),
+   波浪岩坡 (low walk-over rock slabs with curved strata edges, like The Wave), 风蚀石柱 (wind-cut pillars with a hard cap).
+   Baked once with prTpl (several variants), laid in land-3 chunks by ssChunk() from a b2Props wrapper with its OWN random stream. */
+const SS_PAL = [[.90, .66, .42], [.80, .48, .30], [.93, .80, .58], [.66, .36, .26], [.86, .70, .50], [.74, .42, .28], [.95, .74, .50]];
+function ssHash(x, y, z) { let h = Math.imul(Math.round(x * 997) | 0, 374761393) ^ Math.imul(Math.round(y * 991) | 0, 668265263) ^ Math.imul(Math.round(z * 983) | 0, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
+/* shake the vertices of an INDEXED geometry; same position = same shake, so seams stay shut */
+function ssJit(g, ax, ay) { const P = g.attributes.position.array; for (let i = 0; i < P.length; i += 3) { const h1 = ssHash(P[i], P[i + 1], P[i + 2]), h2 = ssHash(P[i + 2], P[i], P[i + 1]); P[i] += (h1 - .5) * ax; P[i + 2] += (h2 - .5) * ax; P[i + 1] += (ssHash(P[i + 1], P[i + 2], P[i]) - .5) * ay; } return g; }
+function ssRng(seed) { let s = (seed * 2654435761 + 12345) >>> 0 || 1; return () => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return s / 0x7fffffff; }; }
+/* strata colour: base colour + fine wavy bands + darker on the underside of a layer */
+function ssCol(base, ph) { return (x, y, z) => { const b = Math.sin(y * 24 + ph + Math.sin(x * 1.7 + z * 1.3) * 1.4) * .5 + .5, k = .86 + b * .14, n = .94 + ssHash(Math.round(x * 3), Math.round(y * 9), Math.round(z * 3)) * .08; return [base[0] * k * n, base[1] * k * n, base[2] * k * n]; }; }
+function ssLayer(rb, rt, h, seg, base, ph, R) { const g = new THREE.CylinderGeometry(rt, rb, h, seg, 2); ssJit(g, Math.min(rb, rt) * .22, h * .12); return b2G(g, ssCol(base, ph)); }
+function ssMesa(seed) { const R = ssRng(seed), L = [], n = 5 + Math.floor(R() * 4); let y = 0, r = 2.9 + R() * .7, pi = Math.floor(R() * SS_PAL.length);
+  const sx = 1.15 + R() * .45, sz = .8 + R() * .3;
+  /* talus skirt */
+  L.push([ssLayer(r * 1.3, r * 1.02, 1.3, 11, SS_PAL[(pi + 3) % 7].map(c => c * .9), 0, R), 0, .65, 0, 0, 0, 0, sx, 1, sz]); y = 1.3;
+  for (let i = 0; i < n; i++) { const hard = i % 3 === 1, h = hard ? .5 + R() * .35 : .55 + R() * .7; pi = (pi + 1 + Math.floor(R() * 3)) % SS_PAL.length;
+    const rb = hard ? r * 1.06 : r * .93, rt = hard ? r * 1.04 : r * .97;
+    L.push([ssLayer(rb, rt, h, 11, SS_PAL[pi], R() * 6, R), (R() - .5) * .25, y + h / 2, (R() - .5) * .25, 0, 0, 0, sx, 1, sz]); y += h; r *= .94 - R() * .03; }
+  L.push([ssLayer(r * .96, r * .8, .35, 9, SS_PAL[(pi + 4) % 7].map(c => c * .85), 1, R), 0, y + .17, 0, 0, 0, 0, sx, 1, sz]);
+  return b2Grp(L); }
+function ssPillar(seed) { const R = ssRng(seed + 77), L = [], n = 11 + Math.floor(R() * 4); let y = 0, pi = Math.floor(R() * SS_PAL.length);
+  for (let i = 0; i < n; i++) { const t = i / (n - 1), h = .38 + R() * .22, w = 1.05 - .55 * Math.sin(Math.min(1, t * 1.1) * Math.PI * .55) + (R() - .5) * .08; pi = (pi + 1 + Math.floor(R() * 2)) % 7;
+    L.push([ssLayer(w * 1.03, w, h, 9, SS_PAL[pi], R() * 6, R), 0, y + h / 2, 0]); y += h; }
+  const cap = SS_PAL[3].map(c => c * .9);
+  L.push([ssLayer(.62, 1.25, .5, 9, cap, 2, R), 0, y + .25, 0]); L.push([ssLayer(1.25, 1.18, .55, 9, cap, 3, R), 0, y + .77, 0]); L.push([ssLayer(1.1, .6, .3, 9, cap, 4, R), 0, y + 1.2, 0]);
+  return b2Grp(L); }
+/* flat rock slab: strata edges run in curves (a sawtooth of sloping layers), low enough to walk over */
+function ssSlab(seed) { const R = ssRng(seed + 191), W = 9 + R() * 3, D = 6 + R() * 2.5, nx = 44, nz = 30, g = new THREE.PlaneGeometry(W, D, nx, nz); g.rotateX(-Math.PI / 2);
+  const P = g.attributes.position.array, ph = R() * 6, wv = .35 + R() * .2, F = new Float32Array(P.length / 3);
+  for (let i = 0; i < P.length; i += 3) { const x = P[i], z = P[i + 2], q = Math.pow((x / (W / 2)) ** 2 + (z / (D / 2)) ** 2, 1.6), env = Math.max(0, 1 - q);
+    const f = (z * 1.05 + 1.7 * Math.sin(x * wv + ph) + 1.1 * Math.sin(x * wv * 2.1 + z * .35 + ph * 1.7)) * .95, fr = f - Math.floor(f);
+    F[i / 3] = f; P[i + 1] = env > .02 ? .05 + env * (.1 + fr * .2) : -.12; }
+  const gi = g; const cols = new Float32Array(P.length);
+  for (let i = 0; i < P.length; i += 3) { const f = F[i / 3], k = Math.floor(f), fr = f - k, c = SS_PAL[((k % 7) + 7) % 7], dk = fr < .12 ? .7 : .86 + fr * .14; cols[i] = c[0] * dk; cols[i + 1] = c[1] * dk; cols[i + 2] = c[2] * dk; }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); const o = g.toNonIndexed(); o.computeVertexNormals();
+  return b2Grp([[new THREE.Mesh(o, new THREE.MeshBasicMaterial()), 0, 0, 0]]); }
+const SS_VAR = 4, ssT = (k, v) => prTpl('ss:' + k + v, () => ({ mesa: ssMesa, pillar: ssPillar, slab: ssSlab })[k](v * 13 + 5));
+function ssChunk(ch, cx, cz) {
+  if (!prOk()) return; const x0 = cx * CH, z0 = cz * CH, t = tierAt(x0 + CH / 2, z0 + CH / 2); if (t !== 3) return;
+  let sd = hash2(cx * 53 + 9, cz * 29 + 3) || 1; const R = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; }, rr = (a, b) => a + R() * (b - a);
+  /* badlands: big patches (≈ 500 m) hold many formations, the rest of the desert only a few */
+  const pk = hash2(Math.floor((x0 + 9000) / 520), Math.floor((z0 + 9000) / 520)) % 100, dens = pk < 38 ? 2.2 : pk < 62 ? .8 : .22, D = new Batch();
+  const spot = (r, m) => { for (let k = 0; k < 8; k++) { const x = x0 + rr(4, CH - 4), z = z0 + rr(4, CH - 4); if (tierAt(x, z) === 3 && !nearSpecial(x, z, m) && b2Clear(x, z, r)) return [x, z]; } return null; };
+  const low = (x, z, r) => Math.min(b2Gy(x, z), b2Gy(x + r, z), b2Gy(x - r, z), b2Gy(x, z + r), b2Gy(x, z - r));
+  if (R() < .34 * dens) { const p = spot(6, 10); if (p) { const s = rr(1.1, 2.1), v = Math.floor(R() * SS_VAR), ry = rr(0, 6.28);
+    D.geo(ssT('mesa', v), p[0], low(p[0], p[1], 3 * s) - .5, p[1], ry, s, s * rr(.8, 1.25), s); ch.obs.push(addCircle(p[0], p[1], 3.1 * s, {}));
+    /* a few small buttes round the big one */
+    for (let i = 0, n = Math.floor(rr(0, 3.2)); i < n; i++) { const a = rr(0, 6.28), d = 3.4 * s + rr(2, 5), x = p[0] + Math.cos(a) * d, z = p[1] + Math.sin(a) * d;
+      if (tierAt(x, z) !== 3 || nearSpecial(x, z, 6) || !b2Clear(x, z, 3)) continue; const s2 = rr(.45, .8), v2 = Math.floor(R() * SS_VAR);
+      D.geo(ssT('mesa', v2), x, low(x, z, 3 * s2) - .4, z, rr(0, 6.28), s2, s2 * rr(.8, 1.3), s2); ch.obs.push(addCircle(x, z, 3.1 * s2, {})); } } }
+  for (let i = 0, n = Math.floor(rr(0, 1.6 * dens)); i < n; i++) { const p = spot(2, 6); if (!p) continue; const s = rr(.9, 1.8);
+    D.geo(ssT('pillar', Math.floor(R() * SS_VAR)), p[0], low(p[0], p[1], 1.2 * s) - .4, p[1], rr(0, 6.28), s, s * rr(.85, 1.4), s); ch.obs.push(addCircle(p[0], p[1], 1.05 * s, {})); }
+  for (let i = 0, n = Math.floor(rr(0, 1.9 * dens)); i < n; i++) { const p = spot(0, 4); if (!p) continue; const s = rr(.9, 1.7), ry = rr(0, 6.28), y = b2Gy(p[0], p[1]);
+    D.geo(ssT('slab', Math.floor(R() * SS_VAR)), p[0], y, p[1], ry, s, 1, s); }
+  const m = D.mesh(chunkMatL); if (m) { scene.add(m); ch.meshes.push(m); }
+}
+b2Props = (o => function (ch, cx, cz) { o.apply(this, arguments); try { ssChunk(ch, cx, cz); } catch (e) { } })(b2Props);
 /* ============ storeys 2 (owner 14 Dec: 楼层体系改成按真实高度盖、不卡四楼、柱子横梁) ============
    1. In god view a NEW touch that lands on a building surface picks the storey by itself: the top of a 楼板 → the storey it floors,
       a foundation / raised floor → the ground storey (whatever its height), a wall top → the storey above it (or, when you place a
@@ -46244,4 +46302,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797254928').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797256029').catch(()=>{});</script></body></html>
