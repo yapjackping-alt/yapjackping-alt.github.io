@@ -38190,36 +38190,59 @@ const MTN_TARN = [], WF_STEP = 2, WF_SF = .36;
 for (const M of MTN) { if (M.wf && M.lk) { const a = Math.atan2(M.lk.z - M.z, M.lk.x - M.x), r = 20, d0 = M.R * .36; MTN_TARN.push({ M, a, r, dep: 1.3, d0, x: M.x + Math.cos(a) * (d0 - r), z: M.z + Math.sin(a) * (d0 - r), n: M.wf + '源潭', sw: 9, d1: M.R + 48, A: 6 }); }
   if (M.cs) { const r = 14, d0 = M.R * .35; MTN_TARN.push({ M, a: M.cs.a, r, dep: .9, d0, x: M.x + Math.cos(M.cs.a) * (d0 - r), z: M.z + Math.sin(M.cs.a) * (d0 - r), n: M.cs.n + '源潭', sw: 3.4, d1: M.R * MTN_RF * 1.06 + 6, A: 4 }); } }
 for (const T of MTN_TARN) { T.ph = Math.abs(T.M.x * .013 + T.M.z * .007 + T.a * 3) % 6.28; (T.M.tn = T.M.tn || []).push(T); }
-function tarnLw(T) { if (T.Lw == null) { let m = 1e9; for (let i = 0; i < 12; i++) { const q = i / 12 * Math.PI * 2, v = mtnNat(T.M, T.x + Math.cos(q) * T.r, T.z + Math.sin(q) * T.r); if (v < m) m = v; } T.Lw = m + .4; } return T.Lw; }
+/* the source tarn is not a circle: its radius wobbles with the direction */
+function tarnRf(T, q) { return 1 + .22 * Math.sin(2 * q + T.ph) + .12 * Math.sin(3 * q + T.ph * 2.1); }
+function tarnLw(T) { if (T.Lw == null) { let m = 1e9; for (let i = 0; i < 16; i++) { const q = i / 16 * Math.PI * 2, rr = T.r * tarnRf(T, q), v = mtnNat(T.M, T.x + Math.cos(q) * rr, T.z + Math.sin(q) * rr); if (v < m) m = v; } T.Lw = m + .4; } return T.Lw; }
 /* sideways wander of the stream (0 at the source and at the mouth) */
 function wfPathOff(T, d) { let k = Math.min((d - T.d0) / 22, (T.d1 - d) / 26, 1); if (k <= 0) return 0; k = k * k * (3 - 2 * k);
   return T.A * k * (Math.sin(d * .045 + T.ph) * .65 + Math.sin(d * .113 + T.ph * 2.3) * .35); }
-function wfPt(T, d) { const ca = Math.cos(T.a), sa = Math.sin(T.a), o = wfPathOff(T, d); return [T.M.x + ca * d - sa * o, T.M.z + sa * d + ca * o]; }
-function wfH(T, d) { const P = tarnProf(T), f = Math.min(P.n - 1.001, Math.max(0, (d - T.d0) / WF_STEP)), i = Math.floor(f); return P.h[i] + (P.h[i + 1] - P.h[i]) * (f - i); }
+function wfPt(T, d, l) { const ca = Math.cos(T.a), sa = Math.sin(T.a), o = wfPathOff(T, d) + (l || 0); return [T.M.x + ca * d - sa * o, T.M.z + sa * d + ca * o]; }
+/* a pond dug into the slope: the ground is lowered by at most CUT, so on the uphill side the shore is where the slope climbs
+   out of the water (it follows the contours, never a perfect circle); on the downhill side a low lip holds the water */
+function mtnPondCut(v, t, Lw, dep) { const CUT = dep + 2.5;
+  if (t < 1) { const base = Lw - dep * (1 - t * t); return v > base ? Math.max(base, v - CUT) : base; }
+  let s = Math.min(1, (t - 1) / 1.2); s = s * s * (3 - 2 * s);
+  return v > Lw + .22 ? Math.max(Lw + .22, v - CUT * (1 - s)) : v + (Lw + .22 - v) * (1 - s); }
 function mtnOne(M, x, z) { let v = mtnNat(M, x, z); if (!M.tn) return v;
-  for (const T of M.tn) { const t = Math.hypot(x - T.x, z - T.z) / T.r; if (t >= 2.2) continue; const Lw = tarnLw(T);
-    if (t < 1) v = Lw - T.dep * (1 - t * t); else { let s = Math.min(1, (t - 1) / 1.2); s = s * s * (3 - 2 * s); v = (Lw + .25) * (1 - s) + v * s; } }
-  /* plunge pools at the foot of each waterfall: a bowl with a low lip */
-  for (const T of M.tn) { for (const Q of tarnProf(T).pools) { const t = Math.hypot(x - Q.x, z - Q.z) / Q.r; if (t >= 2.2) continue;
-      if (t < 1) v = Q.Lw - Q.dep * (1 - t * t); else { let s = Math.min(1, (t - 1) / 1.2); s = s * s * (3 - 2 * s); v = (Q.Lw + .22) * (1 - s) + v * s; } } }
-  /* the stream bed only ever goes DOWN: bumps on the way are cut into a gully (water must not look like it climbs) */
+  for (const T of M.tn) { const dx = x - T.x, dz = z - T.z, dd = Math.hypot(dx, dz); if (dd >= T.r * 3.1) continue; const t = dd / (T.r * tarnRf(T, Math.atan2(dz, dx))); if (t >= 2.2) continue; v = mtnPondCut(v, t, tarnLw(T), T.dep); }
+  /* the stream bed: river parts only ever go DOWN, steep parts are a staircase of terraces (pond) with a vertical drop at each step */
   for (const T of M.tn) { const ca = Math.cos(T.a), sa = Math.sin(T.a), rx = x - M.x, rz = z - M.z, d = rx * ca + rz * sa;
-    if (d < T.d0 - 3 || d > T.d1) continue; const l = -rx * sa + rz * ca - wfPathOff(T, d), hw = T.sw * .5 * (.85 + .3 * Math.sin(d * .21 + T.ph));
-    if (Math.abs(l) > hw + 6) continue; const cv = wfH(T, d);
-    if (cv < v) { let k = Math.max(0, Math.min(1, 1 - (Math.abs(l) - hw) / 3)); k = k * k * (3 - 2 * k); v = cv * k + v * (1 - k); } }
+    if (d < T.d0 - 3 || d > T.d1 + 2) continue; const P = tarnProf(T), l = -rx * sa + rz * ca - wfPathOff(T, d); if (Math.abs(l) > P.hwMax + 14) continue;
+    const f = Math.min(P.B.length - 1.001, Math.max(0, d - P.o)), i = Math.floor(f), u = f - i, cb = P.B[i] + (P.B[i + 1] - P.B[i]) * u, hw = P.HW[i] + (P.HW[i + 1] - P.HW[i]) * u;
+    if (cb < v) { const bw = Math.min(Math.max(P.BW[i], P.BW[i + 1]), 2.5 + .3 * (v - cb)); let k = Math.max(0, Math.min(1, 1 - (Math.abs(l) - hw) / bw)); k = k * k * (3 - 2 * k); v = cb * k + v * (1 - k); }
+    /* a pond needs a rim: beside the water channel low ground is raised a little over the water level (it pours out only over the ledge) */
+    const tw = P.TW[i]; if (tw === tw && Math.abs(l) > hw) { const r = Math.max(0, Math.min(1, 1 - (Math.abs(l) - hw - 1.5) / 5)), dm = tw + .3 - v; if (dm > 0) v += dm * r * r * (3 - 2 * r); } }
   return v; }
+/* profile along the path: h = natural height, monotone (min so far) − .3. Steep runs (slope > WF_SF) are cut into steps:
+   each step = a vertical drop at e (rock ledge front at df), a flat pond at level W to the next step's lip e1.
+   (Tiered waterfalls: a series of drops each with its own plunge pool; the lip-to-pool distance is small next to the height.) */
 function tarnProf(T) { if (T.P) return T.P; const n = Math.ceil((T.d1 - T.d0) / WF_STEP) + 2, h = []; let mn = 1e9;
   for (let i = 0; i < n; i++) { const p = wfPt(T, T.d0 + i * WF_STEP), v = mtnNat(T.M, p[0], p[1]); if (v < mn) mn = v; h.push(i < 4 ? Math.min(mn, tarnLw(T)) - .3 : mn - .3); }
-  const P = T.P = { n, h, pools: [] }, big = T.sw > 5, rp = big ? 12 : 6.5, gap = rp * 2.6, run = big ? 52 : 28;
-  const at = d => { const f = Math.min(n - 1.001, Math.max(0, (d - T.d0) / WF_STEP)), i = Math.floor(f); return h[i] + (h[i + 1] - h[i]) * (f - i); };
+  const P = T.P = { n, h, steps: [] }, big = T.sw > 5, off = big ? .42 : .28, Hs = big ? 13 : 5, minDrop = big ? 5 : 2.5, minL = big ? 14 : 11;
+  const at = d => { const f = Math.min(n - 1.001, Math.max(0, (d - T.d0) / WF_STEP)), i = Math.floor(f); return h[i] + (h[i + 1] - h[i]) * (f - i); }; P.at = at;
   const sl = i => { const a = Math.max(0, i - 3), b = Math.min(n - 1, i + 3); return (h[a] - h[b]) / ((b - a) * WF_STEP); };
-  let last = T.d0 + T.r * .2, fs = null;
-  for (let i = 0; i < n; i++) { const d = T.d0 + i * WF_STEP, f = sl(i) > WF_SF; let c = null;
-    if (f && fs == null) fs = d;
-    if (fs != null && !f) { if (d - fs >= 6) c = d + rp * .45; fs = null; }
-    else if (fs != null && d - Math.max(fs, last) >= run) c = d + rp * .3;
-    if (c != null && c - last >= gap && T.d1 - c >= rp * 1.8 + 8) { const p = wfPt(T, c); P.pools.push({ x: p[0], z: p[1], d: c, r: rp, dep: big ? 1.6 : 1, Lw: at(c + rp * 1.2) + (big ? .42 : .3) }); last = c; if (fs != null) fs = d; } }
-  return P; }
+  const runs = []; let ia = -1;
+  for (let i = 4; i < n; i++) { const st = sl(i) > WF_SF && T.d0 + i * WF_STEP < T.d1 - (big ? 30 : 14);
+    if (st && ia < 0) ia = i; if ((!st || i === n - 1) && ia >= 0) { if (runs.length && ia - runs[runs.length - 1][1] < 4) runs[runs.length - 1][1] = i; else runs.push([ia, i]); ia = -1; } }
+  for (const [ra, rb] of runs) { const da = T.d0 + ra * WF_STEP, db = T.d0 + rb * WF_STEP, tot = at(da) - at(db); if (tot < minDrop || db - da < minL) continue;
+    let m = Math.max(1, Math.round(tot / Hs)), es = null;
+    for (; m >= 1; m--) { es = [da]; for (let k = 1; k < m; k++) { const tg = at(da) - tot * k / m; let d = es[k - 1]; while (d < db && at(d) > tg) d += .5; es.push(d); } es.push(db);
+      let ok = true; for (let k = 0; k < m; k++) if (es[k + 1] - es[k] < minL) ok = false; if (ok) break; }
+    if (m < 1) continue;
+    for (let k = 0; k < m; k++) { const e = es[k], e1 = es[k + 1], W = at(e1) + .15, pr = P.steps[P.steps.length - 1], top = k === 0 ? at(e) + off : pr.W;
+      P.steps.push({ e, e1, df: e, W, top, k, last: k === m - 1, pw: k ? pr.W : null }); } }
+  /* bed + half width (+ blend width) every metre (read by mtnOne). Each step: a rock shelf (the ledge) lies UPSTREAM of the
+     drop, buried in the slope; under it the ground is dug down narrow and steep (the shelf hides it), so on the 3 m ground grid
+     no slope bulges out under the falling sheet; from the face down to the next lip is the pond. */
+  const o = P.o = T.d0 - 3, L = Math.ceil(T.d1 + 3 - o) + 2, B = P.B = new Float32Array(L), HW = P.HW = new Float32Array(L), BW = P.BW = new Float32Array(L), TW = P.TW = new Float32Array(L).fill(NaN); let hwMax = 0;
+  const ss = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }, hwB = T.sw * .4 + (big ? 2 : 1.2) - 1;
+  for (let i = 0; i < L; i++) { const d = o + i; let b = at(d), hw = T.sw * .5 * (.85 + .3 * Math.sin(d * .21 + T.ph)), bw = 12;
+    for (const s of P.steps) {
+      if (d >= s.e && d <= s.e1) { b = s.last && d > s.e1 - 2.5 ? s.W - .9 + .75 * ss((d - s.e1 + 2.5) / 2.5) : s.W - .9 - .3 * Math.exp(-(d - s.e) / 3);
+        const ht = (big ? 7 : 3.4) * (.55 + .45 * Math.sin(Math.PI * ss((d - s.e) / (s.e1 - s.e)))) * (.8 + .4 * Math.sin(d * .13 + T.ph)); hw = Math.max(T.sw * .5, ht); bw = 12; TW[i] = s.W; }
+      if (d >= s.e - 4 && d < s.e) { const ub = s.k ? s.pw - .9 : at(d); b = ub + (s.W - 1.1 - ub) * ss((d - s.e + 4) / 3); hw = hwB; bw = 1.5; } }
+    B[i] = Math.min(b, at(d)); HW[i] = hw; BW[i] = bw; if (hw > hwMax) hwMax = hw; }
+  P.hwMax = hwMax; return P; }
 function mtnH(x, z) { if (!MTN_ON) return 0; let h = 0; for (const M of MTN) { const v = mtnOne(M, x, z); if (v > h) h = v; } return h; }
 function mtnAt(x, z) { let b = null, bh = 0; for (const M of MTN) { const v = mtnOne(M, x, z); if (v > bh) { bh = v; b = M; } } return b; }
 function mtnAny(x, z, r) { r = r || 0; for (const M of MTN) { const RR = MTN_REACH(M) + r; if (Math.abs(x - M.x) < RR && Math.abs(z - M.z) < RR) return true; } return false; }
@@ -38308,12 +38331,62 @@ function wfGrid(x, z, C) { const s = 3, i = Math.floor(x / s), j = Math.floor(z 
   const y00 = nh(i, j), y11 = nh(i + 1, j + 1);
   if (fx >= fz) { const y10 = nh(i + 1, j); return y00 + fx * (y10 - y00) + fz * (y11 - y10); } const y01 = nh(i, j + 1); return y00 + fz * (y01 - y00) + fx * (y11 - y01); }
 function mwfRnd(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-/* banks + boulders of one stretch of the stream (samples i0..i1) */
-function mwfSeg(W, S, i0, i1, so, R, gY) { const T = W.T, M = W.M, big = W.big, n = S.length, P = tarnProf(T);
-  /* 4. wet rocky banks: a strip each side from under the water edge, over a stony lip, down into the ground's own colour */
-  const st = MTN_ST[M.st] || MTN_ST.grass, rock = st.r;
+function mwfGeo(Pp, U, F, A, L, I) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  g.setAttribute('aF', new THREE.Float32BufferAttribute(F, 1)); g.setAttribute('aA', new THREE.Float32BufferAttribute(A, 1)); g.setAttribute('aL', new THREE.Float32BufferAttribute(L, 2)); g.setIndex(I); return g; }
+/* one faceted boulder into a vertex-coloured triangle list */
+function mwfRock(Pp, Cc, R, x, y, z, sz, rock, snowy) { const bp = MWF.ico || (MWF.ico = new THREE.IcosahedronGeometry(1, 0).toNonIndexed().attributes.position.array);
+  const sx = sz * (.8 + R() * .5), sy = sz * (.5 + R() * .35), sz2 = sz * (.8 + R() * .5), ry = R() * 6.28, cr = Math.cos(ry), sr = Math.sin(ry), sh = .75 + R() * .35; y += sy * .25;
+  for (let k = 0; k < bp.length; k += 9) { for (let m = 0; m < 3; m++) { const vx = bp[k + m * 3], vy = bp[k + m * 3 + 1], vz = bp[k + m * 3 + 2], j = 1 + .22 * Math.sin(vx * 7.1 + vy * 5.3 + vz * 3.7 + x);
+      const lx = vx * sx * j, ly = vy * sy * j, lz = vz * sz2 * j; Pp.push(x + lx * cr - lz * sr, y + ly, z + lx * sr + lz * cr); }
+    const ny = (bp[k + 1] + bp[k + 4] + bp[k + 7]) / 3, top = ny > .45, s2 = sh * (.85 + .3 * Math.max(0, ny));
+    const c = top && snowy ? [.86, .89, .93] : top && !snowy && R() < .35 ? [rock[0] * .7 + .08, rock[1] * .75 + .14, rock[2] * .6 + .04] : [rock[0] * s2, rock[1] * s2, rock[2] * s2];
+    for (let m = 0; m < 3; m++) Cc.push(c[0], c[1], c[2]); } }
+function mwfRockMesh(Pp, Cc) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3)); g.computeVertexNormals();
+  MWF.rm = MWF.rm || new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }); const m = new THREE.Mesh(g, MWF.rm); m.castShadow = true; m.receiveShadow = true; return m; }
+/* a pond's water: every 1.5 m cell under the water level that is joined to the seed (flood fill over the real ground),
+   plus one ring of cells that ends under the bank — so the shore is wherever the ground climbs out, any shape */
+function mwfPond(Lw, seeds, inside, gY, ox, oz) { const S = 1.5, inn = new Map(), q = [], key = (i, j) => i + ',' + j;
+  const wet = (i, j) => { const x = (i + .5) * S, z = (j + .5) * S; return inside(x, z) && gY(x, z) < Lw - .03; };
+  for (const sd of seeds) { const i = Math.floor(sd[0] / S), j = Math.floor(sd[1] / S); if (wet(i, j) && !inn.has(key(i, j))) { inn.set(key(i, j), [i, j]); q.push([i, j]); } }
+  while (q.length && inn.size < 5000) { const [i, j] = q.shift(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const k = key(i + a, j + b); if (!inn.has(k) && wet(i + a, j + b)) { inn.set(k, [i + a, j + b]); q.push([i + a, j + b]); } } }
+  if (!inn.size) return null; const all = new Map(inn);
+  for (const [i, j] of inn.values()) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const k = key(i + a, j + b); if (!all.has(k) && inside((i + a + .5) * S, (j + b + .5) * S)) all.set(k, [i + a, j + b]); }
+  /* each cell is clipped where the ground (sampled at its corners) rises out of the water: a smooth shore, not square steps */
+  const Pp = [], U = [], F = [], A = [], L = [], I = [], y = Lw + .03, gv = new Map();
+  const cv = (i, j) => { const k = key(i, j); let v = gv.get(k); if (v == null) { v = Lw + .06 - gY(i * S, j * S); gv.set(k, v); } return v; };
+  for (const [i, j] of all.values()) { const c = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(p => [p[0] * S, p[1] * S, cv(p[0], p[1])]); const poly = [];
+    for (let k = 0; k < 4; k++) { const a = c[k], b = c[(k + 1) % 4]; if (a[2] > 0) poly.push(a); if ((a[2] > 0) !== (b[2] > 0)) { const t = a[2] / (a[2] - b[2]); poly.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } }
+    if (poly.length < 3) continue; const b0 = Pp.length / 3;
+    for (const p of poly) { Pp.push(p[0], y, p[1]); U.push(.5, .5); F.push(-1); A.push(1); L.push(p[0] - ox, p[1] - oz); }
+    for (let k = 1; k < poly.length - 1; k++) I.push(b0, b0 + k + 1, b0 + k); }
+  if (!I.length) return null;
+  const m = new THREE.Mesh(mwfGeo(Pp, U, F, A, L, I), mwfMat()); m.renderOrder = 2; return m; }
+/* a foam disc where falling water lands */
+function mwfFoam(x, y, z, r, ox, oz) { const Pp = [x, y, z], U = [.5, .5], F = [2], A = [1], L = [x - ox, z - oz], I = [];
+  for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2; Pp.push(x + Math.cos(a) * r, y, z + Math.sin(a) * r); U.push(.5 + Math.cos(a) * .5, .5 + Math.sin(a) * .5); F.push(2); A.push(1); L.push(x + Math.cos(a) * r - ox, z + Math.sin(a) * r - oz); }
+  for (let k = 0; k < 16; k++) I.push(0, 1 + (k + 1) % 16, 1 + k); const m = new THREE.Mesh(mwfGeo(Pp, U, F, A, L, I), mwfMat()); m.renderOrder = 4; return m; }
+/* the hard rock ledge the water drops from: a shelf buried in the slope upstream of the drop (its top follows the water just
+   under the surface), a jagged near-vertical front, short side walls */
+function mwfLedge(T, s, Pp, Cc, R, rock, ww, snowy) { const big = T.sw > 5, P = tarnProf(T), off = big ? .42 : .28, hwL = ww * .5 + (big ? 2 : 1.2), nc = Math.max(6, Math.round(hwL * 2 / .8)), bot = s.W - 1.3;
+  const rows = [s.e - 7, s.e - 4.7, s.e - 2.3, s.e], ty = d => (s.k ? s.top : P.at(d) + off) - .07;
+  const col = []; for (let c = 0; c <= nc; c++) { const l = -hwL + hwL * 2 * c / nc, mid = Math.abs(l) < ww * .6;
+    col.push({ l, pr: mid ? R() * .05 : .06 + R() * .3, pm: mid ? .1 + R() * .1 : .2 + R() * .45, j: mid ? 0 : R() * .12 }); }
+  const P3 = (d, l, y) => { const p = wfPt(T, d, l); return [p[0], y, p[1]]; };
+  const tri = (a, b, c, k) => { Pp.push(...a, ...b, ...c); for (let m = 0; m < 3; m++) Cc.push(k[0], k[1], k[2]); };
+  const quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
+  const shade = (f, wet, top) => { if (top && snowy && !wet) return [.84, .87, .92]; const t = (.85 + R() * .2) * f * (wet ? .7 : 1); return [rock[0] * t, rock[1] * t, rock[2] * t]; };
+  for (let c = 0; c < nc; c++) { const A = col[c], B = col[c + 1], wet = Math.abs((A.l + B.l) / 2) < ww * .6, top = ty(s.e), ym = (top + bot) / 2;
+    for (let r = 0; r < rows.length - 1; r++) { const d0 = rows[r], d1 = rows[r + 1], f1 = r === rows.length - 2;
+      quad(P3(d0, A.l, ty(d0) + A.j), P3(d0, B.l, ty(d0) + B.j), P3(d1 + (f1 ? B.pr : 0), B.l, ty(d1) + B.j), P3(d1 + (f1 ? A.pr : 0), A.l, ty(d1) + A.j), shade(1.15, wet, 1)); }
+    const fA = P3(s.e + A.pr, A.l, top + A.j), fB = P3(s.e + B.pr, B.l, top + B.j), mA = P3(s.e + A.pm, A.l, ym + (R() - .5) * .8), mB = P3(s.e + B.pm, B.l, ym), bA = P3(s.e + A.pr * .5, A.l, bot), bB = P3(s.e + B.pr * .5, B.l, bot);
+    quad(fA, fB, mB, mA, shade(.92, wet)); quad(mA, mB, bB, bA, shade(.8, wet)); }
+  /* side walls, down to the bottom: the dug ground beside the shelf is hidden behind them */
+  for (const [C, sg] of [[col[0], -1], [col[nc], 1]]) for (let r = 0; r < rows.length - 1; r++) { const d0 = rows[r], d1 = rows[r + 1], a = P3(d0, C.l, ty(d0) + C.j), b2 = P3(d1, C.l, ty(d1) + C.j), c2 = P3(d1, C.l, bot - 1.5), e2 = P3(d0, C.l, bot - 1.5);
+    if (sg < 0) quad(a, b2, c2, e2, shade(.95, false)); else quad(b2, a, e2, c2, shade(.95, false)); } }
+/* banks + boulders of one stretch of river (samples i0..i1) */
+function mwfSeg(W, S, i0, i1, so, R, gY) { const T = W.T, M = W.M, big = W.big, st = MTN_ST[M.st] || MTN_ST.grass, rock = st.r, snowy = M.st === 'snow';
   { const Pp = [], Cc = [], I = []; const gc = (x, z) => { try { const h = hillH(x, z); return hillCol(groundCol(x, z), x, z, h); } catch (e) { return [.4, .4, .38]; } };
-    const ok = q => !q.air && q.pt > 1.02 && q.f < .95 && q.wa < -.4;
+    const ok = q => q.k === 'river' && q.pt > 1.02 && q.wa < -.4;
     for (const sd of [-1, 1]) { let prev = -1;
       for (let i = i0; i <= i1; i++) { const q = S[i]; if (!ok(q)) { prev = -1; continue; }
         const nb = .5 + .5 * Math.sin(q.d * .31 * (sd > 0 ? 1 : 1.37) + T.ph * 3), bw = (big ? 2.8 : 1.6) * (.65 + .7 * nb), e = q.w * .5;
@@ -38325,71 +38398,64 @@ function mwfSeg(W, S, i0, i1, so, R, gY) { const T = W.T, M = W.M, big = W.big, 
     if (I.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3)); g.setIndex(I); g.computeVertexNormals();
       MWF.bm = MWF.bm || new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
       const m = new THREE.Mesh(g, MWF.bm); m.receiveShadow = true; so.push(m); } }
-  /* 5. boulders: along the banks, in the white water, and a few lip stones where a pool spills out */
-  { const bp = MWF.ico || (MWF.ico = new THREE.IcosahedronGeometry(1, 0).toNonIndexed().attributes.position.array), Pp = [], Cc = [], snowy = M.st === 'snow';
-    const rockAt = (x, z, sz, y0) => { if (y0 == null && waterAt(x, z) > -.3) return; const sx = sz * (.8 + R() * .5), sy = sz * (.5 + R() * .35), sz2 = sz * (.8 + R() * .5), ry = R() * 6.28, cr = Math.cos(ry), sr = Math.sin(ry), sh = .75 + R() * .35, y = (y0 == null ? gY(x, z) : y0) + sy * .25;
-      for (let k = 0; k < bp.length; k += 9) { const tri = []; for (let m = 0; m < 3; m++) { const vx = bp[k + m * 3], vy = bp[k + m * 3 + 1], vz = bp[k + m * 3 + 2], j = 1 + .22 * Math.sin(vx * 7.1 + vy * 5.3 + vz * 3.7 + x);
-          const lx = vx * sx * j, ly = vy * sy * j, lz = vz * sz2 * j; tri.push(x + lx * cr - lz * sr, y + ly, z + lx * sr + lz * cr); }
-        Pp.push(...tri); const ny = (bp[k + 1] + bp[k + 4] + bp[k + 7]) / 3, top = ny > .45, s2 = sh * (.85 + .3 * Math.max(0, ny));
-        const c = top && snowy ? [.86, .89, .93] : top && !snowy && R() < .35 ? [rock[0] * .7 + .08, rock[1] * .75 + .14, rock[2] * .6 + .04] : [rock[0] * s2, rock[1] * s2, rock[2] * s2];
-        for (let m = 0; m < 3; m++) Cc.push(...c); } };
-    for (let i = i0 + (i0 & 1); i < i1; i += 2) { const q = S[i]; if (q.pt < .9) continue; const e = q.w * .5;
-      for (const sd of [-1, 1]) if (!q.air && R() < .5) { const o = e + (big ? 1.8 : 1) * R(); rockAt(q.x + q.px * sd * o, q.z + q.pz * sd * o, (big ? .7 : .35) + R() * (big ? 1.1 : .6)); }
-      if (q.f > .45 && !q.air && R() < .35) { const o = (R() - .5) * e * 1.2; rockAt(q.x + q.px * o, q.z + q.pz * o, (big ? .5 : .25) + R() * .4, q.y - .35); } }
-    for (const Q of P.pools) { let j = -1; for (let k = 1; k < n; k++) if (Math.hypot(S[k - 1].x - Q.x, S[k - 1].z - Q.z) < Q.r && Math.hypot(S[k].x - Q.x, S[k].z - Q.z) >= Q.r) { j = k; break; }
-      if (j < i0 || j >= i1) continue; const q = S[j]; for (const sd of [-1, 1]) { const o = q.w * .5 + .3 + R() * .5; rockAt(q.x + q.px * sd * o, q.z + q.pz * sd * o, (big ? .9 : .45) + R() * .4); } }
-    if (Pp.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3)); g.computeVertexNormals();
-      MWF.rm = MWF.rm || new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }); const m = new THREE.Mesh(g, MWF.rm); m.castShadow = true; m.receiveShadow = true; so.push(m); } }
-}
-function mwfBuild(W) { const T = W.T; if (!T) return; const P = tarnProf(T), M = W.M, big = W.big, off = big ? .42 : .28, ds = 1.5, K = big ? 1 : 1.4, C = new Map(), R = mwfRnd(Math.abs(M.x * 31 + M.z * 17 + (W.a * 1000 | 0)));
-  const gY = (x, z) => Math.max(wfGrid(x, z, C), bedY(waterAt(x, z)) + hillH(x, z));
-  const pools = [{ x: T.x, z: T.z, r: T.r, Lw: tarnLw(T), tarn: 1 }].concat(P.pools), ox = M.x, oz = M.z;
-  /* 1. the water line down the mountain */
-  const S = [], dS = T.d0 - T.r * .55, dE = W.d1 + (big ? 10 : 8); let y = null, v = 0;
-  for (let d = dS; d <= dE; d += ds) { const p = wfPt(T, d), x = p[0], z = p[1], g = gY(x, z); let pf = -1e9, pt = 9;
-    for (const Q of pools) { const t = Math.hypot(x - Q.x, z - Q.z) / Q.r; if (t < pt) pt = t; if (t < .98) pf = Math.max(pf, Q.Lw + .06); }
-    let yy, ff = -1e9; if (y == null) yy = Math.max(g + off, pf); else { ff = y - v * ds - .5 * K * ds * ds; yy = Math.max(ff, g + off, pf); yy = Math.min(yy, Math.max(y, g + off * .5)); }
-    if (y != null) v = yy > ff + .01 ? Math.max(0, (y - yy) / ds) : v + K * ds;
-    S.push({ x, z, y: yy, g, pt, air: yy - g > off + .45, d, wa: waterAt(x, z) }); y = yy; }
+  { const Pp = [], Cc = [];
+    for (let i = i0; i < i1; i++) { const q = S[i]; if (q.k !== 'river' || q.pt < .9 || R() > .6) continue; const e = q.w * .5;
+      for (const sd of [-1, 1]) if (R() < .55) { const o = e + (big ? 1.8 : 1) * R(), x = q.x + q.px * sd * o, z = q.z + q.pz * sd * o; if (waterAt(x, z) <= -.3) mwfRock(Pp, Cc, R, x, gY(x, z), z, (big ? .7 : .35) + R() * (big ? 1.1 : .6), rock, snowy); }
+      if (q.f > .45 && R() < .35) { const o = (R() - .5) * e * 1.2; mwfRock(Pp, Cc, R, q.x + q.px * o, q.y - .35, q.z + q.pz * o, (big ? .5 : .25) + R() * .4, rock, snowy); } }
+    if (Pp.length) so.push(mwfRockMesh(Pp, Cc)); } }
+function mwfBuild(W) { const T = W.T; if (!T) return; const P = tarnProf(T), M = W.M, big = W.big, off = big ? .42 : .28, C = new Map(), R = mwfRnd(Math.abs(M.x * 31 + M.z * 17 + (W.a * 1000 | 0)));
+  const gY = (x, z) => Math.max(wfGrid(x, z, C), bedY(waterAt(x, z)) + hillH(x, z)), TL = tarnLw(T), ox = M.x, oz = M.z, st = MTN_ST[M.st] || MTN_ST.grass, snowy = M.st === 'snow';
+  const ca = Math.cos(T.a), sa = Math.sin(T.a), loc = (x, z) => { const rx = x - M.x, rz = z - M.z, d = rx * ca + rz * sa; return [d, -rx * sa + rz * ca - wfPathOff(T, d)]; };
+  const stepAt = d => { for (const s of P.steps) if (d >= s.e && d <= s.e1) return s; return null; };
+  /* 1. sample points: every 1.5 m, plus the exact top and bottom of every drop (a vertical sheet), none crowding a drop */
+  const dS = T.d0 - T.r * .55, dE = W.d1 + (big ? 10 : 8), dl = [];
+  for (let d = dS; d <= dE; d += 1.5) if (!P.steps.some(s => Math.abs(d - s.df - .12) < .4)) dl.push([d, 0]);
+  for (const s of P.steps) dl.push([s.df + .12, 1], [s.df + .12, 2], [s.df - .25, 0], [s.df + .7, 0], [s.e - 7, 0]);
+  dl.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const S = [];
+  for (const [d, kk] of dl) { const p = wfPt(T, d), x = p[0], z = p[1], sh = kk ? null : P.steps.find(q => d >= q.e - 7 && d < q.e + .12), s = stepAt(d), qa = Math.atan2(z - T.z, x - T.x), pt = Math.hypot(x - T.x, z - T.z) / (T.r * tarnRf(T, qa));
+    let y, k;
+    if (pt < 1) { y = TL + .06; k = 'tarn'; }
+    else if (sh) { y = sh.k ? sh.top : P.at(d) + off; k = 'ledge'; }
+    else if (s && kk === 1) { y = s.top; k = 'ledge'; }
+    else if (s) { y = s.W + .06; k = 'pond'; }
+    else { y = Math.max(P.at(d) + off, gY(x, z) + .12); k = 'river'; }
+    S.push({ x, z, y, d, k, kk, s, pt, wa: waterAt(x, z) }); }
   const n = S.length;
-  for (let i = 0; i < n; i++) { const a = S[Math.max(0, i - 1)], b = S[Math.min(n - 1, i + 1)], tx = b.x - a.x, tz = b.z - a.z, l = Math.hypot(tx, tz) || 1; S[i].px = -tz / l; S[i].pz = tx / l;
-    const sl = (a.y - b.y) / (Math.hypot(tx, tz) || 1); S[i].f0 = S[i].air ? 1 : Math.max(0, Math.min(1, (sl - .25) / .55)); }
-  for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = -2; k <= 2; k++) { const q = S[i + k]; if (q) { s += q.f0; c++; } } S[i].f = s / c;
-    const q = S[i]; q.w = W.w * (.85 + .3 * Math.sin(q.d * .17 + T.ph * 1.7) + .1 * Math.sin(q.d * .53)) * (1 - .22 * q.f); }
-  /* 2. the ribbon: 3 vertices across, v = metres along (so the texture runs on with no seam) */
+  for (let i = 0; i < n; i++) { const q = S[i], a = S[Math.max(0, i - 1)], b = S[Math.min(n - 1, i + 1)], tx = b.x - a.x, tz = b.z - a.z, l = Math.hypot(tx, tz) || 1; q.px = -tz / l; q.pz = tx / l;
+    if (q.kk) { const ta = Math.cos(T.a), tb = Math.sin(T.a); q.px = -tb; q.pz = ta; }
+    q.f0 = q.kk ? 1 : q.k === 'ledge' ? .55 : q.k === 'pond' || q.k === 'tarn' ? 0 : Math.max(0, Math.min(1, ((a.y - b.y) / l - .25) / .55)); }
+  for (let i = 0; i < n; i++) { const q = S[i]; if (q.kk || q.k !== 'river') { q.f = q.f0; } else { let s2 = 0, c = 0; for (let k = -2; k <= 2; k++) { const r = S[i + k]; if (r && r.k === 'river') { s2 += r.f0; c++; } } q.f = s2 / c; }
+    q.w = W.w * (.85 + .3 * Math.sin(q.d * .17 + T.ph * 1.7) + .1 * Math.sin(q.d * .53)) * (q.k === 'ledge' || q.kk ? .8 : 1 - .15 * q.f);
+    /* alpha: the ribbon melts into ponds, the tarn and the lake */
+    let a = 1; if (q.k === 'tarn') a = Math.max(0, Math.min(1, (q.pt - .45) / .45)); if (q.k === 'pond' && !q.kk) a = Math.max(0, 1 - (q.d - q.s.df - 1.2) / 1.2, q.s.last ? (q.d - q.s.e1 + 2.5) / 1.5 : 0);
+    a = Math.min(a, Math.max(0, Math.min(1, (dE - q.d) / 8)), Math.max(0, Math.min(1, (-.05 - q.wa) / .35))); q.a = Math.max(0, Math.min(1, a)); }
   { let len = 0; for (let i = 0; i < n; i++) { const q = S[i]; if (i) len += Math.hypot(q.x - S[i - 1].x, q.y - S[i - 1].y, q.z - S[i - 1].z); q.len = len; } }
+  /* 2. the ribbon, cut into sections so only the stretch near you is drawn */
   const SEG = 30, segs = W.segs = [];
   for (let i0 = 0; i0 < n - 1; i0 += SEG) { const i1 = Math.min(n - 1, i0 + SEG), so = [], mid = S[(i0 + i1) >> 1]; segs.push({ x: mid.x, z: mid.z, r: Math.hypot(S[i0].x - S[i1].x, S[i0].z - S[i1].z) / 2 + 8, objs: so });
-  { const Pp = [], U = [], F = [], A = [], L = [], I = [];
-    for (let i = i0; i <= i1; i++) { const q = S[i];
-      const vv = q.len / (big ? 8 : 5), fadeP = Math.max(0, Math.min(1, (q.pt - .4) / .45)), fadeE = Math.max(0, Math.min(1, (W.d1 + (big ? 10 : 8) - q.d) / 8)), aa = Math.min(fadeP, fadeE, Math.max(0, Math.min(1, (-.05 - q.wa) / .35)));
-      for (let k = 0; k < 3; k++) { const o = (k - 1) * q.w * .5; Pp.push(q.x + q.px * o, q.y + (k === 1 ? .015 : 0), q.z + q.pz * o); U.push(k / 2, vv); F.push(q.f); A.push(aa); L.push(q.x + q.px * o - ox, q.z + q.pz * o - oz); } }
+    const Pp = [], U = [], F = [], A = [], L = [], I = [];
+    for (let i = i0; i <= i1; i++) { const q = S[i], vv = q.len / (big ? 8 : 5);
+      for (let k = 0; k < 3; k++) { const o = (k - 1) * q.w * .5, x = q.x + q.px * o, z = q.z + q.pz * o; Pp.push(x, q.y + (k === 1 && !q.kk ? .015 : 0), z); U.push(k / 2, vv); F.push(q.f); A.push(q.a); L.push(x - ox, z - oz); } }
     for (let i = 0; i < i1 - i0; i++) { const a = i * 3; I.push(a, a + 3, a + 1, a + 1, a + 3, a + 4, a + 1, a + 4, a + 2, a + 2, a + 4, a + 5); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-    g.setAttribute('aF', new THREE.Float32BufferAttribute(F, 1)); g.setAttribute('aA', new THREE.Float32BufferAttribute(A, 1)); g.setAttribute('aL', new THREE.Float32BufferAttribute(L, 2)); g.setIndex(I);
-    const m = new THREE.Mesh(g, mwfMat()); m.renderOrder = 3; so.push(m); }
-  mwfSeg(W, S, i0, i1, so, R, gY); }
-  /* 3. pools: flat water with a wavy shore (the bank rises through it), foam where the fall lands */
-  { const Pp = [], U = [], F = [], A = [], L = [], I = [];
-    const add = (x, y, z, u, vv, f) => { Pp.push(x, y, z); U.push(u, vv); F.push(f); A.push(1); L.push(x - ox, z - oz); return Pp.length / 3 - 1; };
-    for (const Q of pools) { Pp.length = U.length = F.length = A.length = L.length = I.length = 0; const c = add(Q.x, Q.Lw + .03, Q.z, .5, .5, -1), N = 30, r0 = [];
-      for (let k = 0; k < N; k++) { const q = k / N * Math.PI * 2, rr = Q.r * (1.06 + .09 * Math.sin(q * 3 + Q.x) + .05 * Math.sin(q * 7 + Q.z)); r0.push(add(Q.x + Math.cos(q) * rr, Q.Lw + .03, Q.z + Math.sin(q) * rr, .5, .5, -1)); }
-      for (let k = 0; k < N; k++) I.push(c, r0[(k + 1) % N], r0[k]);
-      /* the landing: first point inside this pool after falling water */
-      if (!Q.tarn) { const j = S.findIndex(q => Math.hypot(q.x - Q.x, q.z - Q.z) < Q.r * .95); if (j > 0) { const q = S[j], fr = (big ? 1.1 : .9) * q.w, ix = q.x + (Q.x - q.x) * .25, iz = q.z + (Q.z - q.z) * .25, c2 = add(ix, Q.Lw + .05, iz, .5, .5, 2), r2 = [];
-          for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2; r2.push(add(ix + Math.cos(a) * fr, Q.Lw + .05, iz + Math.sin(a) * fr, .5 + Math.cos(a) * .5, .5 + Math.sin(a) * .5, 2)); }
-          for (let k = 0; k < 16; k++) I.push(c2, r2[(k + 1) % 16], r2[k]); Q.ix = ix; Q.iz = iz; } }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Pp, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-      g.setAttribute('aF', new THREE.Float32BufferAttribute(F, 1)); g.setAttribute('aA', new THREE.Float32BufferAttribute(A, 1)); g.setAttribute('aL', new THREE.Float32BufferAttribute(L, 2)); g.setIndex(I);
-      const m = new THREE.Mesh(g, mwfMat()); m.renderOrder = 2; segs.push({ x: Q.x, z: Q.z, r: Q.r * 1.2, objs: [m] }); } }
-  for (const g of segs) for (const m of g.objs) { m.userData.keep = 1; m.frustumCulled = true; scene.add(m); }
-  /* sound + mist: where each fall lands, and the mouth */
+    const m = new THREE.Mesh(mwfGeo(Pp, U, F, A, L, I), mwfMat()); m.renderOrder = 3; so.push(m);
+    mwfSeg(W, S, i0, i1, so, R, gY); }
+  /* 3. the source tarn and every pond: flood-filled from the ground, so they take the shape of the land */
+  const tm = mwfPond(TL, [[T.x, T.z]], (x, z) => Math.hypot(x - T.x, z - T.z) < T.r * 3, gY, ox, oz); if (tm) segs.push({ x: T.x, z: T.z, r: T.r * 2, objs: [tm] });
   W.snd = []; const tex = mwfTex();
   const spot = (x, y, z, sc, n2) => { if (!tex) return; for (let k = 0; k < n2; k++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: .5 })); sp.userData.keep = 1;
       sp.position.set(x + (R() - .5) * sc, y + R() * sc * .3, z + (R() - .5) * sc); sp.scale.setScalar(sc * (.6 + R() * .6)); sp.userData.b = { y: sp.position.y, p: R() * 6, s: sp.scale.x }; scene.add(sp); MWF.fx.push({ sp, W }); } };
-  for (const Q of P.pools) { const x = Q.ix != null ? Q.ix : Q.x, z = Q.iz != null ? Q.iz : Q.z; spot(x, Q.Lw + .4, z, big ? 9 : 3.5, big ? 6 : 3); W.snd.push([x, z]); }
-  spot(W.x, Math.max(0, hillH(W.x, W.z)) + .3, W.z, big ? 12 : 4, big ? 8 : 3); W.snd.push([W.x, W.z]);
-  for (let i = 0; i < n; i += 12) if (S[i].f > .6) W.snd.push([S[i].x, S[i].z]); }
+  for (const s of P.steps) { const so = [], mid = wfPt(T, (s.df + s.e1) / 2), hwm = (big ? 7 : 3.4) * 1.4 + 6;
+    const pm = mwfPond(s.W, [wfPt(T, (s.df + s.e1) / 2), wfPt(T, s.df + 1.5)], (x, z) => { const q = loc(x, z); return q[0] >= s.df - .3 && q[0] <= s.e1 + .3 && Math.abs(q[1]) < hwm; }, gY, ox, oz); if (pm) so.push(pm);
+    const lp = wfPt(T, s.df + 1.1), ww = W.w * .8; so.push(mwfFoam(lp[0], s.W + .08, lp[1], ww * (big ? 1.1 : .9), ox, oz));
+    const Pp = [], Cc = []; mwfLedge(T, s, Pp, Cc, R, st.r, ww, snowy);
+    /* boulders fallen into the plunge pool, and a couple on the ledge corners */
+    for (let k = 0; k < (big ? 4 : 3); k++) { const sd = R() < .5 ? -1 : 1, p = wfPt(T, s.df + 1.5 + R() * 3, sd * (ww * .6 + R() * (big ? 4 : 2))); mwfRock(Pp, Cc, R, p[0], s.W - .45, p[1], (big ? .8 : .4) + R() * .5, st.r, snowy); }
+    so.push(mwfRockMesh(Pp, Cc));
+    segs.push({ x: mid[0], z: mid[1], r: (s.e1 - s.e) / 2 + 12, objs: so });
+    spot(lp[0], s.W + .4, lp[1], big ? 9 : 3.5, big ? 6 : 3); W.snd.push([lp[0], lp[1]]); }
+  for (const g of segs) for (const m of g.objs) { m.userData.keep = 1; m.frustumCulled = true; scene.add(m); }
+  spot(W.x, Math.max(0, hillH(W.x, W.z)) + .3, W.z, big ? 12 : 4, big ? 8 : 3); W.snd.push([W.x, W.z]); }
 /* only near: farther out the mountain itself is not loaded yet (the skyline ring stands in for it) and the water would hang in the air */
 function mwfShow(on) { for (const W of MTN_WF) { const v = on && Math.hypot(player.pos.x - (W.x + W.tx) / 2, player.pos.z - (W.z + W.tz) / 2) < (W.d1 - W.d0) / 2 + 150; const lr = ((typeof LOAD_R !== 'undefined' ? LOAD_R : 2) + .6) * CH; for (const g of W.segs || []) { const sv = v && Math.hypot(player.pos.x - g.x, player.pos.z - g.z) < lr + g.r; for (const m of g.objs) m.visible = sv; } W.vis = v; } for (const f of MWF.fx) f.sp.visible = f.W.vis; }
 petsTick = (o => function (dt) { o(dt);
@@ -46460,4 +46526,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797262086').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797263947').catch(()=>{});</script></body></html>
