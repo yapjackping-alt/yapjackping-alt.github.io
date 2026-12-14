@@ -2364,6 +2364,7 @@ function genChunk(cx, cz) {
       else ch.obs.push(addCircle(x, z, r.r, { g: r.g })); }
   }
   if (typeof bigTrees === 'function') bigTrees(L, W, ch, cx, cz, x0, z0, free, mark);
+  if (typeof logsChunk === 'function') logsChunk(L, W, ch, cx, cz, x0, z0, free, mark);
   // stone piles: grey boulders the pickaxe breaks for 石头 / 石块 (their own random stream, so the rest of the chunk is unchanged)
   { let sd = hash2(Math.floor(x0 / CH) * 7 + 3, Math.floor(z0 / CH) * 11 + 5) || 1; const sr = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; }, sv = (a, b) => a + sr() * (b - a);
     const n = B.tall ? 1 : sr() < .7 ? 2 : 1, tint = B.snow ? 0xd8dde4 : 0x7e7c80;
@@ -39553,6 +39554,175 @@ lmBuildTree = (o => function (L, R, A, Wb) {
   if (t === 9) for (let k = 0; k < 8; k++) { const a = k * .8; lmPut(Wb, L, LMG.oct, 0xc08aff, Math.cos(a) * 6, 6 + (k % 3), Math.sin(a) * 6, 0, a, 0, .3, .5, .3); }
   if (t === 8 || t === 10) for (let k = 0; k < 9; k++) { const a = k * 1.9; lmPut(Wb, L, LMG.oct, 0xff6a1a, Math.cos(a) * 2.2, 2 + k * 1.6, Math.sin(a) * 2.2, 0, a, 0, .25, .7, .25); }
 })(lmBuildTree);
+/* ============ 倒木 (owner 14 Dec: 设计几个已经倒下的树，地上有蘑菇或者没有) ============
+   Six fallen-tree designs (PRP.log(seed, d)), baked like the other props (prT('log', d)) and laid in the chunks by logsChunk()
+   (called from genChunk after bigTrees, own random stream, so the rest of a chunk is unchanged).
+   d 0 倒木 (bare, root ball, splintered break)     d 1 苔倒木 + 橙色架子菇     d 2 红伞菇倒木
+   d 3 断成两截 + 褐色小菇丛                          d 4 风化枯木 (grey, broken limbs, hollow end, no fungi)
+   d 5 荧光菇倒木 (swamp / shadow, glowing teal mushrooms)
+   Local frame: the log lies along +x, centred on x = 0, ground y = 0. Logs are solid for walking (circles along the axis), not choppable. */
+const LGL = [4.6, 5.0, 4.6, 5.0, 5.2, 4.6];   // axis length per design (used for the obstacle circles)
+function lgMat(R, a) { return t3Mix(a, [a[0] * .6, a[1] * .6, a[2] * .6], R); }
+/* bark painted from the surface normal angle round the axis: ridges along the log, crevices, moss on the upper side */
+function lgBark(g, base, dark, moss, mossCol, seed) {
+  const a = t3Col(base), b = t3Col(dark), m = t3Col(mossCol), m2 = t3Mix(t3Col(mossCol), [.75, .85, .4], .35);
+  return prPaint(g, (x, y, z, nx, ny, nz) => {
+    const ang = Math.atan2(nz, ny), ridge = Math.sin(ang * 7 + Math.sin(x * 1.7 + seed) * 1.5) * .5 + .5, cr = t3N(Math.round(ang * 5), Math.round(x * 4), seed);
+    let c = t3Mix(a, b, .12 + ridge * .33 + cr * .35);
+    if (moss > 0 && ny > .05) { const q = t3N(Math.round(x * 5), Math.round(z * 6), seed + 3); if (q < moss * (.35 + ny * .9)) c = t3Mix(c, q < moss * .3 ? m2 : m, .78); }
+    const l = .78 + .32 * Math.max(0, ny * .6 + nz * .25 + nx * .1); return [c[0] * l, c[1] * l, c[2] * l];
+  });
+}
+/* a lying trunk piece along +x from x0 to x1; returns its centre-line sag so mushrooms can sit on it */
+function lgCentre(R, x0, x1, r0, r1, seed) {
+  const pts = [], n = 12;
+  for (let i = 0; i <= n; i++) { const t = i / n; pts.push(new THREE.Vector3(x0 + (x1 - x0) * t, (r0 + (r1 - r0) * t) * .86 + Math.sin(t * 3.1 + seed) * .03, Math.sin(t * 2.3 + seed * 1.7) * .1)); }
+  return pts;
+}
+function lgRad(r0, r1, seed) { return t => (r0 + (r1 - r0) * t) * (1 + Math.sin(t * 19 + seed) * .035 + (t > .94 ? -(t - .94) * 1.6 : 0)); }
+/* round end face with growth rings (hollow = dark rotten middle) */
+function lgCap(x, r, y, z, dirX, hollow, wood) {
+  const g = new THREE.CircleGeometry(r * .97, 10); g.rotateY(dirX > 0 ? Math.PI / 2 : -Math.PI / 2); g.translate(x, y, z);
+  const w = t3Col(wood || 0xc9a977), d = t3Col(0x3a2a1e), dk = t3Col(0x120c08);
+  return prPaint(g, (px, py, pz) => { const q = Math.hypot(py - y, pz - z) / r, ring = Math.sin(q * 22) * .5 + .5;
+    if (hollow && q < .5) return dk; const c = t3Mix(w, d, q * .5 + ring * .22); return c; });
+}
+/* ragged splinters standing up out of a broken end */
+function lgSplinters(x, y, z, r, dirX, R, n, base) {
+  const out = [];
+  for (let i = 0; i < n; i++) { const a = R() * 6.283, h = .3 + R() * .5, w = r * (.2 + R() * .14), c = new THREE.ConeGeometry(w, h, 4);
+    c.translate(0, h / 2, 0); c.rotateZ(-dirX * (.25 + R() * .55)); c.rotateY(R() * 6.28);
+    c.translate(x - dirX * .05, y + Math.cos(a) * r * .72, z + Math.sin(a) * r * .72); out.push(prPaint(c, (px, py, pz, nx, ny) => t3Mix(t3Col(base || 0xc9a977), t3Col(0x6a5238), .15 + Math.max(0, 1 - ny) * .35 + R() * .15))); }
+  return out;
+}
+/* upturned root ball at the start of the log */
+function lgRoots(R, x, r, parts, soil) {
+  const Rr = r * (1.45 + R() * .3), b = new THREE.IcosahedronGeometry(Rr, 1); prJit(b, Rr * .3, R); b.scale(.34, 1, 1.05); b.translate(x - Rr * .12, Rr * .72, 0);
+  const s0 = t3Col(soil || 0x3a2a1e), s1 = t3Col(0x6a4e34), s2 = t3Col(0x4a6a2e);
+  parts.push(prPaint(b, (px, py, pz, nx, ny, nz) => { const q = t3N(Math.round(py * 5), Math.round(pz * 5), 4); let c = t3Mix(s0, s1, q * .8); if (ny > .55 && q < .5) c = t3Mix(c, s2, .55); const l = .8 + .3 * Math.max(0, -nx * .6 + ny * .3); return [c[0] * l, c[1] * l, c[2] * l]; }));
+  for (let i = 0; i < 6; i++) { const a = -1.1 + i * .45 + (R() - .5) * .25, L = Rr * (.7 + R() * .5), p0 = new THREE.Vector3(x + .05, Rr * (.7 + Math.sin(a) * .5), Math.cos(a) * Rr * .5),
+      p1 = new THREE.Vector3(x - L * .75, p0.y + Math.sin(a) * L * .6 + .15, p0.z + Math.cos(a) * L * .7);
+    parts.push(t3Bark(t3Loft(t3Curve(p0, p1, .25, 3, R), t => .15 * (1 - t * .75) + .02, 5), 0x5a4230, 0x2a1c12, R, false)); }
+  for (let i = 0; i < 3; i++) { const c = new THREE.IcosahedronGeometry(r * (.25 + R() * .25), 0); prJit(c, .1, R); c.translate(x - Rr * .5 - R() * .4, .12, (R() - .5) * Rr * 1.4);
+    parts.push(prPaint(c, () => t3Mix(s0, s1, R() * .5))); }
+}
+/* broken-off limb stubs lying on / growing from the log */
+function lgStubs(R, pts, rad, parts, n, long, base, dark) {
+  for (let i = 0; i < n; i++) { const k = 2 + Math.floor(R() * (pts.length - 5)), t = k / (pts.length - 1), r = rad(t), a = (R() < .5 ? -1 : 1) * (.5 + R() * 1.0), nrm = new THREE.Vector3(0, Math.cos(a), Math.sin(a));
+    const p0 = pts[k].clone().addScaledVector(nrm, r * .8), len = (long ? .9 : .45) + R() * (long ? 1.1 : .5), p1 = p0.clone().addScaledVector(nrm, len * .8).add(new THREE.Vector3((R() - .5) * len * .8, .1, 0));
+    parts.push(t3Bark(t3Loft(t3Curve(p0, p1, .12, 3, R), tt => (.07 + R() * .02) * (1 - tt * .5) * (long ? 1.2 : 1), 5), base, dark, R, false));
+    if (long && R() < .6) { const q = p0.clone().lerp(p1, .55), d2 = p1.clone().sub(p0).normalize().add(new THREE.Vector3((R() - .5) * 1.2, .2, (R() - .5) * 1.2)).normalize();
+      parts.push(t3Bark(t3Loft(t3Curve(q, q.clone().addScaledVector(d2, .6 + R() * .5), .1, 2, R), tt => .04 * (1 - tt * .6), 4), base, dark, R, false)); } }
+}
+/* mushrooms: stand on the surface point p with the cap leaning along normal nrm */
+function lgOrient(g, p, nrm, tilt, R) {
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), nrm.clone().normalize()); g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(q));
+  g.rotateY(0); g.translate(p.x, p.y, p.z); return g;
+}
+function lgToad(p, nrm, s, R, capCol, spots, glow) {
+  s *= 1.7; const out = [], tl = (R() - .5) * .35, n2 = nrm.clone().add(new THREE.Vector3((R() - .5) * .5, 0, (R() - .5) * .5)).normalize(), k = glow ? 1.45 : 1;
+  const st = new THREE.CylinderGeometry(.028 * s, .045 * s, .17 * s, 5); st.translate(0, .08 * s, 0);
+  const sc = t3Col(glow ? 0xe8fff4 : 0xe9e0c8), sd = t3Col(glow ? 0x7ad8c0 : 0xb8a888);
+  out.push(lgOrient(prPaint(st, (x, y) => { const c = t3Mix(sd, sc, Math.min(1, y / (.16 * s))); return [c[0] * k, c[1] * k, c[2] * k]; }), p, n2, tl, R));
+  const cp = new THREE.SphereGeometry(.13 * s, 8, 4, 0, 6.2832, 0, 1.5); cp.scale(1, .6, 1); prJit(cp, .012 * s, R); cp.translate(0, .15 * s, 0);
+  const cc = t3Col(capCol), cg = t3Col(glow ? 0xc8fff0 : 0xe4d6b0), cd = [cc[0] * .62, cc[1] * .62, cc[2] * .62];
+  out.push(lgOrient(prPaint(cp, (x, y, z, nx, ny) => { if (ny < -.15) return cg; const c = t3Mix(cd, cc, Math.min(1, .35 + ny * .7)); return [c[0] * k, c[1] * k, c[2] * k]; }), p, n2, tl, R));
+  if (spots) for (let i = 0; i < 4; i++) { const a = i * 1.7 + R(), rr = .05 * s * (.4 + R() * .9), d = new THREE.IcosahedronGeometry(.02 * s, 0); d.scale(1, .55, 1);
+    d.translate(Math.cos(a) * rr, .15 * s + .1 * s * Math.sqrt(Math.max(0, 1 - (rr / (.13 * s)) ** 2)) * .6 + .004, Math.sin(a) * rr);
+    out.push(lgOrient(prPaint(d, () => [.96, .94, .88]), p, n2, tl, R)); }
+  return out;
+}
+/* bracket fungus stack on the side of the log, side = ±1 (world z) */
+function lgShelf(x, y, zEdge, side, s, R, col, under) {
+  s *= 1.8; const out = [], n = 2 + Math.floor(R() * 3);
+  for (let i = 0; i < n; i++) { const z = zEdge * side, sz = s * (1 - i * .16) * (.85 + R() * .3), g = new THREE.CylinderGeometry(sz, sz * .88, sz * .34, 9, 1, false, 0, Math.PI);
+    prJit(g, sz * .05, R); g.rotateY(side > 0 ? -Math.PI / 2 : Math.PI / 2); g.rotateX(side * .1); g.translate(x + (R() - .5) * .08, y + i * sz * .55, z - side * .02);
+    const c0 = t3Col(col), c1 = t3Mix(t3Col(col), [1, .92, .72], .55), cu = t3Col(under || 0xeadfbf);
+    out.push(prPaint(g, (px, py, pz, nx, ny) => { if (ny < -.3) return cu; const q = Math.min(1, Math.abs(pz - zEdge * side) / sz), c = t3Mix(c0, c1, q * q * .9 + t3N(Math.round(px * 40), Math.round(pz * 40), 9) * .1); const l = .85 + .2 * ny; return [c[0] * l, c[1] * l, c[2] * l]; })); }
+  return out;
+}
+/* surface point on the log at x (nearest centre-line sample) at angle a from straight up, towards +z for a > 0 */
+function lgSurf(pts, rad, x, a, lift) {
+  let k = 0, bd = 1e9; for (let i = 0; i < pts.length; i++) { const d = Math.abs(pts[i].x - x); if (d < bd) { bd = d; k = i; } }
+  const t = k / (pts.length - 1), r = rad(t) + (lift || 0), nrm = new THREE.Vector3(0, Math.cos(a), Math.sin(a));
+  return { p: new THREE.Vector3(x, pts[k].y, pts[k].z).addScaledVector(nrm, r - .02), n: nrm, r };
+}
+PRP.log = function (seed, d) {
+  const R = prRng(seed), parts = [], len = LGL[d], r0 = [.56, .64, .58, .56, .5, .64][d], r1 = r0 * (.78 + R() * .1);
+  const bark = [[0x6b5238, 0x2c2018], [0x5a4630, 0x201810], [0x6a5238, 0x2a1e14], [0x6a5238, 0x2a1e14], [0x8a8176, 0x3d362e], [0x3e3d36, 0x14120e]][d];
+  const moss = [.28, .8, .5, .5, .04, .62][d], mcol = d === 5 ? 0x2f6a58 : d === 1 ? 0x4f7a2e : 0x55762f, seedN = 3 + d * 11;
+  const rad = lgRad(r0, r1, seedN);
+  function piece(x0, x1, ra, rb, roots, broken, hollow) {
+    const pts = lgCentre(R, x0, x1, ra, rb, seedN), rd = lgRad(ra, rb, seedN + 1), out = [];
+    out.push(lgBark(t3Loft(pts, rd, 9, roots ? { n: 5, amp: .55, fall: .16 } : null, 0), bark[0], bark[1], moss, mcol, seedN));
+    if (roots) lgRoots(R, x0, ra, out, d === 5 ? 0x2a261e : 0x3a2a1e);
+    const e = pts[pts.length - 1];
+    if (broken) { out.push(lgCap(e.x + .02, rd(1) * 1.0, e.y, e.z, 1, hollow, d === 4 ? 0xb8a890 : 0xc9a977)); for (const s of lgSplinters(e.x, e.y, e.z, rd(1), 1, R, 5 + Math.floor(R() * 3), d === 4 ? 0xb8a890 : 0xc9a977)) out.push(s); }
+    return { pts, rd, out, parts: out };
+  }
+  const mush = [];
+  if (d === 3) {
+    /* two halves with a gap; the far half is turned a little and sunk */
+    const lb = len / 2 - .45, A = piece(-len / 2, -.4, r0, r0 * .92, true, true, false), B = piece(-lb, 0, r0 * .9, r1, false, true, false);
+    for (const g of A.out) parts.push(g);
+    /* the far half: closed at its outer end, turned round so its jagged end faces the near half, a little askew */
+    const eb = B.pts[0], cap = lgCap(-lb - .02, B.rd(0), eb.y, eb.z, -1, false, 0xc9a977);
+    const m = new THREE.Matrix4().makeRotationY(Math.PI + .14).setPosition(.5, 0, .2);
+    for (const g of B.out.concat([cap])) { const c = g.clone(); c.applyMatrix4(m); parts.push(c); }
+    lgStubs(R, A.pts, A.rd, parts, 2, false, bark[0], bark[1]);
+    /* little brown / cream mushroom clumps on the moss round the break and a few on top of the near half */
+    for (let i = 0; i < 9; i++) { const x = -.9 - R() * 1.6, s = .55 + R() * .7, sf = lgSurf(A.pts, A.rd, x, (R() - .5) * 1.3, 0); for (const g of lgToad(sf.p, sf.n, s, R, R() < .5 ? 0xb98c5e : 0x8a5a3a, false, false)) parts.push(g); }
+    for (let i = 0; i < 5; i++) { const gx = (-.1 + (R() - .5) * 1.0), gz = (R() - .5) * 1.1, s = .5 + R() * .6; for (const g of lgToad(new THREE.Vector3(gx, .02, gz), new THREE.Vector3(0, 1, 0), s, R, 0xcdb48a, false, false)) parts.push(g); }
+    return prMesh(prMerge(parts));
+  }
+  const P = piece(-len / 2, len / 2, r0, r1, true, true, d === 4);
+  for (const g of P.out) parts.push(g);
+  lgStubs(R, P.pts, P.rd, parts, d === 4 ? 4 : 2, d === 4, bark[0], bark[1]);
+  if (d === 4) { /* a forked limb that broke off and lies beside */
+    const o = new THREE.Vector3(-.4, .1, 1.05), tip = new THREE.Vector3(1.8, .12, 1.45);
+    parts.push(t3Bark(t3Loft(t3Curve(o, tip, .1, 4, R), t => .09 * (1 - t * .7) + .02, 5), bark[0], bark[1], R, false));
+    const o2 = o.clone().lerp(tip, .5); parts.push(t3Bark(t3Loft(t3Curve(o2, new THREE.Vector3(1.2, .1, .35), .1, 3, R), t => .05 * (1 - t * .6) + .015, 4), bark[0], bark[1], R, false)); }
+  if (d === 1) {
+    for (const [x, side, s] of [[-1.2, 1, .26], [.5, -1, .3], [1.5, 1, .22]]) { const sf = lgSurf(P.pts, P.rd, x, 1.45 * side, 0); for (const g of lgShelf(x, sf.p.y + .02, sf.r, side, s, R, 0xd9822b)) parts.push(g); }
+    for (let i = 0; i < 4; i++) { const sf = lgSurf(P.pts, P.rd, -1.8 + i * 1.2 + R() * .5, (R() - .5) * .9, 0); for (const g of lgToad(sf.p, sf.n, .4 + R() * .3, R, 0xc8a05a, false, false)) parts.push(g); }
+  }
+  if (d === 2) {
+    for (let i = 0; i < 10; i++) { const x = -1.9 + i * .42 + (R() - .5) * .25, sf = lgSurf(P.pts, P.rd, x, (R() - .5) * 1.1, 0), s = .55 + R() * (i % 3 === 0 ? 1.0 : .6);
+      for (const g of lgToad(sf.p, sf.n, s, R, 0xc8321f, true, false)) parts.push(g); }
+    for (let i = 0; i < 3; i++) { const sf = lgSurf(P.pts, P.rd, -2 + i * 1.7, 1.2 * (i % 2 ? 1 : -1), 0); for (const g of lgToad(sf.p, sf.n, .5, R, 0xe9e0c8, false, false)) parts.push(g); }
+  }
+  if (d === 5) {
+    for (let i = 0; i < 16; i++) { const x = -2.3 + i * .3 + (R() - .5) * .2, sf = lgSurf(P.pts, P.rd, x, (R() - .5) * 2.2, 0), s = .4 + R() * .6;
+      for (const g of lgToad(sf.p, sf.n, s, R, R() < .55 ? 0x58e8d0 : 0xb0ff5c, false, true)) parts.push(g); }
+    for (const [x, side, s] of [[-.8, 1, .26], [1.0, -1, .3]]) { const sf = lgSurf(P.pts, P.rd, x, 1.45 * side, 0); for (const g of lgShelf(x, sf.p.y + .02, sf.r, side, s, R, 0x40d8c0, 0xcff8e8)) parts.push(g); }
+  }
+  return prMesh(prMerge(parts));
+};
+PRK.log = d => () => PRP.log(1301 + d * 29, d);
+
+/* ---------- placement ---------- */
+/* which designs and how many per chunk in each land: [average per chunk, [designs]] */
+const LG_LAND = {
+  1: [.35, [0, 1, 2, 3]], 2: [1.0, [0, 1, 2, 3, 1, 2, 4]], 3: [.12, [4]], 4: [.8, [5, 5, 1, 2, 3]], 5: [.7, [0, 4, 0, 3]],
+  6: [.2, [4, 0]], 7: [.18, [4]], 8: [.25, [4, 0]], 9: [.6, [5, 3, 4, 1]], 10: [.3, [4, 5]]
+};
+const LG_TINT = { 8: [.55, .48, .46], 9: [.8, .76, 1.0], 5: [.92, .96, 1.02] };
+function logsChunk(L, W, ch, cx, cz, x0, z0, free, mark) {
+  if (!prOk()) return; const t = tierAt(x0 + CH / 2, z0 + CH / 2), B = LG_LAND[t]; if (!B) return;
+  let sd = hash2(cx * 37 + 11, cz * 41 + 7) || 1; const r = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; }, rv = (a, b) => a + r() * (b - a);
+  const half = typeof gfxQ === 'function' && gq === 'low' ? .6 : 1; let n = Math.floor(B[0] * half + r());
+  if (n < 1 && r() < .1) n = 1; n = Math.min(3, n);
+  for (let i = 0, tries = 0; i < n && tries < 30; tries++) {
+    const d = B[1][Math.floor(r() * B[1].length) % B[1].length], s = rv(.9, 1.15), ry = r() * 6.2832, half2 = LGL[d] * s * .5, x = x0 + rv(6, CH - 6), z = z0 + rv(6, CH - 6);
+    const c = Math.cos(ry), sn = Math.sin(ry), ex = half2 * c, ez = -half2 * sn;
+    if (nearSpecial(x, z, 14) || waterAt(x, z) > -1.2 || waterAt(x + ex, z + ez) > -1.2 || waterAt(x - ex, z - ez) > -1.2 || roadDist(x, z) < 4 || roadDist(x + ex, z + ez) < 2.6 || roadDist(x - ex, z - ez) < 2.6 || !free(x, z, half2, half2, .8)) continue;
+    mark(x, z, half2 * .8, half2 * .8); i++;
+    const T = prT('log', d), l = .92 + r() * .16, tn = LG_TINT[t] || [1, 1, 1];
+    L.geo(T, x, 0, z, ry, s, s, s, [tn[0] * l, tn[1] * l, tn[2] * l]);
+    const cn = Math.max(2, Math.round(half2 * 2 / 1.1)), rad = Math.max(.5, (d === 3 ? .42 : d === 4 ? .4 : .5) * s);
+    for (let k = 0; k < cn; k++) { const u = (k / (cn - 1) - .5) * 2 * (half2 - rad * .6); ch.obs.push(addCircle(x + u * c, z - u * sn, rad, {})); }
+  }
+}
 /* ============ Q版方块伙伴 (owner 6 Dec item 20: 矮人、精灵改成可爱胖胖的造型 — answers: Q版大头 ≈ 2 heads tall; keep the dwarf's big
    beard + horned helmet and the elf's pointed ears + green hood; clothes in the class colour; a class prop for every class;
    big eyes + blush + small mouth; a bouncy hop when walking. A first try with round smooth parts was REJECTED:
@@ -45570,4 +45740,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797235867').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797237379').catch(()=>{});</script></body></html>
