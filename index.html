@@ -2279,17 +2279,20 @@ const waterSurfMat = new THREE.MeshLambertMaterial({ vertexColors: true, transpa
 function waterSurface(ch, x0, z0) {
   const N = 16, st = CH / N, Wv = [];
   for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) Wv.push(waterAt(x0 + i * st, z0 + j * st));
-  const P = [], C = [], U = [], Nn = [];
+  const P = [], C = [], U = [], Nn = [], SD = [], SDc = {};
+  /* shoreward direction per vertex (toward shallower water), smooth, used by z_water2 so the surface sparkle can ride the swash */
+  const Wq = (ii, jj) => (ii < 0 || jj < 0 || ii > N || jj > N) ? waterAt(x0 + ii * st, z0 + jj * st) : Wv[jj * (N + 1) + ii];
+  const shd = (ii, jj) => { const k = jj * 64 + ii; if (SDc[k]) return SDc[k]; const gx = (Wq(ii + 1, jj) - Wq(ii - 1, jj)) / (2 * st), gz = (Wq(ii, jj + 1) - Wq(ii, jj - 1)) / (2 * st), m = Math.hypot(gx, gz), w = Math.min(1, m * 6); return SDc[k] = m > 1e-4 ? [-gx / m * w, -gz / m * w] : [0, 0]; };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const a = j * (N + 1) + i, q = [[i, j, a], [i + 1, j, a + 1], [i + 1, j + 1, a + N + 2], [i, j + 1, a + N + 1]];
     if (Math.max(Wv[q[0][2]], Wv[q[1][2]], Wv[q[2][2]], Wv[q[3][2]]) < -.3) continue;
     for (const t of [0, 2, 1, 0, 3, 2]) { const v = q[t], x = x0 + v[0] * st, z = z0 + v[1] * st, d = clamp(Wv[v[2]], 0, 3) / 3;
-      P.push(x, WATER_Y, z); Nn.push(0, 1, 0); C.push(.435 - d * .313, .827 - d * .302, .812 - d * .134); U.push(x / 4, z / 4); }   /* same colours as the island's ponds (owner 22 Nov): shallow turquoise → deep blue */
+      P.push(x, WATER_Y, z); Nn.push(0, 1, 0); { const sd = shd(v[0], v[1]); SD.push(sd[0], sd[1]); } C.push(.435 - d * .313, .827 - d * .302, .812 - d * .134); U.push(x / 4, z / 4); }   /* same colours as the island's ponds (owner 22 Nov): shallow turquoise → deep blue */
   }
   if (!P.length) return;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(Nn), 3));
-  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(U), 2)); if (g.computeBoundingSphere) g.computeBoundingSphere();
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(U), 2)); g.setAttribute('shd', new THREE.BufferAttribute(new Float32Array(SD), 2)); if (g.computeBoundingSphere) g.computeBoundingSphere();
   const m = new THREE.Mesh(g, waterSurfMat); m.renderOrder = 3; m.userData.noCast = 1; scene.add(m); ch.meshes.push(m);
   // little fish in the deeper spots (more of them out at sea)
   const R = mulberry32(hash2(Math.floor(x0 / CH) * 97 + 13, Math.floor(z0 / CH) * 89 + 7));
@@ -38771,9 +38774,11 @@ wclSet();
      pushes a ring every 1-2.5 s at its position; rings expand ~1.2 m/s and fade in 2.6 s, in the shader as a thin bright band + a faint inner one. */
 const WC2 = { t: 0, max: 8, rp: [], u: null, done: new WeakSet(), nx: 0 };
 (function () { const V = (typeof THREE.Vector4 === 'function') ? () => new THREE.Vector4(0, 0, 9, 0) : () => ({ x: 0, y: 0, z: 9, w: 0 });
-  for (let i = 0; i < WC2.max; i++) WC2.rp.push(V()); WC2.u = { uW2T: { value: 0 }, uW2N: { value: 0 }, uW2S: { value: 0 }, uW2R: { value: WC2.rp } }; })();
+  for (let i = 0; i < WC2.max; i++) WC2.rp.push(V()); WC2.u = { uW2I: { value: new THREE.Vector2(HOME.x, HOME.z) }, uW2T: { value: 0 }, uW2N: { value: 0 }, uW2S: { value: 0 }, uW2R: { value: WC2.rp } }; })();
 const WC2_FS = [
-  'varying vec3 vW2;', 'uniform float uW2T;', 'uniform float uW2N;', 'uniform float uW2S;', 'uniform float uWx;', 'uniform float uWz;', 'uniform float uWs;', 'uniform vec4 uW2R[8];',
+  'varying vec3 vW2;', 'uniform float uW2T;', 'uniform float uW2N;', 'uniform float uW2S;', 'uniform float uWx;', 'uniform float uWz;', 'uniform float uWs;', 'uniform vec4 uW2R[8];', 'uniform float uB2T;', 'uniform float uB2K;', 'uniform vec2 uW2I;',
+  'float wcBh(vec2 c, vec2 per) { c = mod(c, per); return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }',
+  'float wcBn(vec2 p, vec2 per) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wcBh(i, per), wcBh(i + vec2(1.0, 0.0), per), f.x), mix(wcBh(i + vec2(0.0, 1.0), per), wcBh(i + vec2(1.0, 1.0), per), f.x), f.y); }',
   'float wc2H(vec2 q) { q = q - 4096.0 * floor(q / 4096.0); return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }',
   'float wc2N(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wc2H(i), wc2H(i + vec2(1.0, 0.0)), f.x), mix(wc2H(i + vec2(0.0, 1.0)), wc2H(i + vec2(1.0, 1.0)), f.x), f.y); }',
   'float wc2Wave(vec2 p, float t) { vec2 d = vec2(0.8, 0.6); vec2 e = vec2(-d.y, d.x); float a = dot(p, d), b = dot(p, e); float sp = 0.6 + 0.35; return (sin(a * 1.6 - t * 1.4 * sp) + 0.8 * sin(a * 2.9 + b * 0.6 - t * 1.9 * sp) + 0.6 * sin(a * 4.6 - b * 1.1 - t * 2.6 * sp) + 0.4 * sin(b * 1.3 + a * 0.5 - t * 0.9)) * 0.333 * (0.45 + 0.55 * 0.35); }'].join('\n');
@@ -38784,8 +38789,21 @@ const WC2_BODY = [
   '  float dk = 0.0;',
   '  vec3 col = mix(cS, cD, dk); float al = mix(0.62, 0.80, dk);',
   '  float gl = smoothstep(0.62, 1.0, h) * 0.5; col += gl * 0.05; col -= (0.5 - h) * 0.03;',
-  '  float t2 = uW2T; vec2 q2 = p - vec2(0.8, 0.6) * t2 * (0.3 + 0.6 * 0.35); float s1 = wc2N(vec2(q2.x * 0.8 + q2.y * 0.35 + t2 * 0.30, q2.y * 4.2 - q2.x * 1.1 - t2 * 0.45)); float s2 = wc2N(vec2(q2.x * 1.9 - q2.y * 0.6 - t2 * 0.55, q2.y * 7.5 + q2.x * 0.9 + t2 * 0.6)); float st = s1 * 0.6 + s2 * 0.4; col += smoothstep(0.58, 0.88, st) * (0.12 + 0.16 * 0.35); col += smoothstep(0.82, 1.0, h) * 0.35 * 0.35 * 0.07; col -= smoothstep(0.42, 0.12, st) * 0.08;',
-  '  float sp = wc2N(vec2(p.x * 16.0 + t2 * 1.2, p.y * 34.0 - t2 * 0.8)) * wc2N(vec2(p.x * 21.0 - t2 * 0.9, p.y * 18.0 + t2 * 1.4)); float spk = smoothstep(0.50, 0.62, sp); col += spk * 0.75; al += spk * 0.2;',
+  '  vec2 ps = p;',
+  '#ifdef WC2SH',
+  '  { vec2 dir = vec2(0.0); float nz = 0.0; vec2 Lw = p;',
+  '#if WC2SH == 1',
+  '    dir = vShd; nz = 1.0 - smoothstep(0.08, 0.5, wd);',
+  '#else',
+  '    vec2 rv = p - uW2I; float rr = length(rv); dir = -rv / max(rr, 1.0); nz = 1.0 - smoothstep(@ISLR@ + 9.0, @ISLR@ + 22.0, rr); Lw = p - uW2I + 128.0;',
+  '#endif',
+  '    float ph = uB2T / 6.5 + wcBn(Lw / 16.0, vec2(16.0)) * 0.45, k = floor(ph), pf = fract(ph);',
+  '    float amp = (0.45 + 0.55 * fract(sin(mod(k, 4096.0) * 12.9898) * 43758.5453)) * uB2K;',
+  '    float f = pf < 0.3 ? 1.0 - pow(1.0 - pf / 0.3, 2.0) : 1.0 - smoothstep(0.3, 1.0, pf);',
+  '    ps = p - dir * (f * amp * 2.6 * nz); }',
+  '#endif',
+  '  float t2 = uW2T; vec2 q2 = ps - vec2(0.8, 0.6) * t2 * (0.3 + 0.6 * 0.35); float s1 = wc2N(vec2(q2.x * 0.8 + q2.y * 0.35 + t2 * 0.30, q2.y * 4.2 - q2.x * 1.1 - t2 * 0.45)); float s2 = wc2N(vec2(q2.x * 1.9 - q2.y * 0.6 - t2 * 0.55, q2.y * 7.5 + q2.x * 0.9 + t2 * 0.6)); float st = s1 * 0.6 + s2 * 0.4; col += smoothstep(0.58, 0.88, st) * (0.12 + 0.16 * 0.35); col += smoothstep(0.82, 1.0, h) * 0.35 * 0.35 * 0.07; col -= smoothstep(0.42, 0.12, st) * 0.08;',
+  '  float sp = wc2N(vec2(ps.x * 16.0 + t2 * 1.2, ps.y * 34.0 - t2 * 0.8)) * wc2N(vec2(ps.x * 21.0 - t2 * 0.9, ps.y * 18.0 + t2 * 1.4)); float spk = smoothstep(0.50, 0.62, sp); col += spk * 0.75; al += spk * 0.2;',
   '  float fr = pow(1.0 - abs(normalize(cameraPosition - vW2).y), 3.0);',
   '  col = mix(col, vec3(0.50, 0.64, 0.70), fr * 0.35); al += fr * 0.12;',
   '  float ring = 0.0;',
@@ -38793,22 +38811,24 @@ const WC2_BODY = [
   '    float a = exp(-((d - r) * 6.0) * ((d - r) * 6.0)) + 0.5 * exp(-((d - r * 0.62) * 6.0) * ((d - r * 0.62) * 6.0)); ring += a * q.w * (1.0 - q.z / 2.6); } }',
   '  col += ring * 0.45; al += ring * 0.30;',
   '  totalEmissiveRadiance += col * (0.04 + 0.26 * uW2N);', '  diffuseColor.rgb = col; diffuseColor.a = clamp(al, 0.06, 0.92); }'].join('\n');
-function wc2Patch(m) {
+function wc2Patch(m, mode) {
   if (!m || WC2.done.has(m)) return m; WC2.done.add(m);
+  if (mode) m.defines = Object.assign(m.defines || {}, { WC2SH: mode });
   const o = m.onBeforeCompile, ok = m.customProgramCacheKey;
   m.onBeforeCompile = function (sh, r) {
     if (typeof o === 'function') o.call(this, sh, r);
-    Object.assign(sh.uniforms, WIND.u); sh.uniforms.uW2T = WC2.u.uW2T; sh.uniforms.uW2N = WC2.u.uW2N; sh.uniforms.uW2S = WC2.u.uW2S; sh.uniforms.uW2R = WC2.u.uW2R;
-    sh.vertexShader = 'varying vec3 vW2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW2 = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = WC2_FS + '\n' + sh.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n' + WC2_BODY);
+    Object.assign(sh.uniforms, WIND.u); sh.uniforms.uW2T = WC2.u.uW2T; sh.uniforms.uW2N = WC2.u.uW2N; sh.uniforms.uW2S = WC2.u.uW2S; sh.uniforms.uW2R = WC2.u.uW2R; sh.uniforms.uW2I = WC2.u.uW2I;
+    if (mode && typeof BIO2 !== 'undefined') { sh.uniforms.uB2T = BIO2.u.uB2T; sh.uniforms.uB2K = BIO2.u.uB2K; } else { sh.uniforms.uB2T = { value: 0 }; sh.uniforms.uB2K = { value: 1 }; }
+    sh.vertexShader = (mode === 1 ? 'attribute vec2 shd;\nvarying vec2 vShd;\n' : '') + 'varying vec3 vW2;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW2 = (modelMatrix * vec4(transformed, 1.0)).xyz;' + (mode === 1 ? '\nvShd = shd;' : ''));
+    sh.fragmentShader = (mode === 1 ? 'varying vec2 vShd;\n' : '') + WC2_FS + '\n' + sh.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n' + WC2_BODY.split('@ISLR@').join(ISL_R.toFixed(1)));
   };
-  m.customProgramCacheKey = () => (ok ? ok.call(m) : '') + '|wc2';
+  m.customProgramCacheKey = () => (ok ? ok.call(m) : '') + '|wc2' + (mode || '');
   m.needsUpdate = true; return m;
 }
-try { wc2Patch(waterSurfMat); } catch (e) { }
+try { wc2Patch(waterSurfMat, 1); } catch (e) { }
 try { wc2Patch(tpWaterMat()); } catch (e) { }
 try { if (typeof trivMat === 'function') trivMat = (o => function () { return wc2Patch(o.apply(this, arguments)); })(trivMat); } catch (e) { }
-function wc2Sea() { try { if (typeof SHIPS !== 'undefined' && SHIPS.sea) wc2Patch(SHIPS.sea.material); } catch (e) { } try { if (typeof islandG === 'undefined' || !islandG) return; for (const c of islandG.children) if (c.isMesh && c.geometry && c.geometry.parameters && c.geometry.parameters.width === 1600) wc2Patch(c.material); } catch (e) { } }
+function wc2Sea() { try { if (typeof SHIPS !== 'undefined' && SHIPS.sea) wc2Patch(SHIPS.sea.material); } catch (e) { } try { if (typeof islandG === 'undefined' || !islandG) return; for (const c of islandG.children) if (c.isMesh && c.geometry && c.geometry.parameters && c.geometry.parameters.width === 1600) wc2Patch(c.material, 2); } catch (e) { } }
 function wc2Emit(x, z, amp) {
   const lim = gq === 'low' ? 3 : WC2.max; let k = -1, best = -1;
   for (let i = 0; i < lim; i++) { const q = WC2.rp[i]; if (q.w <= 0) { k = i; break; } if (q.z > best) { best = q.z; k = i; } }
@@ -44312,13 +44332,15 @@ vec4 b2Swash(float h, vec2 L, float K) {
   float amp = (.45 + .55 * fract(sin(mod(k, 4096.) * 12.9898) * 43758.5453)) * K;
   float f = p < .3 ? 1. - pow(1. - p / .3, 2.) : 1. - smoothstep(.3, 1., p);
   float fr = max(f * amp + (b2n(L * 1.25, vec2(320.)) - .5) * .09 * f, .1 + .04 * b2n(L * 1.25, vec2(320.)));
-  float lace = b2n(L * 3.125 + 7., vec2(800.)) * .6 + b2n(L * 7., vec2(1792.)) * .4, up = smoothstep(-.8, -.12, h);
+  float lace = b2n(L * 3.125 + 7., vec2(800.)) * .6 + b2n(L * 7., vec2(1792.)) * .4, up = smoothstep(-2.4, -.12, h);
   float film = (1. - smoothstep(fr - .05, fr, h)) * up * (1. - .45 * smoothstep(0., max(fr, .15), h));
   float rim = (1. - smoothstep(0., .09, abs(h + .02))) * smoothstep(.2, .5, lace) * .3;
   float edge = (1. - smoothstep(0., .09, abs(h - fr + .025))) * smoothstep(.04, .14, fr) * smoothstep(.2, .5, lace + .2) * .8 + rim;
   float trail = (1. - smoothstep(0., .24, fr - h)) * step(h, fr) * smoothstep(.55, .78, lace) * (1. - smoothstep(.4, .75, p)) * up;
   float damp = (1. - smoothstep(fr, fr + .22, h)) * up * smoothstep(.02, .12, K);
   return vec4(film, clamp(edge + trail * .8, 0., 1.), damp, damp * smoothstep(.3, .5, p)); }
+/* ground under the water takes the sea's colour (the water is see-through, a beige bed showed as a sand strip between sea and wave) */
+vec3 b2Under(vec3 c, float h) { return mix(c, vec3(.10, .50, .70), smoothstep(-.9, -2.6, h) * .8); }
 vec3 b2SwApply(vec3 c, vec4 sw) {
   c = mix(c, c * vec3(.6, .66, .7), sw.z * .7);
   c = mix(c, mix(c * vec3(.72, .8, .84), vec3(.10, .52, .72), smoothstep(.25, 1., sw.x) * .8), sw.x * .92);
@@ -44375,7 +44397,8 @@ float b2Spark = 0.;
     diffuseColor.rgb = mix(diffuseColor.rgb, b2Beach(diffuseColor.rgb, L, wet, tide, dist), wB);
     b2Spark += wet * uB2Sun * .03 * wB;
     float sh = (-.3 - wd) / .32;
-    if (uB2Q > .5 && sh > -.85 && sh < 1.2) { vec4 sw = b2Swash(sh, L, mix(.4, 1., cz) * uB2K); diffuseColor.rgb = mix(diffuseColor.rgb, b2SwApply(diffuseColor.rgb, sw), wB); b2Spark += (sw.w * .05 + sw.x * .04 + sw.y * .05) * uB2Sun * wB; } }
+    if (uB2Q > .5 && sh < -.9) diffuseColor.rgb = mix(diffuseColor.rgb, b2Under(diffuseColor.rgb, sh), wB);
+    if (uB2Q > .5 && sh > -2.4 && sh < 1.2) { vec4 sw = b2Swash(sh, L, mix(.4, 1., cz) * uB2K); diffuseColor.rgb = mix(diffuseColor.rgb, b2SwApply(diffuseColor.rgb, sw), wB); b2Spark += (sw.w * .05 + sw.x * .04 + sw.y * .05) * uB2Sun * wB; } }
 }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(b2Spark);');
   };
@@ -44504,7 +44527,8 @@ float b2Spark = 0.;
     diffuseColor.rgb = mix(diffuseColor.rgb, b2Beach(diffuseColor.rgb, L, wet, tide, dist), sandy);
     b2Spark = wet * uB2Sun * .03 * sandy;
     float sh = (${R0} + 9. - r) / 3.6;
-    if (uB2Q > .5 && sh > -.85 && sh < 1.2) { vec4 sw = b2Swash(sh, L, uB2K); diffuseColor.rgb = mix(diffuseColor.rgb, b2SwApply(diffuseColor.rgb, sw), sandy); b2Spark += (sw.w * .05 + sw.x * .04 + sw.y * .05) * uB2Sun * sandy; } } }`)
+    if (uB2Q > .5 && sh < -.9) diffuseColor.rgb = mix(diffuseColor.rgb, b2Under(diffuseColor.rgb, sh), sandy);
+    if (uB2Q > .5 && sh > -2.4 && sh < 1.2) { vec4 sw = b2Swash(sh, L, uB2K); diffuseColor.rgb = mix(diffuseColor.rgb, b2SwApply(diffuseColor.rgb, sw), sandy); b2Spark += (sw.w * .05 + sw.x * .04 + sw.y * .05) * uB2Sun * sandy; } } }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(b2Spark);'); };
   const ck = m.customProgramCacheKey; m.customProgramCacheKey = () => (ck ? ck.call(m) : '') + '_b2'; m.needsUpdate = true;
   // shells, starfish, driftwood and weed on the island beach (fixed places; they follow the ground like the other beach props)
@@ -46315,4 +46339,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797259466').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797260105').catch(()=>{});</script></body></html>
