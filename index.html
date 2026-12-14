@@ -1377,11 +1377,9 @@ function glwSize() {
 // does this material glow?
 function glwIs(o, m) {
   if (!m || m.visible === false) return 0;
-  /* owner 14 Dec: 修仙套装 + 九霄游龙枪 → screen turned hazy; the translucent dragon beads (bright Basic colour, opacity .72) counted as glowing. Flagged / see-through effect materials never glow. */
-  if (m.userData && m.userData.noGlow) return 0;
   if (m.blending === THREE.AdditiveBlending) return 1;
   if (m.emissive) { const e = m.emissive, k = (m.emissiveIntensity == null ? 1 : m.emissiveIntensity) * (e.r + e.g + e.b) + (m.emissiveMap ? .3 : 0); if (k > .55) return 1; }
-  if (m.type === 'MeshBasicMaterial' && m.color && !m.map) { const c = m.color, l = c.r * .2126 + c.g * .7152 + c.b * .0722; if (l > .62 && (!m.transparent || m.opacity > .85)) return 1; }
+  if (m.type === 'MeshBasicMaterial' && m.color && !m.map) { const c = m.color, l = c.r * .2126 + c.g * .7152 + c.b * .0722; if (l > .62 && (!m.transparent || m.opacity > .35)) return 1; }
   return 0;
 }
 /* owner 6 Dec (2nd): with the 九霄游龙枪 skin the whole screen still turned green/bright at night on 高画质. A glowing thing is now judged
@@ -22420,13 +22418,50 @@ petsTick = (o => function (dt) { const r = o(dt); try { HSE.t -= dt; if (HSE.t <
    Saved through the normal gy table. */
 const FITC = t => { const T = BT[t]; return !!T && T.cat === 'st' && T.k === 'cell' && !(PLAT_H[t] || RAMP[t] || TRI[t]); };
 const rhMinFor = t => FITC(t) ? -14 : RH_MIN, rhMaxFor = t => FITC(t) ? 16 : RH_MAX;
-const FIT = { gh: false, t: 0 };
+const FIT = { gh: false, t: 0, txt: null };
 function fitTerHi(x, z) { let m = -1e9; for (const [dx, dz] of [[0, 0], [-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]]) m = Math.max(m, terH(x + dx, z + dz)); return m; }
 function fitTerLo(x, z) { let m = 1e9; for (const dx of [-1.4, 0, 1.4]) for (const dz of [-1.4, 0, 1.4]) m = Math.min(m, terH(x + dx, z + dz)); return m; }
+/* HEIGHT GRID (owner 14 Dec: 高低对不到 / 要贴合旁边的墙和二楼楼板): a new foundation next to other buildings is placed on THEIR
+   height grid, not on the ground's: anchor = the nearest ground-storey structure within 9 m (foundations first), its gy + n quarter
+   walls. n = 0 = flush with it; uphill the first grid step out of the ground; 降低 / 升高 move along that grid, so +4 = level
+   with the 二楼楼板 of that house, +2 = level with a 半墙高楼板. Farther buildings (not touching) also pull it onto their
+   surfaces (foundation tops, 楼板, wall tops, raised floors) when it comes within .34 m. FIT.txt says what it lines up with. */
+const FIT_SURF = .205;   // a foundation's walking surface above its gy
+function fitTop(b) { const y = b.g ? b.g.position.y : 0; if (b._ftY !== y) { b._ftY = y; try { const bb = new THREE.Box3(); b.g.traverse(o => { if (o.isMesh && !o.userData.hskOwn && o !== b.g.userData.fsk && o !== b.g.userData.hsk) bb.expandByObject(o); }); b._ftT = bb.isEmpty() ? null : bb.max.y; } catch (e) { b._ftT = null; } } return b._ftT; }
+function fitGrid(x, z, type) {
+  const hi = fitTerHi(x, z); let anc = null, ad = 1e9; const cand = [];
+  for (const b of builds) { if (b.hp <= 0 || !b.g) continue; const T = BT[b.type]; if (!T || T.cat !== 'st') continue;
+    const d = Math.hypot(b.x - x, b.z - z); if (d > 9 || d < .1) continue;
+    const floor = _floorLike(b) && !(b.lv | 0);
+    if (floor || (!(b.lv | 0) && (T.k === 'edge' || T.k === 'upper'))) { const w = d + (floor ? 0 : 2.5); if (w < ad) { ad = w; anc = b; } }
+    if (d > 3.15) { if (T.k === 'cell' && !(b.lv | 0)) cand.push([b.gy || 0, '旁边地基', 'the foundation']);
+      else if (b.type === 'upfl') cand.push([bY(b) + UPY + .045 - FIT_SURF, '二楼楼板', 'the upper floor']);
+      else if (T.k === 'edge' || PLAT_H[b.type]) { const t = fitTop(b); if (t != null) cand.push([t - FIT_SURF, T.k === 'edge' ? '墙顶' : '高楼板', T.k === 'edge' ? 'the wall top' : 'the raised floor']); } } }
+  if (!anc) return null;
+  const A = anc.gy || 0, up = hi - A; let n0 = up <= .3 ? 0 : Math.ceil((up - .3) / RH_STEP);
+  const nb = Math.max(0, n0), n = Math.max(n0, nb + RH.k); let g = A + n * RH_STEP, txt = null;
+  // the house's 二楼楼板 / raised floors on the same grid get a name too
+  if (n === 0) txt = T2('和旁边齐平', 'level with the next one');
+  else if (n === 4 && builds.some(b => b.type === 'upfl' && b.hp > 0 && !(b.lv | 0) && Math.abs((b.gy || 0) - A) < .05 && Math.hypot(b.x - x, b.z - z) < 12)) txt = T2('对齐二楼楼板', 'level with the upper floor');
+  let best = null, bd = .34; for (const c of cand) { const e = Math.abs(c[0] - g); if (e < bd && c[0] >= hi - .2) { bd = e; best = c; } }
+  if (best) { g = best[0]; txt = T2('对齐' + best[1], 'level with ' + best[2]); }
+  if (!txt) txt = T2('比旁边', 'than the next ') + rhLabel(n).replace('+', T2('高 ', 'higher +')).replace('−', T2('低 ', 'lower −'));
+  if (up > .3 && n === n0 && RH.k <= 0 && n0 > 0) txt += T2('（地面较高）', ' (ground is higher)');
+  return { g, txt };
+}
 baseGy = (o => function (x, z, type, lv) {
   let g = o.apply(this, arguments);
-  try { if (TER.any && !(lv | 0) && FITC(type) && RH.k && (RH.placing || FIT.gh) && buildSel === type) { g += RH.k * RH_STEP; if (RH.k < 0) g = Math.max(g, fitTerHi(x, z)); } } catch (e) { }
+  try { if (TER.any && !(lv | 0) && FITC(type) && (RH.placing || FIT.gh) && buildSel === type) {
+      const q = fitGrid(x, z, type);
+      if (q) { g = q.g; FIT.txt = q.txt; }
+      else { FIT.txt = null; if (RH.k) { g += RH.k * RH_STEP; if (RH.k < 0) g = Math.max(g, fitTerHi(x, z)); } } } } catch (e) { }
   return g; })(baseGy);
+// the info line says what the foundation lines up with (updated while you aim)
+setInterval(() => { try { if (!buildOpen || !FITC(buildSel)) return; const em = document.querySelector('#b5Sel .rhw em'); if (!em) return;
+  const t = FIT.txt || (T2('高度 ', 'Height ') + rhLabel(RH.k)); if (em._t !== t) { em._t = t; em.textContent = t; } } catch (e) { } }, 150);
+// a new foundation joins its neighbours at once (they used to be levelled only on the next load)
+placeBuild = (o => function () { const n = builds.length, k = buildSel; const r = o.apply(this, arguments);
+  try { if (builds.length > n && FITC(k) && TER.any) { terSettle(); hseSettle(); fitSkirts(); } } catch (e) { } return r; })(placeBuild);
 ghostTransform = (o => function () { FIT.gh = true; try { return o.apply(this, arguments); } finally { FIT.gh = false; } })(ghostTransform);
 selectBuild = (o => function (k) { try { if (k !== buildSel && (FITC(k) || FITC(buildSel))) RH.k = 0; } catch (e) { } return o.apply(this, arguments); })(selectBuild);
 function fitSkirts() {
@@ -39593,7 +39628,6 @@ lmBuildTree = (o => function (L, R, A, Wb) {
    d 5 荧光菇倒木 (swamp / shadow, glowing teal mushrooms)
    Local frame: the log lies along +x, centred on x = 0, ground y = 0. Logs are solid for walking (circles along the axis), not choppable. */
 const LGL = [4.6, 5.0, 4.6, 5.0, 5.2, 4.6];   // axis length per design (used for the obstacle circles)
-function lgMat(R, a) { return t3Mix(a, [a[0] * .6, a[1] * .6, a[2] * .6], R); }
 /* bark painted from the surface normal angle round the axis: ridges along the log, crevices, moss on the upper side */
 function lgBark(g, base, dark, moss, mossCol, seed) {
   const a = t3Col(base), b = t3Col(dark), m = t3Col(mossCol), m2 = t3Mix(t3Col(mossCol), [.75, .85, .4], .35);
@@ -40613,7 +40647,7 @@ function gdInit() { if (GD.tpl) return GD.tpl; const g = new THREE.Group(), m = 
   try { ksdHead(g, { skin: m, silver: m, gold: m, white: m, hair: m, eyeM: m, list: [] }); } catch (e) { const c = new THREE.Mesh(new THREE.ConeGeometry(.35, 1.2, 6), m); c.rotation.x = Math.PI / 2; g.add(c); }
   g.traverse(o => { if (o.geometry) o.geometry.userData.keep = 1; }); GD.tpl = g; GD.seg = new THREE.IcosahedronGeometry(.5, 1); GD.seg.userData.keep = 1;
   GD.fin = new THREE.ConeGeometry(.16, .55, 4); GD.fin.userData.keep = 1; return g; }
-const gdMat = (c, o, add) => { const m = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o || 0, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, side: THREE.DoubleSide }); m.userData.noGlow = 1; return m; };   /* normal blending: additive washed out to white on the bright grass */
+const gdMat = (c, o, add) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o || 0, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false, side: THREE.DoubleSide });   /* normal blending: additive washed out to white on the bright grass */
 function gDragon(path, life, o) { if (typeof x9Run !== 'function') return; o = o || {}; gdInit();
   const sc = o.sc || 1, n = o.n || 14, len = o.len == null ? .35 : o.len, col = o.col || 0x2ad8a0, G = new THREE.Group(), mat = gdMat(col), core = gdMat(new THREE.Color(col).lerp(new THREE.Color(0xffffff), .3).getHex()), op = o.op || .72;   /* owner: no white blocks in the body */
   const head = GD.tpl.clone(); head.traverse(q => { if (q.isMesh) q.material = mat; }); const hw = new THREE.Group(); hw.add(head); head.scale.setScalar(sc * .75); G.add(hw);
@@ -44258,33 +44292,14 @@ try { if (typeof skhBtns === 'function') {
    (desert weight, snow weight, sand weight + 2 on the sea coast, water depth) and aLoc = the world x/z minus a multiple of
    256 m (the same for the whole chunk), and every pattern in the shader repeats every 256 m, so there are no seams and the
    numbers stay small (big world coordinates broke noise on iPhone before). The island's terrain mesh gets the beach part. */
-const BIO2 = { cur: null, mat: null, ok: true, u: { uB2Sun: { value: 1 }, uB2Q: { value: 1 }, uB2T: { value: 0 }, uB2K: { value: 1 } }, tm: 0 };
+const BIO2 = { cur: null, mat: null, ok: true, u: { uB2Sun: { value: 1 }, uB2Q: { value: 1 } } };
 const B2_GLSL = `
 uniform float uB2Sun;
 uniform float uB2Q;
-uniform float uB2T;
-uniform float uB2K;
 float b2h(vec2 c, vec2 per) { c = mod(c, per); return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
 float b2n(vec2 p, vec2 per) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(b2h(i, per), b2h(i + vec2(1., 0.), per), f.x), mix(b2h(i + vec2(0., 1.), per), b2h(i + vec2(1., 1.), per), f.x), f.y); }
 float b2d(vec2 L) { return b2n(L / 32., vec2(8.)) * .65 + b2n(L / 16., vec2(16.)) * .35; }
-/* the swash: every ~6.5 s a wave runs up the sand (fast), foams at its front, then slides back (slow) and leaves damp sand.
-   h = how far up the beach (0 = the water's edge, 1 = the highest the water can reach); returns (film, foam, damp, gloss) */
-vec4 b2Swash(float h, vec2 L, float K) {
-  float ph = uB2T / 6.5 + b2n(L / 16., vec2(16.)) * .45, k = floor(ph), p = fract(ph);
-  float amp = (.45 + .55 * fract(sin(mod(k, 4096.) * 12.9898) * 43758.5453)) * K;
-  float f = p < .3 ? 1. - pow(1. - p / .3, 2.) : 1. - smoothstep(.3, 1., p);
-  float fr = f * amp + (b2n(L * 1.25, vec2(320.)) - .5) * .09 * f;
-  float lace = b2n(L * 3.125 + 7., vec2(800.)) * .6 + b2n(L * 7., vec2(1792.)) * .4, up = smoothstep(-.05, .03, h);
-  float film = (1. - smoothstep(fr - .035, fr, h)) * up;
-  float edge = (1. - smoothstep(0., .06, abs(h - fr + .02))) * smoothstep(.04, .14, fr) * smoothstep(.25, .45, lace + .15);
-  float trail = (1. - smoothstep(0., .24, fr - h)) * step(h, fr) * smoothstep(.55, .78, lace) * (1. - smoothstep(.4, .75, p)) * up;
-  float damp = (1. - smoothstep(fr, fr + .22, h)) * up * smoothstep(.02, .12, K);
-  return vec4(film, clamp(edge + trail * .8, 0., 1.), damp, damp * smoothstep(.3, .5, p)); }
-vec3 b2SwApply(vec3 c, vec4 sw) {
-  c = mix(c, c * vec3(.6, .66, .7), sw.z * .7);
-  c = mix(c, mix(c * .75, vec3(.36, .6, .58), .4), sw.x * .6);
-  return mix(c, vec3(.96, .98, .96), sw.y * .9); }
 /* sand: grain, pebbles / shell bits, the wet band, and (sea only) a tide line of weed and foam */
 vec3 b2Beach(vec3 c, vec2 L, float wet, float tide, float dist) {
   float gk = 1. - smoothstep(.4, 1.2, fwidth(L.x * 8.));
@@ -44335,9 +44350,7 @@ float b2Spark = 0.;
     diffuseColor.rgb = mix(diffuseColor.rgb, sc, wS); }
   if (wB > .01) { float wet = smoothstep(-.5, -.34, wd), tide = cz * (1. - smoothstep(0., .03 + .04 * b2n(L / 4., vec2(64.)), abs(wd + .55 + (b2n(L / 8., vec2(32.)) - .5) * .1)));
     diffuseColor.rgb = mix(diffuseColor.rgb, b2Beach(diffuseColor.rgb, L, wet, tide, dist), wB);
-    b2Spark += wet * uB2Sun * .03 * wB;
-    float sh = (-.3 - wd) / .32;
-    if (uB2Q > .5 && sh > -.1 && sh < 1.2) { vec4 sw = b2Swash(sh, L, mix(.4, 1., cz) * uB2K); diffuseColor.rgb = mix(diffuseColor.rgb, b2SwApply(diffuseColor.rgb, sw), wB); b2Spark += (sw.w * .05 + sw.x * .04 + sw.y * .05) * uB2Sun * wB; } }
+    b2Spark += wet * uB2Sun * .03 * wB; }
 }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(b2Spark);');
   };
@@ -44464,9 +44477,7 @@ float b2Spark = 0.;
   if (sandy > .01) { vec2 L = vB2L + 128.; float dist = length(vB2V);
     float wet = smoothstep(${R0} + 5.4, ${R0} + 7.4, r), tide = 1. - smoothstep(.0, .3 + .45 * b2n(L / 4., vec2(64.)), abs(r - ${R0} - 4.1 - (b2n(L / 8., vec2(32.)) - .5) * 1.8));
     diffuseColor.rgb = mix(diffuseColor.rgb, b2Beach(diffuseColor.rgb, L, wet, tide, dist), sandy);
-    b2Spark = wet * uB2Sun * .03 * sandy;
-    float sh = (${R0} + 9. - r) / 3.6;
-    if (uB2Q > .5 && sh > -.1 && sh < 1.2) { vec4 sw = b2Swash(sh, L, uB2K); diffuseColor.rgb = mix(diffuseColor.rgb, b2SwApply(diffuseColor.rgb, sw), sandy); b2Spark += (sw.w * .05 + sw.x * .04 + sw.y * .05) * uB2Sun * sandy; } } }`)
+    b2Spark = wet * uB2Sun * .03 * sandy; } }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(b2Spark);'); };
   const ck = m.customProgramCacheKey; m.customProgramCacheKey = () => (ck ? ck.call(m) : '') + '_b2'; m.needsUpdate = true;
   // shells, starfish, driftwood and weed on the island beach (fixed places; they follow the ground like the other beach props)
@@ -44595,7 +44606,7 @@ function fprTick(dt) {
   FPR.mesh.visible = !S.dun;
 }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
-  try { BIO2.u.uB2Sun.value = Math.max(.15, 1 - (DN.night || 0)) * (gq === 'low' ? 0 : 1); BIO2.u.uB2Q.value = gq === 'low' ? 0 : 1; BIO2.tm = (BIO2.tm + dt) % 4096; BIO2.u.uB2T.value = BIO2.tm; BIO2.u.uB2K.value = .75 + .6 * (typeof WIND !== 'undefined' ? WIND.s : .3); b2Island(); b2Weather(dt); fprTick(dt); } catch (e) { }
+  try { BIO2.u.uB2Sun.value = Math.max(.15, 1 - (DN.night || 0)) * (gq === 'low' ? 0 : 1); BIO2.u.uB2Q.value = gq === 'low' ? 0 : 1; b2Island(); b2Weather(dt); fprTick(dt); } catch (e) { }
   return r; })(petsTick);
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
@@ -46123,4 +46134,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797252899').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797253460').catch(()=>{});</script></body></html>
