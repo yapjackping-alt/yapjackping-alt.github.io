@@ -46370,10 +46370,17 @@ gvFlPaint = (o => function () { o.apply(this, arguments); try { const el = $('gv
 try { document.head.insertAdjacentHTML('beforeend', '<style>#gvFl .st2s{font-size:13px}#gvFl .st2l{pointer-events:none}#gvFl .st2s:disabled{opacity:.35}</style>'); } catch (e) { }
 /* PHOTO + SCREEN RECORDING (owner 15 Dec: 录屏功能和拍照功能).
    Two buttons in the 更多 tray (拍照 / 录屏), PC keys F8 / F9. Both capture the 3D picture only (no buttons / HUD), with the game's own sound
-   for videos. Photo = the next finished frame as a JPEG; video = canvas.captureStream + MediaRecorder (mp4 on iPhone, webm elsewhere), max 90 s.
+   for videos. Photo = the next finished frame as a JPEG; video = canvas.captureStream + MediaRecorder (mp4 on iPhone, webm elsewhere), no length limit (chunks stream to IndexedDB).
    Result card: 保存 / 分享 (share sheet on phones, download on PC) and 关闭. */
 const CAMX = { rec: null, chunks: [], t0: 0, snap: null, mime: '', ext: '', dest: null, tmr: 0, url: null, blob: null, kind: '', busy: false };
-const CAMX_MAX = 90;
+const CAMX_MAX = 1e9;
+/* chunks go to IndexedDB every second (disk, not memory) so a recording can run until you stop it; without IndexedDB it keeps them in memory and stops at 3 min */
+const CAMD = { db: null, n: 0, mem: false };
+function camdOpen() { return new Promise(res => { try { const q = indexedDB.open('ember_rec', 1); q.onupgradeneeded = () => q.result.createObjectStore('c', { autoIncrement: true }); q.onsuccess = () => { CAMD.db = q.result; res(true); }; q.onerror = () => res(false); } catch (e) { res(false); } }); }
+function camdClear() { return new Promise(res => { try { const t = CAMD.db.transaction('c', 'readwrite'); t.objectStore('c').clear(); t.oncomplete = () => res(); t.onerror = () => res(); } catch (e) { res(); } }); }
+function camdPut(b) { try { const t = CAMD.db.transaction('c', 'readwrite'); t.objectStore('c').add(b); CAMD.n++; } catch (e) { CAMX.chunks.push(b); CAMD.mem = true; } }
+function camdAll() { return new Promise(res => { try { const out = [], r = CAMD.db.transaction('c').objectStore('c').openCursor(); r.onsuccess = () => { const c = r.result; if (c) { out.push(c.value); c.continue(); } else res(out); }; r.onerror = () => res(out); } catch (e) { res([]); } }); }
+async function camdSpace() { try { const e = await navigator.storage.estimate(); return e.quota - e.usage; } catch (e) { return 1e12; } }
 function camxMime() {
   if (typeof MediaRecorder === 'undefined') return null;
   const L = [['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'mp4'], ['video/mp4', 'mp4'], ['video/webm;codecs=vp9,opus', 'webm'], ['video/webm;codecs=vp8,opus', 'webm'], ['video/webm', 'webm']];
@@ -46430,20 +46437,22 @@ function camxPill() {
 function camxTick() {
   const p = $('camxPill'); if (!p || !CAMX.rec) return; const s = Math.floor((performance.now() - CAMX.t0) / 1000);
   p.innerHTML = '<i></i>' + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') + ' · ' + T2('点这里停止', 'tap to stop');
-  if (s >= CAMX_MAX) camxStop();
+  if (CAMD.mem && s >= 180) { camxStop(); feed(T2('已录满 3 分钟', '3 minutes reached'), '#ffd27a'); }
+  if (!CAMD.mem && s % 5 === 0 && s !== CAMX.lastChk) { CAMX.lastChk = s; camdSpace().then(f => { if (f < 150e6 && CAMX.rec) { camxStop(); feed(T2('手机存储快满了，已停止录屏', 'Storage nearly full, stopped'), '#ff9b8a'); } }); }
 }
-function camxStart() {
+async function camxStart() {
   if (CAMX.rec) { camxStop(); return; }
   if (!camxOk() || !S.started) return;
   const mt = camxMime(); if (!mt || !canvas.captureStream) { feed(T2('这个设备不支持录屏', 'Recording is not supported here'), '#ff9b8a'); return; }
   let stream; try { stream = canvas.captureStream(30); } catch (e) { feed(T2('录屏启动失败', 'Could not start recording'), '#ff9b8a'); return; }
   try { if (AC && ALLG) { if (!CAMX.dest) { CAMX.dest = AC.createMediaStreamDestination(); ALLG.connect(CAMX.dest); } CAMX.dest.stream.getAudioTracks().forEach(t => stream.addTrack(t)); } } catch (e) { }
-  let rec; try { rec = new MediaRecorder(stream, { mimeType: mt[0], videoBitsPerSecond: 5000000 }); } catch (e) { try { rec = new MediaRecorder(stream); } catch (e2) { feed(T2('录屏启动失败', 'Could not start recording'), '#ff9b8a'); return; } }
+  let rec; try { rec = new MediaRecorder(stream, { mimeType: mt[0], videoBitsPerSecond: 4000000 }); } catch (e) { try { rec = new MediaRecorder(stream); } catch (e2) { feed(T2('录屏启动失败', 'Could not start recording'), '#ff9b8a'); return; } }
+  CAMD.mem = !(CAMD.db || await camdOpen()); if (!CAMD.mem) await camdClear(); CAMD.n = 0;
   CAMX.chunks = []; CAMX.mime = mt[0]; CAMX.ext = mt[1]; CAMX.rec = rec;
-  rec.ondataavailable = e => { if (e.data && e.data.size) CAMX.chunks.push(e.data); };
-  rec.onstop = () => {
+  rec.ondataavailable = e => { if (e.data && e.data.size) { if (CAMD.mem) CAMX.chunks.push(e.data); else camdPut(e.data); } };
+  rec.onstop = async () => {
     clearInterval(CAMX.tmr); const p = $('camxPill'); if (p) p.remove(); document.body.classList.remove('camxRec');
-    const blob = new Blob(CAMX.chunks, { type: rec.mimeType || CAMX.mime }); CAMX.chunks = []; CAMX.rec = null; stream.getTracks().forEach(t => { try { t.stop(); } catch (e) { } });
+    await new Promise(r => setTimeout(r, 250)); const parts = CAMD.mem ? CAMX.chunks : CAMX.chunks.concat(await camdAll()); const blob = new Blob(parts, { type: rec.mimeType || CAMX.mime }); CAMX.chunks = []; if (!CAMD.mem) camdClear(); CAMX.rec = null; stream.getTracks().forEach(t => { try { t.stop(); } catch (e) { } });
     if (blob.size < 2000) { feed(T2('录屏太短，没有保存', 'Too short, not saved'), '#ffd27a'); return; }
     camxCard(blob, 'video', blob.type || CAMX.mime);
   };
@@ -46460,7 +46469,7 @@ setTimeout(function camxBtn() { try { const tray = $('qtray'); if (!tray) { setT
     const mk = (id, svg, lb, fn) => { const b = document.createElement('button'); b.id = id; b.className = 'bagbtn qitem'; b.innerHTML = '<span class="qic">' + svg + '</span><small class="qlb">' + lb + '</small>';
       b.addEventListener('click', e => { e.stopPropagation(); setTimeout(() => { try { qTray(false); } catch (er) { } }, 50); fn(); }); tray.appendChild(b); };
     mk('bPhoto', CAMX_PH, T2('拍照', 'Photo'), () => setTimeout(camxPhoto, 250)); mk('bRec', CAMX_RC, T2('录屏', 'Record'), camxStart); } catch (e) { } }, 400);
-try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) { g[1].push(['bPhoto', '拍照', '拍下当前 3D 画面（不含按钮），可保存或分享（电脑：F8）']); g[1].push(['bRec', '录屏', '录下 3D 画面和游戏声音，最长 90 秒，点屏幕上方红色条停止（电脑：F9）']); } } catch (e) { }
+try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) { g[1].push(['bPhoto', '拍照', '拍下当前 3D 画面（不含按钮），可保存或分享（电脑：F8）']); g[1].push(['bRec', '录屏', '录下 3D 画面和游戏声音，没有时长限制，点屏幕上方红色条停止（电脑：F9）']); } } catch (e) { }
 { const st = document.createElement('style'); st.textContent = '#camxM{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center}#camxM .camxb{max-width:min(92vw,560px);max-height:92vh;background:#1a1410;border:1px solid rgba(255,224,138,.5);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;align-items:center;box-sizing:border-box}#camxM .camxt{font-weight:700;color:#ffe08a}#camxM img,#camxM video{max-width:100%;max-height:58vh;border-radius:6px;background:#000}#camxM .camxr{display:flex;gap:8px}#camxM .camxn{font-size:11px;opacity:.65}' +
     '#camxPill{position:fixed;top:calc(env(safe-area-inset-top,0px) + 6px);left:50%;transform:translateX(-50%);z-index:290;background:rgba(40,8,8,.86);color:#fff;border:1px solid #ff6a5a;border-radius:16px;padding:5px 12px;font-size:13px;display:flex;align-items:center;gap:7px}#camxPill i{width:9px;height:9px;border-radius:50%;background:#ff3a2a;animation:camxB 1s infinite}@keyframes camxB{50%{opacity:.25}}'; document.head.appendChild(st); }
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
@@ -47993,4 +48002,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797325837').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797326033').catch(()=>{});</script></body></html>
