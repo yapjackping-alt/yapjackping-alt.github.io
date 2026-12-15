@@ -4351,7 +4351,7 @@ function placeSky(cam) {
   moon.position.set(cam.position.x - Math.cos(ma) * 260, 40 + Math.sin(ma) * 80, cam.position.z - 330); moon.material.opacity = Math.max(0, DN.night - .3) * 1.3; moon.visible = DN.night > .3;
 }
 function dayNightTick(dt) {
-  DN.t = !S.started && typeof COVER !== 'undefined' && COVER.on ? COVER.t : ((Date.now() / 1000) % DN_CYCLE) / DN_CYCLE;   // the title screen is always at dusk
+  DN.t = DN.fix != null ? DN.fix : !S.started && typeof COVER !== 'undefined' && COVER.on ? COVER.t : ((Date.now() / 1000) % DN_CYCLE) / DN_CYCLE;   /* DN.fix = photo mode's chosen time (z_photo.js) */   // the title screen is always at dusk
   DN.tSky -= dt; if (DN.tSky > 0 && DN._s) { torchTick(); return; } DN.tSky = .25;
   const s = dnState(DN.t); DN._s = s; DN.night = s.night;
   paintSky(s.sky);
@@ -32358,7 +32358,7 @@ drawModal = (o => function (out, n) { const a = arguments; gStar(out.map(x => ({
    restored right after) — zooming out shows MORE of the world, not more fog. Not in first person or the building god view. */
 const CZ = { k: 1, min: .65, max: 1.9, h0: 0, d0: 0, lh: NaN, ld: NaN, pinch: null };
 try { const v = parseFloat(localStorage.getItem('ember_camz')); if (v >= CZ.min && v <= CZ.max) CZ.k = v; } catch (e) { }
-function czOff() { try { return (typeof fpOn === 'function' && fpOn()) || (typeof GV !== 'undefined' && GV.on); } catch (e) { return false; } }
+function czOff() { try { return (typeof fpOn === 'function' && fpOn()) || (typeof GV !== 'undefined' && GV.on) || (typeof PH !== 'undefined' && PH.on); } catch (e) { return false; } }
 function czApply() { if (camH !== CZ.lh || camD !== CZ.ld) { CZ.h0 = camH; CZ.d0 = camD; }   /* resize() set a new base */
   camH = CZ.h0 * CZ.k; camD = CZ.d0 * CZ.k; CZ.lh = camH; CZ.ld = camD; }
 function czSet(k) { CZ.k = Math.max(CZ.min, Math.min(CZ.max, k)); czApply(); try { localStorage.setItem('ember_camz', CZ.k.toFixed(3)); } catch (e) { } }
@@ -46373,6 +46373,8 @@ try { document.head.insertAdjacentHTML('beforeend', '<style>#gvFl .st2s{font-siz
    for videos. Photo = the next finished frame as a JPEG; video = canvas.captureStream + MediaRecorder (mp4 on iPhone, webm elsewhere), no length limit (chunks stream to IndexedDB).
    Result card: 保存 / 分享 (share sheet on phones, download on PC) and 关闭. */
 const CAMX = { rec: null, chunks: [], t0: 0, snap: null, mime: '', ext: '', dest: null, tmr: 0, url: null, blob: null, kind: '', busy: false };
+/* owner 15 Dec: recording is hidden for now (the code stays; set true to bring the button + F9 back) */
+const CAMX_REC_ON = false;
 const CAMX_MAX = 1e9;
 /* chunks go to IndexedDB every second (disk, not memory) so a recording can run until you stop it; without IndexedDB it keeps them in memory and stops at 3 min */
 const CAMD = { db: null, n: 0, mem: false };
@@ -46462,16 +46464,171 @@ async function camxStart() {
 function camxStop() { try { if (CAMX.rec && CAMX.rec.state !== 'inactive') CAMX.rec.stop(); } catch (e) { CAMX.rec = null; } }
 document.addEventListener('visibilitychange', () => { if (document.hidden && CAMX.rec) camxStop(); });
 window.addEventListener('keydown', e => { if (e.repeat || !S.started) return; const t = e.target; if (t && /input|textarea|select/i.test(t.tagName || '')) return;
-  if (e.code === 'F8') { e.preventDefault(); camxPhoto(); } else if (e.code === 'F9') { e.preventDefault(); camxStart(); } });
+  if (e.code === 'F8') { e.preventDefault(); camxPhoto(); } else if (e.code === 'F9' && CAMX_REC_ON) { e.preventDefault(); camxStart(); } });
 const CAMX_PH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z" fill="none" stroke="#ffd9a8" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.2" r="3.6" fill="none" stroke="#ffd9a8" stroke-width="1.8"/></svg>';
 const CAMX_RC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="12" height="11" rx="2" fill="none" stroke="#ffd9a8" stroke-width="1.8"/><path d="M15.5 10.5l5-2.5v8l-5-2.5z" fill="none" stroke="#ffd9a8" stroke-width="1.8" stroke-linejoin="round"/><circle cx="9.5" cy="12" r="2" fill="#ff6a5a"/></svg>';
 setTimeout(function camxBtn() { try { const tray = $('qtray'); if (!tray) { setTimeout(camxBtn, 500); return; } if ($('bPhoto')) return;
     const mk = (id, svg, lb, fn) => { const b = document.createElement('button'); b.id = id; b.className = 'bagbtn qitem'; b.innerHTML = '<span class="qic">' + svg + '</span><small class="qlb">' + lb + '</small>';
       b.addEventListener('click', e => { e.stopPropagation(); setTimeout(() => { try { qTray(false); } catch (er) { } }, 50); fn(); }); tray.appendChild(b); };
-    mk('bPhoto', CAMX_PH, T2('拍照', 'Photo'), () => setTimeout(camxPhoto, 250)); mk('bRec', CAMX_RC, T2('录屏', 'Record'), camxStart); } catch (e) { } }, 400);
-try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) { g[1].push(['bPhoto', '拍照', '拍下当前 3D 画面（不含按钮），可保存或分享（电脑：F8）']); g[1].push(['bRec', '录屏', '录下 3D 画面和游戏声音，没有时长限制，点屏幕上方红色条停止（电脑：F9）']); } } catch (e) { }
+    mk('bPhoto', CAMX_PH, T2('拍照', 'Photo'), () => setTimeout(() => { if (typeof phStart === 'function') phStart(); else camxPhoto(); }, 250)); if (CAMX_REC_ON) mk('bRec', CAMX_RC, T2('录屏', 'Record'), camxStart); } catch (e) { } }, 400);
+try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) { g[1].push(['bPhoto', '拍照', '打开拍照模式：可关掉界面 / 角色 / 怪物，换视角，调时间，再拍（电脑：F8）']); } } catch (e) { }
 { const st = document.createElement('style'); st.textContent = '#camxM{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center}#camxM .camxb{max-width:min(92vw,560px);max-height:92vh;background:#1a1410;border:1px solid rgba(255,224,138,.5);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;align-items:center;box-sizing:border-box}#camxM .camxt{font-weight:700;color:#ffe08a}#camxM img,#camxM video{max-width:100%;max-height:58vh;border-radius:6px;background:#000}#camxM .camxr{display:flex;gap:8px}#camxM .camxn{font-size:11px;opacity:.65}' +
     '#camxPill{position:fixed;top:calc(env(safe-area-inset-top,0px) + 6px);left:50%;transform:translateX(-50%);z-index:290;background:rgba(40,8,8,.86);color:#fff;border:1px solid #ff6a5a;border-radius:16px;padding:5px 12px;font-size:13px;display:flex;align-items:center;gap:7px}#camxPill i{width:9px;height:9px;border-radius:50%;background:#ff3a2a;animation:camxB 1s infinite}@keyframes camxB{50%{opacity:.25}}'; document.head.appendChild(st); }
+/* ============ PHOTO MODE (owner 15 Dec: 拍照功能得做好 — 可以关掉什么看到什么、多种视角、调整时间) ============
+   更多 → 拍照 opens it. The game is paused (the picture is frozen), a panel offers:
+   视角: game view / front / back / left / right / top / low / far / close-up / first person + sliders (turn, tilt, distance, height, field of view),
+         drag the picture to turn, pinch / wheel to zoom;
+   显示: switches — interface, yourself, monsters + animals, pets + companions, villagers, drops, fog, grid;
+   时间: slider over the whole day (sets DN.fix, j_env.js reads it) + 清晨 / 正午 / 黄昏 / 午夜 / 实时.
+   The shutter uses camxPhoto (z_cam.js). Everything is applied only while drawing (hidden objects are put back after each draw). */
+const PH = { on: false, tab: 'view', fold: false, view: 'game', yaw: Math.PI, pitch: .28, dist: 4.5, ty: 1.1, fov: 0, fov0: 0,
+  hide: { ui: true, me: false, mon: false, pet: false, npc: false, loot: false, fog: false }, grid: false, time: null, drag: null, pts: new Map(), pd: 0 };
+/* view presets: yaw 0 = camera in front of the player (looking at the face), PI = behind */
+const PH_V = [
+  ['game', '游戏视角'], ['front', '正面'], ['back', '背面'], ['left', '左侧'], ['right', '右侧'], ['top', '俯视'], ['low', '仰拍'], ['far', '远景'], ['close', '特写'], ['fp', '第一人称']
+];
+const PH_P = {
+  front: { yaw: 0, pitch: .12, dist: 3.6, ty: 1.1, fov: 50 }, back: { yaw: Math.PI, pitch: .2, dist: 4, ty: 1.2, fov: 50 },
+  left: { yaw: -Math.PI / 2, pitch: .1, dist: 3.8, ty: 1.1, fov: 50 }, right: { yaw: Math.PI / 2, pitch: .1, dist: 3.8, ty: 1.1, fov: 50 },
+  top: { yaw: Math.PI, pitch: 1.45, dist: 9, ty: .8, fov: 55 }, low: { yaw: .5, pitch: -.18, dist: 4.2, ty: 1.3, fov: 55 },
+  far: { yaw: Math.PI * .8, pitch: .3, dist: 17, ty: 1, fov: 60 }, close: { yaw: .3, pitch: .06, dist: 1.5, ty: 1.55, fov: 42 },
+  fp: { yaw: 0, pitch: 0, dist: 0, ty: 1.62, fov: 70 }
+};
+/* the clock shown for the time slider (the game's own cycle: dawn 0, day .06-.56, dusk .64, night .71-.94) */
+const PH_CK = [[0, 5.5], [.06, 7], [.56, 17.5], [.64, 18.5], [.71, 19.5], [.94, 28.5], [1, 29.5]];
+function phClock(t) { let i = 0; while (i < PH_CK.length - 2 && t > PH_CK[i + 1][0]) i++; const a = PH_CK[i], b = PH_CK[i + 1], h = (a[1] + (b[1] - a[1]) * ((t - a[0]) / (b[0] - a[0] || 1))) % 24, H = Math.floor(h), M = Math.floor((h - H) * 60); return String(H).padStart(2, '0') + ':' + String(M).padStart(2, '0'); }
+function phPhase(t) { return t < .06 ? '清晨' : t < .56 ? '白天' : t < .64 ? '傍晚' : t < .71 ? '黄昏' : t < .94 ? '夜晚' : '黎明'; }
+function phNow() { return DN.fix != null ? DN.fix : ((Date.now() / 1000) % DN_CYCLE) / DN_CYCLE; }
+function phApplyTime() { try { DN.fix = PH.time; DN.tSky = 0; dayNightTick(0); } catch (e) { } }
+function phOk() {
+  if (!S.started) return '';
+  if (S.dead) return '倒下了，不能拍照';
+  if (S.paused) return '先关掉打开的窗口再拍照';
+  if (typeof pvpIn === 'function' && pvpIn()) return '对战里不能用拍照模式';
+  if (typeof GV !== 'undefined' && GV.on) return '建造的时候不能用拍照模式';
+  if (CAMX.rec) return '录屏中';
+  return '';
+}
+function phStart() {
+  if (PH.on) { phStop(); return; }
+  const why = phOk(); if (why) { if (why) feed(why, '#ffb27a'); return; }
+  try { if (typeof inputReset === 'function') inputReset(); } catch (e) { }
+  PH.on = true; PH.time = null; S.paused = true; document.body.classList.add('phOn');
+  PH.fov0 = camera.fov; PH.fov = PH.fov0; PH.view = 'game'; phSetView('game'); PH.tab = 'view'; PH.fold = false;
+  phBuild(); phSync(); phClass();
+}
+function phStop() {
+  if (!PH.on) return; PH.on = false; DN.fix = null; DN.tSky = 0; try { dayNightTick(0); } catch (e) { }
+  S.paused = false; document.body.classList.remove('phOn', 'phHud'); const e = $('phUI'); if (e) e.remove(); const g = $('phGrid'); if (g) g.remove();
+  try { camera.fov = PH.fov0; camera.updateProjectionMatrix(); } catch (er) { }
+}
+function phSetView(v) {
+  PH.view = v; if (v === 'game') { PH.fov = PH.fov0 || camera.fov; return; }
+  const p = PH_P[v]; PH.yaw = p.yaw; PH.pitch = p.pitch; PH.dist = p.dist; PH.ty = p.ty; PH.fov = p.fov;
+}
+function phClass() { document.body.classList.toggle('phHud', !!PH.hide.ui); const g = $('phGrid'); if (g) g.style.display = PH.grid ? 'block' : 'none'; }
+/* ---- the camera and the hiding, applied only while drawing ---- */
+try { const R1 = renderer.render.bind(renderer), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _up = new THREE.Vector3(0, 1, 0), _t = new THREE.Vector3(), _e = new THREE.Vector3();
+  renderer.render = function (sc, cam) {
+    if (!PH.on || sc !== scene || cam !== camera) return R1(sc, cam);
+    const hid = [], H = PH.hide, hide = o => { if (o && o.visible !== false) { o.visible = false; hid.push(o); } };
+    const fp = PH.view === 'fp', f = player.face, y0 = (pm.g.position.y || 0);
+    _p.copy(cam.position); _q.copy(cam.quaternion); const fov0 = cam.fov, fg = scene.fog;
+    try {
+      if (H.me || fp) hide(pm.g);
+      if (H.mon) { for (const z of zombies) if (z && z.g) hide(z.g); }
+      if (H.pet) { try { PETS.forEach(v => hide(v.g)); COMPS.forEach(v => hide(v.g)); } catch (e) { } }
+      if (H.npc) { try { for (const v of VILLS) if (v && v.h) hide(v.h.g); } catch (e) { } }
+      if (H.loot) { for (const l of loot) if (l && l.m) hide(l.m); }
+      if (H.fog) scene.fog = null;
+      if (PH.view !== 'game') {
+        const px = player.pos.x, pz = player.pos.z, ty = y0 + PH.ty;
+        if (fp) { _e.set(px, ty, pz); const yw = f + PH.yaw, cp = Math.cos(PH.pitch); _t.set(px + Math.sin(yw) * cp * 10, ty + Math.sin(PH.pitch) * 10, pz + Math.cos(yw) * cp * 10); }
+        else { const yw = f + PH.yaw, cp = Math.cos(PH.pitch); _t.set(px, ty, pz); _e.set(px + Math.sin(yw) * cp * PH.dist, Math.max(y0 + .25, ty + Math.sin(PH.pitch) * PH.dist), pz + Math.cos(yw) * cp * PH.dist); }
+        _m.lookAt(_e, _t, _up); cam.position.copy(_e); cam.quaternion.setFromRotationMatrix(_m);
+      }
+      if (PH.fov && Math.abs(cam.fov - PH.fov) > .01) cam.fov = PH.fov;
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+      try { placeSky(cam); } catch (e) { }
+      return R1(sc, cam);
+    } finally {
+      for (const o of hid) o.visible = true; scene.fog = fg; cam.position.copy(_p); cam.quaternion.copy(_q); cam.fov = fov0; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    }
+  }; } catch (e) { }
+/* ---- drag to turn, pinch / wheel to zoom ---- */
+canvas.addEventListener('pointerdown', e => { if (!PH.on) return; PH.pts.set(e.pointerId, [e.clientX, e.clientY]); PH.pd = 0; try { canvas.setPointerCapture(e.pointerId); } catch (er) { } });
+canvas.addEventListener('pointermove', e => { if (!PH.on || !PH.pts.has(e.pointerId)) return; const o = PH.pts.get(e.pointerId), dx = e.clientX - o[0], dy = e.clientY - o[1];
+  if (PH.pts.size >= 2) { const a = [...PH.pts.values()], d0 = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]); PH.pts.set(e.pointerId, [e.clientX, e.clientY]); const b = [...PH.pts.values()], d1 = Math.hypot(b[0][0] - b[1][0], b[0][1] - b[1][1]); if (d0 > 5) phZoom(d0 / Math.max(5, d1)); return; }
+  PH.pts.set(e.pointerId, [e.clientX, e.clientY]); if (PH.view === 'game') { phSetView('back'); PH.view = 'free'; phSync(); }
+  PH.yaw -= dx * .008; PH.pitch = PH.view === 'fp' ? Math.max(-1.2, Math.min(1.2, PH.pitch - dy * .006)) : Math.max(-.5, Math.min(1.5, PH.pitch + dy * .006)); phSync(true); });
+const phUp = e => { PH.pts.delete(e.pointerId); }; canvas.addEventListener('pointerup', phUp); canvas.addEventListener('pointercancel', phUp); canvas.addEventListener('lostpointercapture', phUp);
+canvas.addEventListener('wheel', e => { if (!PH.on) return; e.preventDefault(); phZoom(Math.exp(e.deltaY * .0012)); }, { passive: false });
+function phZoom(k) { if (PH.view === 'game') { phSetView('back'); PH.view = 'free'; } if (PH.view === 'fp') { PH.fov = Math.max(25, Math.min(100, PH.fov * k)); } else PH.dist = Math.max(.8, Math.min(32, PH.dist * k)); phSync(true); }
+/* ---- the panel ---- */
+const PH_CHIPS = [['ui', '游戏界面'], ['me', '自己'], ['mon', '僵尸·动物'], ['pet', '宠物·伙伴'], ['npc', '村民·NPC'], ['loot', '掉落物'], ['fog', '雾气']];
+function phBuild() {
+  let e = $('phUI'); if (e) e.remove(); e = document.createElement('div'); e.id = 'phUI'; e.setAttribute('data-modal', '1'); document.body.appendChild(e);
+  const g0 = $('phGrid'); if (!g0) { const g = document.createElement('div'); g.id = 'phGrid'; g.innerHTML = '<i></i><i></i><b></b><b></b>'; document.body.appendChild(g); }
+  e.innerHTML = '<div class="phbar"><button id="phX" class="phb">✕ 退出</button><button id="phShot" aria-label="拍摄"><span></span></button><button id="phFold" class="phb">收起</button></div>' +
+    '<div class="phbody"><div class="phtabs"><button data-t="view">视角</button><button data-t="show">显示</button><button data-t="time">时间</button></div><div id="phTab"></div></div>';
+  ['pointerdown', 'touchstart', 'mousedown'].forEach(n => e.addEventListener(n, ev => ev.stopPropagation(), { passive: true }));
+  $('phX').addEventListener('click', phStop); $('phShot').addEventListener('click', () => camxPhoto()); $('phFold').addEventListener('click', () => { PH.fold = !PH.fold; phSync(); });
+  e.querySelectorAll('.phtabs button').forEach(b => b.addEventListener('click', () => { PH.tab = b.dataset.t; phSync(); }));
+}
+function phSl(id, lb, min, max, step, val, fmt) { return '<label class="phrow"><span>' + lb + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '"><b id="' + id + 'v">' + fmt(val) + '</b></label>'; }
+function phSync(light) {
+  const e = $('phUI'); if (!e) return; e.classList.toggle('fold', PH.fold); $('phFold').textContent = PH.fold ? '展开' : '收起';
+  if (light) { const set = (id, v, f) => { const i = $(id); if (i) { i.value = v; $(id + 'v').textContent = f(v); } }; set('phYaw', Math.round(PH.yaw * 180 / Math.PI), v => v + '°'); set('phPit', Math.round(PH.pitch * 180 / Math.PI), v => v + '°'); set('phDist', PH.dist, v => (+v).toFixed(1) + 'm'); set('phFov', Math.round(PH.fov), v => v + '°'); return; }
+  e.querySelectorAll('.phtabs button').forEach(b => b.classList.toggle('on', b.dataset.t === PH.tab));
+  const T = $('phTab'); if (!T) return; let h = '';
+  if (PH.tab === 'view') {
+    h += '<div class="phchips">' + PH_V.map(v => '<button data-v="' + v[0] + '" class="' + (PH.view === v[0] ? 'on' : '') + '">' + v[1] + '</button>').join('') + '</div>';
+    if (PH.view !== 'game') {
+      const yd = Math.round(((PH.yaw * 180 / Math.PI + 540) % 360) - 180);
+      h += phSl('phYaw', '水平转', -180, 180, 1, yd, v => v + '°') + phSl('phPit', '俯仰', -30, 85, 1, Math.round(PH.pitch * 180 / Math.PI), v => v + '°');
+      if (PH.view !== 'fp') h += phSl('phDist', '距离', .8, 32, .1, PH.dist, v => (+v).toFixed(1) + 'm');
+      h += phSl('phHt', '高度', -.5, 3, .05, PH.ty, v => (+v).toFixed(2) + 'm');
+      h += phSl('phFov', '视野', 25, 100, 1, Math.round(PH.fov), v => v + '°');
+      h += '<p class="phhint">在画面上拖动 = 转视角，双指 / 滚轮 = 拉近拉远</p>';
+    } else h += '<p class="phhint">现在是游戏里的视角。选一个别的视角，或直接在画面上拖动。</p>';
+  } else if (PH.tab === 'show') {
+    h += '<div class="phchips sw">' + PH_CHIPS.map(c => '<button data-h="' + c[0] + '" class="' + (PH.hide[c[0]] ? '' : 'on') + '">' + (PH.hide[c[0]] ? '✕ ' : '✓ ') + c[1] + '</button>').join('') + '<button data-g="1" class="' + (PH.grid ? 'on' : '') + '">' + (PH.grid ? '✓ ' : '✕ ') + '构图线</button></div><p class="phhint">打 ✓ = 画面里显示，✕ = 关掉</p>';
+  } else {
+    const t = PH.time != null ? PH.time : phNow();
+    h += '<div class="phclock"><b id="phClk">' + phClock(t) + '</b><span id="phPh">' + phPhase(t) + (PH.time == null ? ' · 实时' : '') + '</span></div>';
+    h += '<input type="range" id="phTm" class="phtm" min="0" max="1000" step="1" value="' + Math.round(t * 1000) + '">';
+    h += '<div class="phchips">' + [['清晨', .03], ['正午', .3], ['傍晚', .6], ['黄昏', .67], ['午夜', .82]].map(c => '<button data-tm="' + c[1] + '">' + c[0] + '</button>').join('') + '<button data-tm="live" class="' + (PH.time == null ? 'on' : '') + '">实时</button></div>';
+  }
+  T.innerHTML = h;
+  T.querySelectorAll('[data-v]').forEach(b => b.addEventListener('click', () => { phSetView(b.dataset.v); phSync(); }));
+  T.querySelectorAll('[data-h]').forEach(b => b.addEventListener('click', () => { PH.hide[b.dataset.h] = !PH.hide[b.dataset.h]; phClass(); phSync(); }));
+  T.querySelectorAll('[data-g]').forEach(b => b.addEventListener('click', () => { PH.grid = !PH.grid; phClass(); phSync(); }));
+  T.querySelectorAll('[data-tm]').forEach(b => b.addEventListener('click', () => { PH.time = b.dataset.tm === 'live' ? null : +b.dataset.tm; phApplyTime(); phSync(); }));
+  const bind = (id, fn) => { const i = $(id); if (i) i.addEventListener('input', () => { fn(+i.value); phSync(true); const v = $(id + 'v'); if (v) v.textContent = id === 'phDist' ? (+i.value).toFixed(1) + 'm' : id === 'phHt' ? (+i.value).toFixed(2) + 'm' : i.value + '°'; }); };
+  bind('phYaw', v => { PH.yaw = v * Math.PI / 180; PH.view = PH.view === 'game' ? 'free' : PH.view; }); bind('phPit', v => { PH.pitch = v * Math.PI / 180; }); bind('phDist', v => { PH.dist = v; });
+  bind('phHt', v => { PH.ty = v; }); bind('phFov', v => { PH.fov = v; });
+  const tm = $('phTm'); if (tm) tm.addEventListener('input', () => { PH.time = +tm.value / 1000; phApplyTime(); $('phClk').textContent = phClock(PH.time); $('phPh').textContent = phPhase(PH.time); });
+}
+/* keep it paused, close it if something takes over */
+setInterval(() => { if (!PH.on) return; S.paused = true; if (S.dead) phStop(); }, 300);
+window.addEventListener('keydown', e => { if (!PH.on) return; if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); phStop(); } else if (e.code === 'Enter' || e.code === 'KeyF') { if (!$('camxM')) camxPhoto(); } }, true);
+window.addEventListener('keydown', e => { if (e.code !== 'F8' || e.repeat || !S.started) return; e.stopImmediatePropagation(); e.preventDefault(); if (PH.on) { if (!$('camxM')) camxPhoto(); } else phStart(); }, true);
+(() => { const st = document.createElement('style'); st.textContent =
+  /* hide every HUD piece that is a direct child of the body (the panel, the result card and the grid stay) */
+  'body.phHud>*:not(canvas):not(#phUI):not(#phGrid):not(#camxM):not(script):not(style){visibility:hidden!important}' +
+  '#phUI{position:fixed;z-index:120;right:0;top:0;bottom:0;width:260px;display:flex;flex-direction:column;background:rgba(12,10,14,.84);border-left:1px solid rgba(255,224,138,.45);color:#f3e9d2;font-size:13px;padding:calc(env(safe-area-inset-top,0px) + 6px) calc(env(safe-area-inset-right,0px) + 8px) 8px 10px;box-sizing:border-box;overflow:hidden}' +
+  '.phbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}' +
+  '.phb{background:rgba(255,255,255,.1);border:1px solid rgba(255,224,138,.4);color:#ffe9b8;border-radius:14px;padding:6px 10px;font-size:12px}' +
+  '#phShot{width:58px;height:58px;border-radius:50%;border:3px solid #fff;background:rgba(255,255,255,.16);padding:0;display:flex;align-items:center;justify-content:center}#phShot span{width:42px;height:42px;border-radius:50%;background:#fff;display:block}#phShot:active span{background:#ffd27a;transform:scale(.92)}' +
+  '.phbody{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}' +
+  '.phtabs{display:flex;gap:4px;margin-bottom:8px}.phtabs button{flex:1;padding:7px 0;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#d8cdb8;font-size:13px}.phtabs button.on{background:rgba(255,200,90,.22);border-color:#ffd27a;color:#fff}' +
+  '.phchips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.phchips button{padding:6px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.07);color:#e6dcc6;font-size:12px}.phchips button.on{border-color:#ffd27a;background:rgba(255,200,90,.2);color:#fff}.phchips.sw button{min-width:44%}' +
+  '.phrow{display:flex;align-items:center;gap:6px;margin:6px 0}.phrow span{width:44px;flex:none;font-size:12px;color:#cfc4ac}.phrow input{flex:1;min-width:0}.phrow b{width:42px;text-align:right;font-size:12px;color:#ffe9b8;font-weight:600}' +
+  '.phhint{font-size:11px;color:#a89d88;margin:6px 0 0}.phclock{display:flex;align-items:baseline;gap:10px;margin:2px 0 8px}.phclock b{font-size:28px;color:#ffe9b8;letter-spacing:1px}.phclock span{font-size:13px;color:#cfc4ac}.phtm{width:100%;margin-bottom:10px}' +
+  '#phUI.fold{width:auto;left:auto;top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);right:8px;border:1px solid rgba(255,224,138,.4);border-radius:18px;padding:6px 8px}#phUI.fold .phbody{display:none}#phUI.fold .phbar{margin:0}' +
+  '@media (orientation:portrait){#phUI{left:0;right:0;top:auto;width:auto;max-height:46vh;border-left:0;border-top:1px solid rgba(255,224,138,.45);padding:8px 12px calc(env(safe-area-inset-bottom,0px) + 8px)}#phUI.fold{left:auto;max-height:none}}' +
+  '#phGrid{position:fixed;inset:0;pointer-events:none;z-index:110;display:none}#phGrid i,#phGrid b{position:absolute;background:rgba(255,255,255,.4)}#phGrid i{top:0;bottom:0;width:1px}#phGrid b{left:0;right:0;height:1px}#phGrid i:nth-child(1){left:33.33%}#phGrid i:nth-child(2){left:66.66%}#phGrid b:nth-child(3){top:33.33%}#phGrid b:nth-child(4){top:66.66%}';
+  document.head.appendChild(st); })();
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -48002,4 +48159,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797326033').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797326393').catch(()=>{});</script></body></html>
