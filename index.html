@@ -46368,6 +46368,101 @@ gvFlPaint = (o => function () { o.apply(this, arguments); try { const el = $('gv
   el.insertBefore(up, first); el.insertBefore(lab, first); el.insertBefore(dn, first); fl.forEach(b => b.remove());
 } catch (e) { } })(gvFlPaint);
 try { document.head.insertAdjacentHTML('beforeend', '<style>#gvFl .st2s{font-size:13px}#gvFl .st2l{pointer-events:none}#gvFl .st2s:disabled{opacity:.35}</style>'); } catch (e) { }
+/* PHOTO + SCREEN RECORDING (owner 15 Dec: 录屏功能和拍照功能).
+   Two buttons in the 更多 tray (拍照 / 录屏), PC keys F8 / F9. Both capture the 3D picture only (no buttons / HUD), with the game's own sound
+   for videos. Photo = the next finished frame as a JPEG; video = canvas.captureStream + MediaRecorder (mp4 on iPhone, webm elsewhere), max 90 s.
+   Result card: 保存 / 分享 (share sheet on phones, download on PC) and 关闭. */
+const CAMX = { rec: null, chunks: [], t0: 0, snap: null, mime: '', ext: '', dest: null, tmr: 0, url: null, blob: null, kind: '', busy: false };
+const CAMX_MAX = 90;
+function camxMime() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const L = [['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'mp4'], ['video/mp4', 'mp4'], ['video/webm;codecs=vp9,opus', 'webm'], ['video/webm;codecs=vp8,opus', 'webm'], ['video/webm', 'webm']];
+  for (const [m, e] of L) { try { if (MediaRecorder.isTypeSupported(m)) return [m, e]; } catch (er) { } }
+  return null;
+}
+function camxOk() { return !S.dead && !CAMX.busy; }
+/* the frame is taken right after the real render (the buffer is cleared once it is shown) */
+try {
+  renderer.render = (o => function (sc, cam) {
+    const r = o.apply(this, arguments);
+    if (CAMX.snap && sc === scene && cam === camera) { const cb = CAMX.snap; CAMX.snap = null; try { cb(canvas.toDataURL('image/jpeg', .92)); } catch (e) { cb(null); } }
+    return r;
+  })(renderer.render);
+} catch (e) { }
+function camxDl(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); }, 500); }
+function camxName(ext) { const d = new Date(), p = n => String(n).padStart(2, '0'); return 'EmberDoom-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '.' + ext; }
+function camxClose() { const m = $('camxM'); if (m) m.remove(); if (CAMX.url) { try { URL.revokeObjectURL(CAMX.url); } catch (e) { } CAMX.url = null; } CAMX.blob = null; CAMX.busy = false; }
+function camxCard(blob, kind, mime) {
+  camxClose(); CAMX.blob = blob; CAMX.kind = kind; CAMX.url = URL.createObjectURL(blob); CAMX.busy = true;
+  const ext = kind === 'photo' ? 'jpg' : (/mp4/.test(mime) ? 'mp4' : 'webm'); const name = camxName(ext);
+  const m = document.createElement('div'); m.id = 'camxM'; m.setAttribute('data-modal', '1');
+  const media = kind === 'photo' ? '<img src="' + CAMX.url + '" alt="">' : '<video src="' + CAMX.url + '" controls playsinline muted loop autoplay></video>';
+  m.innerHTML = '<div class="camxb"><div class="camxt">' + (kind === 'photo' ? T2('照片', 'Photo') : T2('录屏', 'Recording')) + '</div>' + media +
+    '<div class="camxr"><button class="sbtn" id="camxSave">' + T2('保存', 'Save') + '</button><button class="sbtn" id="camxShare">' + T2('分享', 'Share') + '</button><button class="sbtn" id="camxX">' + T2('关闭', 'Close') + '</button></div>' +
+    '<div class="camxn">' + (kind === 'photo' ? T2('只拍 3D 画面，不含按钮。', '3D view only, no buttons.') : T2('只录 3D 画面和游戏声音，不含按钮。', '3D view and game sound only, no buttons.')) + '</div></div>';
+  document.body.appendChild(m);
+  const stop = e => e.stopPropagation(); m.addEventListener('pointerdown', stop); m.addEventListener('touchstart', stop, { passive: true });
+  $('camxSave').addEventListener('click', () => { camxDl(blob, name); feed(T2('已保存', 'Saved'), '#9be3a0'); });
+  $('camxShare').addEventListener('click', async () => {
+    try { const f = new File([blob], name, { type: blob.type || (kind === 'photo' ? 'image/jpeg' : mime) });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: 'EmberDoom' }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    camxDl(blob, name); feed(T2('这个设备不能直接分享，已改为保存', 'Sharing not available here — saved instead'), '#ffd27a');
+  });
+  $('camxX').addEventListener('click', camxClose);
+}
+function camxFlash() { const f = document.createElement('div'); f.style.cssText = 'position:fixed;inset:0;background:#fff;opacity:.85;pointer-events:none;z-index:99;transition:opacity .35s'; document.body.appendChild(f); requestAnimationFrame(() => { f.style.opacity = '0'; }); setTimeout(() => f.remove(), 450); }
+function camxShutter() { try { if (!AC) return; const t = AC.currentTime; const o = AC.createOscillator(), g = AC.createGain(); o.type = 'square'; o.frequency.value = 1700; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.12, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + .05); o.connect(g); g.connect(out(0)); o.start(t); o.stop(t + .06);
+    const o2 = AC.createOscillator(), g2 = AC.createGain(); o2.type = 'square'; o2.frequency.value = 900; g2.gain.setValueAtTime(.0001, t + .07); g2.gain.exponentialRampToValueAtTime(.1, t + .075); g2.gain.exponentialRampToValueAtTime(.0001, t + .13); o2.connect(g2); g2.connect(out(0)); o2.start(t + .07); o2.stop(t + .14); } catch (e) { } }
+function camxPhoto() {
+  if (CAMX.rec) { feed(T2('录屏中，先停止录屏', 'Stop recording first'), '#ffd27a'); return; }
+  if (!camxOk() || CAMX.snap) return; if (!S.started) return;
+  CAMX.snap = url => {
+    if (!url) { feed(T2('拍照失败', 'Photo failed'), '#ff9b8a'); return; }
+    fetch(url).then(r => r.blob()).then(b => { camxFlash(); camxShutter(); setTimeout(() => camxCard(b, 'photo', 'image/jpeg'), 380); }).catch(() => feed(T2('拍照失败', 'Photo failed'), '#ff9b8a'));
+  };
+  /* the game may be paused (a window open): draw one frame ourselves */
+  setTimeout(() => { if (CAMX.snap) { try { renderer.render(scene, camera); } catch (e) { CAMX.snap = null; } } }, 120);
+}
+function camxPill() {
+  let p = $('camxPill'); if (!p) { p = document.createElement('button'); p.id = 'camxPill'; p.setAttribute('aria-label', 'stop recording'); document.body.appendChild(p); p.addEventListener('click', e => { e.stopPropagation(); camxStop(); }); p.addEventListener('pointerdown', e => e.stopPropagation()); }
+  return p;
+}
+function camxTick() {
+  const p = $('camxPill'); if (!p || !CAMX.rec) return; const s = Math.floor((performance.now() - CAMX.t0) / 1000);
+  p.innerHTML = '<i></i>' + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') + ' · ' + T2('点这里停止', 'tap to stop');
+  if (s >= CAMX_MAX) camxStop();
+}
+function camxStart() {
+  if (CAMX.rec) { camxStop(); return; }
+  if (!camxOk() || !S.started) return;
+  const mt = camxMime(); if (!mt || !canvas.captureStream) { feed(T2('这个设备不支持录屏', 'Recording is not supported here'), '#ff9b8a'); return; }
+  let stream; try { stream = canvas.captureStream(30); } catch (e) { feed(T2('录屏启动失败', 'Could not start recording'), '#ff9b8a'); return; }
+  try { if (AC && ALLG) { if (!CAMX.dest) { CAMX.dest = AC.createMediaStreamDestination(); ALLG.connect(CAMX.dest); } CAMX.dest.stream.getAudioTracks().forEach(t => stream.addTrack(t)); } } catch (e) { }
+  let rec; try { rec = new MediaRecorder(stream, { mimeType: mt[0], videoBitsPerSecond: 5000000 }); } catch (e) { try { rec = new MediaRecorder(stream); } catch (e2) { feed(T2('录屏启动失败', 'Could not start recording'), '#ff9b8a'); return; } }
+  CAMX.chunks = []; CAMX.mime = mt[0]; CAMX.ext = mt[1]; CAMX.rec = rec;
+  rec.ondataavailable = e => { if (e.data && e.data.size) CAMX.chunks.push(e.data); };
+  rec.onstop = () => {
+    clearInterval(CAMX.tmr); const p = $('camxPill'); if (p) p.remove(); document.body.classList.remove('camxRec');
+    const blob = new Blob(CAMX.chunks, { type: rec.mimeType || CAMX.mime }); CAMX.chunks = []; CAMX.rec = null; stream.getTracks().forEach(t => { try { t.stop(); } catch (e) { } });
+    if (blob.size < 2000) { feed(T2('录屏太短，没有保存', 'Too short, not saved'), '#ffd27a'); return; }
+    camxCard(blob, 'video', blob.type || CAMX.mime);
+  };
+  rec.start(1000); CAMX.t0 = performance.now(); document.body.classList.add('camxRec'); camxPill(); camxTick(); CAMX.tmr = setInterval(camxTick, 500);
+  feed(T2('开始录屏', 'Recording'), '#ff7a6a');
+}
+function camxStop() { try { if (CAMX.rec && CAMX.rec.state !== 'inactive') CAMX.rec.stop(); } catch (e) { CAMX.rec = null; } }
+document.addEventListener('visibilitychange', () => { if (document.hidden && CAMX.rec) camxStop(); });
+window.addEventListener('keydown', e => { if (e.repeat || !S.started) return; const t = e.target; if (t && /input|textarea|select/i.test(t.tagName || '')) return;
+  if (e.code === 'F8') { e.preventDefault(); camxPhoto(); } else if (e.code === 'F9') { e.preventDefault(); camxStart(); } });
+const CAMX_PH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z" fill="none" stroke="#ffd9a8" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.2" r="3.6" fill="none" stroke="#ffd9a8" stroke-width="1.8"/></svg>';
+const CAMX_RC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="12" height="11" rx="2" fill="none" stroke="#ffd9a8" stroke-width="1.8"/><path d="M15.5 10.5l5-2.5v8l-5-2.5z" fill="none" stroke="#ffd9a8" stroke-width="1.8" stroke-linejoin="round"/><circle cx="9.5" cy="12" r="2" fill="#ff6a5a"/></svg>';
+setTimeout(function camxBtn() { try { const tray = $('qtray'); if (!tray) { setTimeout(camxBtn, 500); return; } if ($('bPhoto')) return;
+    const mk = (id, svg, lb, fn) => { const b = document.createElement('button'); b.id = id; b.className = 'bagbtn qitem'; b.innerHTML = '<span class="qic">' + svg + '</span><small class="qlb">' + lb + '</small>';
+      b.addEventListener('click', e => { e.stopPropagation(); setTimeout(() => { try { qTray(false); } catch (er) { } }, 50); fn(); }); tray.appendChild(b); };
+    mk('bPhoto', CAMX_PH, T2('拍照', 'Photo'), () => setTimeout(camxPhoto, 250)); mk('bRec', CAMX_RC, T2('录屏', 'Record'), camxStart); } catch (e) { } }, 400);
+try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bMall')); if (g) { g[1].push(['bPhoto', '拍照', '拍下当前 3D 画面（不含按钮），可保存或分享（电脑：F8）']); g[1].push(['bRec', '录屏', '录下 3D 画面和游戏声音，最长 90 秒，点屏幕上方红色条停止（电脑：F9）']); } } catch (e) { }
+{ const st = document.createElement('style'); st.textContent = '#camxM{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center}#camxM .camxb{max-width:min(92vw,560px);max-height:92vh;background:#1a1410;border:1px solid rgba(255,224,138,.5);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;align-items:center;box-sizing:border-box}#camxM .camxt{font-weight:700;color:#ffe08a}#camxM img,#camxM video{max-width:100%;max-height:58vh;border-radius:6px;background:#000}#camxM .camxr{display:flex;gap:8px}#camxM .camxn{font-size:11px;opacity:.65}' +
+    '#camxPill{position:fixed;top:calc(env(safe-area-inset-top,0px) + 6px);left:50%;transform:translateX(-50%);z-index:290;background:rgba(40,8,8,.86);color:#fff;border:1px solid #ff6a5a;border-radius:16px;padding:5px 12px;font-size:13px;display:flex;align-items:center;gap:7px}#camxPill i{width:9px;height:9px;border-radius:50%;background:#ff3a2a;animation:camxB 1s infinite}@keyframes camxB{50%{opacity:.25}}'; document.head.appendChild(st); }
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -47898,4 +47993,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797318694').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797325837').catch(()=>{});</script></body></html>
