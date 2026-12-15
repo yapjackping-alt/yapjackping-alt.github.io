@@ -34514,9 +34514,9 @@ hbTick = function () { if (S.isl || S.dun || S.dead) return; const now = Date.no
   for (const R of LMB.values()) { const L = R.L; if (!R.bossAt && !R.spots) continue; const [lx, lz] = lmLocal(L, player.pos.x, player.pos.z);
     const zin = R.zIn ? R.zIn(lx, lz) : R.inside && R.inside(lx, lz);
     if (R.spots && zin && now > (R.zT || 0)) { R.zT = now + 10 * 60000; const t = L.t || tierAt(L.x, L.z), rz = typeof RZ !== 'undefined' && RZ[t] && ZT[RZ[t]] ? RZ[t] : 'walker';
-      const pool = (typeof profPool === 'function' && profPool(L, rz)) || ['walker', 'runner', rz, rz, 'brute', 'walker'], n = 6 + Math.floor(Math.random() * 4) + (L.R > 40 ? 3 : 0);
+      const pool = (typeof profPool === 'function' && profPool(L, rz)) || ['walker', 'runner', rz, rz, 'brute', 'walker'], n = 6 + Math.floor(Math.random() * 4) + (L.R > 40 ? 3 : 0), calm = typeof s5ClueHere === 'function' && s5ClueHere(L.name); if (calm) n = Math.max(3, Math.round(n * .45));
       for (let k = 0; k < n; k++) { const sp = R.spots[k % R.spots.length], [wx, wz] = lmWorld(L, sp[0] + (Math.random() - .5) * 2, sp[1] + (Math.random() - .5) * 2);
-        try { if (typeof PFX !== 'undefined') PFX.v = L.type; const z = spawnZombie(pool[k % pool.length], wx, wz); if (z) { z.chasing = true; z.aggro = 30; } } catch (e) { } finally { if (typeof PFX !== 'undefined') PFX.v = null; } } }
+        try { if (typeof PFX !== 'undefined') PFX.v = L.type; const z = spawnZombie(pool[k % pool.length], wx, wz); if (z) { if (!calm) { z.chasing = true; z.aggro = 30; } } } catch (e) { } finally { if (typeof PFX !== 'undefined') PFX.v = null; } } }
     if (!R.bossAt || (L.P && L.P.k === 'x') || Math.hypot(lx - R.bossAt[0], lz - R.bossAt[1]) > (L.P ? 9 : 7)) continue;
     const id = (L.P ? 'P' : 'H') + L.id; if ((S.lairCd[id] || 0) > now) continue;
     const t = L.t || tierAt(L.x, L.z), [wx, wz] = lmWorld(L, R.bossAt[0], R.bossAt[1]);
@@ -34729,7 +34729,7 @@ function s5ClueTick() { const want = new Set();
   for (const id of [...S5.clue.keys()]) if (!want.has(id)) s5ClueDrop(id); }
 function s5CluePick() { if (S.dead || S.isl || S.dun) return; const t = (typeof mtNow === 'function' ? mtNow() : Date.now()) / 1000;
   for (const [id, c] of S5.clue) { c.paper.rotation.y = t * 1.6; c.g.position.y = c.y + Math.sin(t * 2.2 + c.i) * .12;
-    if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > 1.8) continue;
+    if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > (c.rad || 1.8)) continue;
     S.s5c = S.s5c || {}; S.s5c[c.key] = (S.s5c[c.key] || 0) | (1 << c.i); s5ClueDrop(id);
     const A = s5Objs().find(a => a.key === c.key); const got = A ? Math.min(c.n, A.p + 1) : 0;
     feed('找到线索（' + got + '/' + c.n + '）', '#ffd27a'); try { sfxTone(880, 1320, .25, .07, 'triangle'); sfxTone(1320, 1760, .3, .05, 'sine', { delay: .1 }); } catch (e) { }
@@ -34787,9 +34787,10 @@ function s5CdPoll() { const cd = S.lairCd || {}; if (!S5.cd) { S5.cd = Object.as
     if (k[0] === 'P') { const L = (P2_LIST || []).find(l => 'P' + l.id === k); if (L) s5Ev('pboss', L.name); }
     else if (k[0] === 'U') { const L = lmFixed().find(l => 'U' + l.id === k); if (L) s5Ev('ug', L.name); } } }
 // a fixed boss that is still on cooldown: say so once when you arrive
-function s5Warn() { for (const A of s5Objs()) { if (A.o.k !== 'pboss') continue; const L = s5L(A.o.place); if (!L) continue;
-  if (Math.hypot(player.pos.x - L.x, player.pos.z - L.z) > L.R + 10) continue; const cd = (S.lairCd || {})['P' + L.id] || 0;
-  if (cd > Date.now() && !S5.warn[L.id]) { S5.warn[L.id] = 1; feed('「' + L.P.n + '」刚被打倒过，' + Math.ceil((cd - Date.now()) / 60000) + ' 分钟后才会回来', '#ffd27a'); } } }
+function s5Warn() { for (const A of s5Objs()) { if (A.o.k !== 'pboss' && A.o.k !== 'ug') continue; const L = s5L(A.o.place); if (!L) continue;
+  const cd = (S.lairCd || {})[(A.o.k === 'ug' ? 'U' : 'P') + L.id] || 0;
+  /* owner 15 Dec: the boss was already beaten before this step came up → the step counts at once (no waiting for it to respawn) */
+  if (cd > Date.now() && !S5.warn[A.key]) { S5.warn[A.key] = 1; feed('你已经打倒过「' + (A.o.k === 'ug' ? A.o.place + '的地洞首领' : L.P.n) + '」了，这一步直接算完成', '#9fe8a0'); s5Prog(A, 1); } } }
 
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   try { if (S.started) { S5.t -= dt; if (S5.t <= 0) { S5.t = .5; s5ClueTick(); s5CdPoll(); s5Warn(); s5Skip(); } s5CluePick(); s5DefTick(dt); s5EscTick(dt); } } catch (e) { console.warn('s5', e); }
@@ -35113,6 +35114,25 @@ dPick = (o => function (x, z, kind, col) { o.apply(this, arguments); try {
   const m = cluModel(k, 2.1); m.position.y = 1.0; g.add(m); p.it = m;
   for (const ch of g.children) if (ch.isSprite) ch.scale.set(1.0, 1.0, 1);
 } catch (e) { } })(dPick);
+/* owner 15 Dec: 找线索不该是在怪堆里跑 — while a clue step of a place is the objective, the place wakes only ~45% of its monsters and they do not rush you at once (z_places2 hbTick checks this) */
+function s5ClueHere(name) { try { return s5Objs().some(A => A.o.k === 'clue' && A.o.place === name); } catch (e) { return false; } }
+/* clues lie on desks, cabinets and tables (small solid furniture inside the place), not on the floor */
+CLU.furn = (L, key, i) => { try { const R = LMB.get(L.id); if (!R || !R.obs) return null; const zin = R.zIn || R.inside;
+  const c = []; for (const o of R.obs) { if (!o || o.t !== 1 || !o.ck) continue; if (o.hw > 1.15 || o.hd > 1.15 || o.hw * o.hd < .1) continue; const [lx, lz] = lmLocal(L, o.x, o.z); if (zin && !zin(lx, lz)) continue; c.push(o); }
+  if (c.length < 3) return null; c.sort((a, b) => (a.x * 7.3 + a.z * 3.1) % 97 - (b.x * 7.3 + b.z * 3.1) % 97); let h = 0; for (const ch of String(key)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return c[(h + i * 5) % c.length]; } catch (e) { return null; } };
+s5ClueMake = (o => function (id, x, z, A, i) { o.apply(this, arguments); try {
+  const c = S5.clue.get(id), L = c && s5L(A.o.place); if (!c || !L) return; const f = CLU.furn(L, A.key, i); if (!f) { CLU.prop(c.g, i + (String(A.key).length % 3)); return; }
+  const gy = (typeof hillH === 'function' ? hillH(f.x, f.z) : 0) + (A.o._lift || 0); c.x = f.x; c.z = f.z; c.y = gy + .92; c.rad = Math.max(f.hw, f.hd) + 1.1; c.g.position.set(f.x, c.y, f.z);
+  const m = c.g.children.find(ch => ch.isGroup); if (m) m.scale.setScalar(1.15);
+} catch (e) { } })(s5ClueMake);
+
+/* no furniture of its own in the place → a small desk / cabinet / footlocker is put down with the clue on top */
+CLU.prop = (g, k) => { const P = new THREE.Group(); let top = .8; k = k % 3;
+  if (k === 0) { CLU.b(P, 1.0, .06, .6, 0x8a6a42, 0, .78, 0, 0, 0, .1); for (const [x, z] of [[-.42, -.24], [.42, -.24], [-.42, .24], [.42, .24]]) CLU.b(P, .06, .76, .06, 0x5a4026, x, .38, z, 0, 0, .1); CLU.b(P, .8, .12, .5, 0x6e5030, 0, .64, 0, 0, 0, .1); CLU.b(P, .12, .03, .02, 0xc9a24a, 0, .64, .26); }
+  else if (k === 1) { top = 1.15; CLU.b(P, .8, 1.1, .45, 0x6a7078, 0, .55, 0, 0, 0, .1); CLU.b(P, .78, .04, .43, 0x8a9098, 0, 1.12, 0, 0, 0, .1); CLU.b(P, .005, 1.0, .01, 0x2a2e34, 0, .55, .225); CLU.b(P, .03, .12, .02, 0xd8d8d8, .06, .6, .235); CLU.b(P, .03, .12, .02, 0xd8d8d8, -.06, .6, .235); }
+  else { top = .55; CLU.b(P, .9, .5, .5, 0x6a4a2a, 0, .25, 0, 0, 0, .1); CLU.b(P, .92, .06, .52, 0x4a3320, 0, .53, 0, 0, 0, .1); CLU.b(P, .1, .1, .02, 0xc9a24a, 0, .38, .26); }
+  P.rotation.y = k * 1.1; g.add(P); for (const ch of g.children) if (ch !== P) ch.position.y += top; };
 /* ============ 第一篇收尾（owner 8 Dec）: chapter 2 now opens with the novel's Part 1 ending ============
    阿都伯 (the 19:40 loudspeaker) -> 老钱's ship arrives (Lv.12 cutscene, z_shipcine) -> clear 圣心医院 ->
    老陈 tells the 小乌号 / rope story on the radio (steps with only a line) -> 椰林村 嘉嘉 counts to eight.
@@ -39193,7 +39213,7 @@ function wc2Patch(m, mode) {
 try { wc2Patch(waterSurfMat, 1); } catch (e) { }
 try { wc2Patch(tpWaterMat()); } catch (e) { }
 try { if (typeof trivMat === 'function') trivMat = (o => function () { return wc2Patch(o.apply(this, arguments)); })(trivMat); } catch (e) { }
-function wc2Sea() { try { if (typeof SHIPS !== 'undefined' && SHIPS.sea) wc2Patch(SHIPS.sea.material); } catch (e) { } try { if (typeof islandG === 'undefined' || !islandG) return; for (const c of islandG.children) if (c.isMesh && c.geometry && c.geometry.parameters && c.geometry.parameters.width === 1600) wc2Patch(c.material); } catch (e) { } }
+function wc2Sea() { try { if (typeof SHIPS !== 'undefined' && SHIPS.sea) wc2Patch(SHIPS.sea.material); } catch (e) { } try { if (typeof islandG === 'undefined' || !islandG) return; for (const c of islandG.children) if (c.isMesh && c.geometry && c.geometry.parameters && c.geometry.parameters.width === 1600) wc2Patch(c.material, 2); } catch (e) { } }
 function wc2Emit(x, z, amp) {
   const lim = gq === 'low' ? 3 : WC2.max; let k = -1, best = -1;
   for (let i = 0; i < lim; i++) { const q = WC2.rp[i]; if (q.w <= 0) { k = i; break; } if (q.z > best) { best = q.z; k = i; } }
@@ -44877,14 +44897,13 @@ genChunk = (o => function (cx, cz) {
 })(genChunk);
 
 /* ---------- the island beach: the same sand on the island's terrain mesh ---------- */
-const SURFU = { uSurf: { value: null } };   /* filled by island/z_surf.js */
 function b2Island() {
   if (typeof TER === 'undefined' || !TER.mesh || TER.mesh.userData.b2) return; TER.mesh.userData.b2 = 1;
   const m = TER.mesh.material, old = m.onBeforeCompile, R0 = ISL_R.toFixed(1);
   m.extensions = { derivatives: true };
-  m.onBeforeCompile = sh => { if (old) old(sh); Object.assign(sh.uniforms, BIO2.u); sh.uniforms.uSurf = SURFU.uSurf;
+  m.onBeforeCompile = sh => { if (old) old(sh); Object.assign(sh.uniforms, BIO2.u);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vB2L;\nvarying vec3 vB2V;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvB2L = position.xz; vB2V = cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vB2L;\nvarying vec3 vB2V;\nuniform sampler2D uSurf;' + B2_GLSL)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vB2L;\nvarying vec3 vB2V;' + B2_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
 float b2Spark = 0.;
 { float r = length(vB2L), sandy = smoothstep(-.02, .03, diffuseColor.r - diffuseColor.g) * smoothstep(${R0} - 1.2, ${R0} + .2, r);
@@ -44893,18 +44912,10 @@ float b2Spark = 0.;
     diffuseColor.rgb = mix(diffuseColor.rgb, b2Beach(diffuseColor.rgb, L, wet, tide, dist), sandy);
     b2Spark = wet * uB2Sun * .03 * sandy;
     float sh = (${R0} + 9. - r) / 3.6;
-    /* the island surf (z_surf.js): one column per angle — front, this wave's top reach, water's edge, phase */
-    vec4 sv = texture2D(uSurf, vec2(atan(vB2L.y, vB2L.x) / 6.2831853 + .5, .5));
-    if (sv.b > .004) { float R6 = ${R0} - 6., fr = R6 + sv.r * 24., pk = R6 + sv.g * 24., rw = R6 + sv.b * 24.;
-      float cov = smoothstep(fr - .15, fr + .05, r) * (1. - smoothstep(rw, rw + .3, r));
-      float sea = smoothstep(rw - .25, rw + .5, r), uw = cov * clamp((r - fr) / max(rw - fr, .3), 0., 1.);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.10, .50, .70), max(sea * .85, uw * .7) * sandy);
-      float swept = smoothstep(pk - .2, pk + .1, r) * (1. - smoothstep(rw, rw + .3, r)) * (1. - .65 * sv.a);
-      float hwm = (1. - smoothstep(0., .3, abs(r - pk))) * (1. - sv.a) * .5 * step(r, rw);
-      float wk = clamp(max(cov * .6, swept * .5) + hwm * .3, 0., 1.);
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.58, .64, .7), wk * sandy); b2Spark += cov * .03 * uB2Sun * sandy; } } }`)
+    if (uB2Q > .5 && sh < -.9) diffuseColor.rgb = mix(diffuseColor.rgb, b2Under(diffuseColor.rgb, sh), sandy);
+    if (uB2Q > .5 && sh > -2.4 && sh < 1.2) { vec4 sw = b2Swash(sh, L, uB2K); diffuseColor.rgb = mix(diffuseColor.rgb, b2SwApply(diffuseColor.rgb, sw), sandy); b2Spark += (sw.w * .05 + sw.x * .04 + sw.y * .05) * uB2Sun * sandy; } } }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(b2Spark);'); };
-  const ck = m.customProgramCacheKey; m.customProgramCacheKey = () => (ck ? ck.call(m) : '') + '_b2s'; m.needsUpdate = true;
+  const ck = m.customProgramCacheKey; m.customProgramCacheKey = () => (ck ? ck.call(m) : '') + '_b2'; m.needsUpdate = true;
   // shells, starfish, driftwood and weed on the island beach (fixed places; they follow the ground like the other beach props)
   try { if (!prOk()) return; const D = new Batch(); let sd = 4242; const R = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; };
     for (let k = 0; k < 46; k++) { const a = R() * 6.283, r = ISL_R + 2 + R() * 6, x = Math.cos(a) * r, z = Math.sin(a) * r;
@@ -45033,114 +45044,6 @@ function fprTick(dt) {
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   try { BIO2.u.uB2Sun.value = Math.max(.15, 1 - (DN.night || 0)) * (gq === 'low' ? 0 : 1); BIO2.u.uB2Q.value = gq === 'low' ? 0 : 1; BIO2.tm = (BIO2.tm + dt) % 4096; BIO2.u.uB2T.value = BIO2.tm; BIO2.u.uB2K.value = .75 + .6 * (typeof WIND !== 'undefined' ? WIND.s : .3); b2Island(); b2Weather(dt); fprTick(dt); } catch (e) { }
   return r; })(petsTick);
-/* ============ 海岛的浪 2 (owner 15 Dec: 海和浪之间有缝看到沙、像贴图、没有物理感；海上的白线要和上岸的浪配合：白线来了、消失、浪才冲上来)
-   The island shore is now driven by ONE wave clock per angle round the island (SURF):
-   - the white swell line on the sea (replaces the old SHWAVE rings) rolls in from ~14 m out, gets brighter, reaches the
-     water's edge and vanishes — at that moment the same wave runs up the sand;
-   - the run-up is REAL geometry: a thin sheet of water (SURF.sheet) from the water's edge (where the ground meets the
-     sea at −0.3) up the beach to the wave front, drawn with the SAME water shader as the sea (wc2Patch, world space), so
-     sea and run-up are one surface with no seam; the front is a raised foamy bore, the sheet thins and slides back;
-   - the sand reads the same data (DataTexture SURF.tex, one column per angle): darker under the water and where the wave
-     reached this cycle, drying as the cycle goes on; the bed under the shallow sea is tinted sea-blue (no sand strip).
-   Column i ↔ angle θ = ((i + .5) / SURF_N − .5) · 2π in islandG's local x/z (the terrain shader uses atan(z, x)). */
-const SURF_N = 512, SURF_R = 8, SURF_PER = 6.5;
-const SURF = { t: 0, on: false, rw: new Float32Array(SURF_N), ok: new Uint8Array(SURF_N), rwT: 0, k: new Int32Array(SURF_N).fill(-1), sndT: 0 };
-function surfTh(i) { return ((i + .5) / SURF_N - .5) * Math.PI * 2; }
-function surfGround(x, z) { try { return TER.any ? terH(HOME.x + x, HOME.z + z) : terBase(Math.hypot(x, z)); } catch (e) { return terBase(Math.hypot(x, z)); } }
-/* where the ground meets the sea (−0.3) along each angle, scanning in from outside; 0 = no beach there (channel / pier) */
-function surfWaterline() { for (let i = 0; i < SURF_N; i++) { const th = surfTh(i), c = Math.cos(th), s = Math.sin(th); let rw = 0;
-    for (let r = ISL_R + 18; r > ISL_R - 3; r -= .2) if (surfGround(c * r, s * r) >= -.3) { rw = r; break; }
-    SURF.rw[i] = rw; SURF.ok[i] = rw > ISL_R - 2.8 ? 1 : 0; } }
-function surfHash(n) { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); }
-/* one angle's wave right now: p = phase 0..1 of its cycle, k = wave number, D = run-up metres, M = this wave's top reach */
-function surfWave(i, t, K) { const th = surfTh(i);
-  const n = .5 + .25 * Math.sin(3 * th + 1.3) + .15 * Math.sin(7 * th + .4) + .1 * Math.sin(13 * th + 2.1);
-  const ph = t / SURF_PER + n * .9, k = Math.floor(ph), p = ph - k;
-  const sg = i / 40, s0 = Math.floor(sg), fs = sg - s0, sm = fs * fs * (3 - 2 * fs);
-  const a0 = surfHash(k * 31 + (s0 % 13)), a1 = surfHash(k * 31 + ((s0 + 1) % 13)), amp = (.45 + .55 * (a0 + (a1 - a0) * sm)) * K;
-  const f = p < .3 ? 1 - Math.pow(1 - p / .3, 2) : 1 - (function (x) { x = Math.min(1, Math.max(0, (x - .3) / .7)); return x * x * (3 - 2 * x); })(p);
-  const M = amp * 3.4; return { p, k, D: f * M, M }; }
-const SURF_LINE_VS = `attribute float aA; varying float vA; varying vec3 vW;
-#include <fog_pars_vertex>
-void main(){ vA = aA; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
-#include <fog_vertex>
-}`;
-const SURF_LINE_FS = `uniform float uT, uDay; varying float vA; varying vec3 vW;
-#include <fog_pars_fragment>
-float sh1(vec2 q){ q = q - 4096.0 * floor(q / 4096.0); return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
-float sn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(sh1(i), sh1(i + vec2(1.0, 0.0)), f.x), mix(sh1(i + vec2(0.0, 1.0)), sh1(i + vec2(1.0, 1.0)), f.x), f.y); }
-void main(){ float lace = sn(vW.xz * 1.6 + uT * .25) * .6 + sn(vW.xz * 4.3 - uT * .4) * .4;
-  float a = vA * smoothstep(.22, .6, lace + vA * .25);
-  gl_FragColor = vec4(vec3(.93, .97, .98) * (.55 + .45 * uDay), clamp(a, 0.0, .92));
-#include <fog_fragment>
-}`;
-function surfBuild() {
-  if (SURF.sheet || typeof islandG === 'undefined' || !islandG) return;
-  surfWaterline();
-  /* the run-up sheet: SURF_R rows from the water's edge to the front */
-  const NV = SURF_N * SURF_R, pos = new Float32Array(NV * 3), nor = new Float32Array(NV * 3), sa = new Float32Array(NV), sf = new Float32Array(NV), idx = [];
-  for (let i = 0; i < NV; i++) nor[i * 3 + 1] = 1;
-  for (let i = 0; i < SURF_N; i++) { const j = (i + 1) % SURF_N; for (let r = 0; r < SURF_R - 1; r++) { const a = i * SURF_R + r, b = j * SURF_R + r; idx.push(a, a + 1, b, b, a + 1, b + 1); } }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setAttribute('aSA', new THREE.BufferAttribute(sa, 1)); g.setAttribute('aSF', new THREE.BufferAttribute(sf, 1)); g.setIndex(idx);
-  const m = new THREE.MeshLambertMaterial({ color: 0x3a9ab8, transparent: true, opacity: .62, depthWrite: false, side: THREE.DoubleSide });
-  wc2Patch(m);
-  const o = m.onBeforeCompile, ok = m.customProgramCacheKey;
-  m.onBeforeCompile = function (sh, rr) { o.call(this, sh, rr);
-    sh.vertexShader = 'attribute float aSA;\nattribute float aSF;\nvarying float vSA;\nvarying float vSF;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSA = aSA; vSF = aSF;');
-    sh.fragmentShader = 'varying float vSA;\nvarying float vSF;\n' + sh.fragmentShader.replace('diffuseColor.a = clamp(al, 0.06, 0.92); }',
-      'diffuseColor.a = clamp(al, 0.06, 0.92); }\n{ float lc = wc2N(vW2.xz * 2.2 + uW2T * .3) * .6 + wc2N(vW2.xz * 5.5 - uW2T * .5) * .4; float fm = vSF * smoothstep(.25, .62, lc + vSF * .3);\n  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.94, .97, .96), fm); diffuseColor.a = max(diffuseColor.a * vSA, fm * .95); totalEmissiveRadiance += vec3(.94, .97, .96) * fm * .25; }'); };
-  m.customProgramCacheKey = () => (ok ? ok.call(m) : '') + '|surf';
-  const me = new THREE.Mesh(g, m); me.frustumCulled = false; me.renderOrder = 2; me.userData.noCast = 1; me.userData.keep = 1; islandG.add(me); SURF.sheet = me;
-  /* the swell line on the sea: 3 rows across (soft edges) per angle */
-  const NL = SURF_N * 3, lp = new Float32Array(NL * 3), la = new Float32Array(NL), li = [];
-  for (let i = 0; i < SURF_N; i++) { const j = (i + 1) % SURF_N; for (let r = 0; r < 2; r++) { const a = i * 3 + r, b = j * 3 + r; li.push(a, a + 1, b, b, a + 1, b + 1); } }
-  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3)); lg.setAttribute('aA', new THREE.BufferAttribute(la, 1)); lg.setIndex(li);
-  const lm = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true, uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uT: { value: 0 }, uDay: { value: 1 } }]), vertexShader: SURF_LINE_VS, fragmentShader: SURF_LINE_FS });
-  lm.userData.noGlow = 1;
-  const ln = new THREE.Mesh(lg, lm); ln.frustumCulled = false; ln.renderOrder = 3; ln.userData.noCast = 1; ln.userData.keep = 1; islandG.add(ln); SURF.line = ln;
-  /* the data the sand reads */
-  SURF.px = new Uint8Array(SURF_N * 4); SURF.tex = new THREE.DataTexture(SURF.px, SURF_N, 1, THREE.RGBAFormat);
-  SURF.tex.wrapS = THREE.RepeatWrapping; SURF.tex.magFilter = SURF.tex.minFilter = THREE.LinearFilter; SURF.tex.needsUpdate = true;
-  if (typeof SURFU !== 'undefined') SURFU.uSurf.value = SURF.tex;
-}
-const surfEnc = v => Math.max(0, Math.min(255, Math.round((v - (ISL_R - 6)) / 24 * 255)));
-function surfTick(dt) {
-  const on = S.isl && !S.dun; if (!on) { if (SURF.sheet) { SURF.sheet.visible = SURF.line.visible = false; } return; }
-  if (!SURF.sheet) surfBuild(); if (!SURF.sheet) return;
-  SURF.sheet.visible = SURF.line.visible = true;
-  SURF.t += dt; const t = SURF.t, K = .75 + .6 * (typeof WIND !== 'undefined' ? WIND.s : .3);
-  SURF.rwT -= dt; if (SURF.rwT <= 0) { SURF.rwT = 2; if (TER.down) SURF.rwT = .5; else surfWaterline(); }
-  const P = SURF.sheet.geometry.attributes.position.array, A = SURF.sheet.geometry.attributes.aSA.array, F = SURF.sheet.geometry.attributes.aSF.array;
-  const LP = SURF.line.geometry.attributes.position.array, LA = SURF.line.geometry.attributes.aA.array, px = SURF.px;
-  const pl = player.pos, plx = pl.x - HOME.x, plz = pl.z - HOME.z, pth = Math.atan2(plz, plx), pi0 = Math.round(((pth / (Math.PI * 2)) + .5) * SURF_N - .5);
-  for (let i = 0; i < SURF_N; i++) { const th = surfTh(i), c = Math.cos(th), s = Math.sin(th), rw = SURF.rw[i], ok = SURF.ok[i];
-    const w = surfWave(i, t, K), fr = rw - w.D;
-    /* sheet */
-    for (let r = 0; r < SURF_R; r++) { const k = (i * SURF_R + r);
-      /* row 0 lies 1.2 m out on the sea (alpha 0) so the sheet overlaps the sea and no strip of sand shows at the edge */
-      const u = r === 0 ? 0 : (r - 1) / (SURF_R - 2), rr = r === 0 ? rw + 1.2 : rw - w.D * u, x = c * rr, z = s * rr;
-      const gy = surfGround(x, z), adv = w.p < .3 ? 1 : Math.max(0, 1 - (w.p - .3) / .35);
-      const bore = Math.exp(-Math.pow((1 - u) / .18, 2)) * (.04 + .08 * adv) * Math.min(1, w.D / .8);
-      P[k * 3] = x; P[k * 3 + 2] = z; P[k * 3 + 1] = Math.max(gy + .025 + bore, -.29);
-      A[k] = ok && r > 0 ? (u < .55 ? 1 : 1 - .4 * (u - .55) / .45) * Math.min(1, w.D / .25) : 0;
-      F[k] = ok ? (Math.pow(u, 3) * (.35 + .65 * adv) + (1 - adv) * .25 * u) * Math.min(1, w.D / .5) : 0; }
-    /* swell line: rolls in over the whole cycle, reaches the edge as the cycle ends */
-    const d = 14 * Math.pow(1 - w.p, 1.35), wd = .35 + .5 * (1 - d / 14), al = ok ? (.12 + .7 * (1 - d / 14)) * (1 - Math.pow(Math.max(0, (w.p - .9) / .1), 2)) * Math.min(1, w.p / .08) : 0;
-    for (let r = 0; r < 3; r++) { const rr = rw + d + (r - 1) * wd, k = i * 3 + r; LP[k * 3] = c * rr; LP[k * 3 + 1] = -.27; LP[k * 3 + 2] = s * rr; LA[k] = r === 1 ? al : 0; }
-    /* sand data */
-    const pk = w.p < .3 ? fr : rw - w.M;
-    px[i * 4] = ok ? surfEnc(fr) : 0; px[i * 4 + 1] = ok ? surfEnc(pk) : 0; px[i * 4 + 2] = ok ? surfEnc(rw) : 0; px[i * 4 + 3] = Math.round(w.p * 255);
-    /* a wash sound when the wave in front of you breaks */
-    if (i === ((pi0 % SURF_N) + SURF_N) % SURF_N && ok && SURF.k[i] !== w.k) { const first = SURF.k[i] < 0; SURF.k[i] = w.k;
-      const dd = Math.abs(Math.hypot(plx, plz) - rw); if (!first && dd < 30 && typeof AC !== 'undefined' && AC) { const v = (1 - dd / 30) * (.5 + .5 * K); try { sfxNoise(1.6, .14 * v, 900, { f1: 300 }); sfxNoise(2.2, .06 * v, 2200, { type: 'bandpass', q: .6, delay: 1.4, f1: 900 }); } catch (e) { } } } }
-  SURF.sheet.geometry.attributes.position.needsUpdate = true; SURF.sheet.geometry.attributes.aSA.needsUpdate = true; SURF.sheet.geometry.attributes.aSF.needsUpdate = true;
-  SURF.line.geometry.attributes.position.needsUpdate = true; SURF.line.geometry.attributes.aA.needsUpdate = true; SURF.tex.needsUpdate = true;
-  SURF.line.material.uniforms.uT.value = t; SURF.line.material.uniforms.uDay.value = 1 - .6 * (DN.night || 0);
-}
-/* the old foam rings are replaced by the swell line */
-shoreWaveTick = function () { try { if (SHWAVE.r) SHWAVE.r.forEach(m => m.visible = false); } catch (e) { } };
-petsTick = (o => function (dt) { const r = o(dt); try { surfTick(dt); } catch (e) { } return r; })(petsTick);
 /* ============ 世界奇观 · 云渊天坑 (owner 15 Dec: 世界有很多奇观风景，去设计出来 — he picked all 8; this is the 1st)
    Reference: 重庆小寨天坑 — a round sinkhole in the forest, sheer rock walls, a stream pouring in from the rim, a forest and a
    pond on the floor. Here: radius ≈ 68 m (wobbly), 58 m deep; a stone walkway LEDGE 7 m wide runs one full turn round the
@@ -47775,4 +47678,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797309204').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797309400').catch(()=>{});</script></body></html>
