@@ -20923,7 +20923,9 @@ const TER_SIZES = [2.4, 4.2, 6.5, .8, 1.6, 2.2];   // 3-5 = 极小 / 很小 / �
 const TER_SZ_ORDER = [3, 4, 5, 0, 1, 2], TER_SZ_NAME = { 3: ['极小', 'Tiny'], 4: ['很小', 'XS'], 5: ['较小', 'S-'], 0: ['小', 'S'], 1: ['中', 'M'], 2: ['大', 'L'] };
 // height of the ground at a world point (0 away from the island)
 // the island's own shape before any digging: grass at 0, the beach a little lower, sloping into the sea
-function terBase(r) { if (r < ISL_R - .5) return 0; if (r < ISL_R + 1.5) return -.18 * (r - ISL_R + .5) / 2; if (r < ISL_R + 9) return -.18; if (r < ISL_R + 16) return -.18 - (r - ISL_R - 9) / 7 * 1.2; return -1.4; }
+/* beach (owner 15 Dec: 海贴图太高，浪冲不上来): a gentle sand slope that slides UNDER the sea (−0.3 at ≈ ISL_R+8.2), not a flat
+   shelf 12 cm above the water ending in a step — so the run-up sheet (z_surf.js) climbs a real slope and the sea edge is soft */
+function terBase(r) { if (r < ISL_R - .5) return 0; if (r < ISL_R + 1.5) return -.03 * (r - ISL_R + .5) / 2; if (r < ISL_R + 13) return -.03 - (r - ISL_R - 1.5) * .04; if (r < ISL_R + 16) return -.49 - (r - ISL_R - 13) / 3 * .91; return -1.4; }
 // the ground at a world point: the shape + what you dug / piled (0 away from the island, and while nothing was ever changed)
 function terH(x, z) { if (!TER.any) return 0; const r = Math.hypot(x - HOME.x, z - HOME.z); if (r > ISL_R + 16) return 0; return terBase(r) + terD(x, z); }
 // smooth (Catmull-Rom) between the 1.5 m ground points, the same curve the ground mesh is drawn with, so hills are round, not faceted
@@ -20993,7 +20995,7 @@ function terVert(i, j) {
   const nb = (a, b) => (a < 0 || b < 0 || a >= N || b >= N) ? y : H[b * N + a], sl = Math.max(Math.abs(nb(i + 1, j) - nb(i - 1, j)), Math.abs(nb(i, j + 1) - nb(i, j - 1))) / (2 * TER_S);
   // grass shade varies in soft, large patches (the old one changed every vertex and looked like a checkerboard)
   const nz = .5 + .25 * Math.sin(x * .11 + z * .07) + .17 * Math.sin(x * .05 - z * .13 + 1.7) + .08 * Math.sin((x + z) * .19 + .4);
-  const c = r > ISL_R + 9 ? TER_WET.clone() : r > ISL_R - .3 ? TER_SAND.clone() : TER_GRASS.clone().lerp(TER_GRASS2, clamp(nz, 0, 1)); if (r <= ISL_R - .3) { if (sl > .75) c.lerp(TER_DIRT, Math.min(1, (sl - .75) * 1.6)); if (y < -.15) c.lerp(TER_DIRT, Math.min(.85, -y * .8)); if (y > 4.5) c.lerp(TER_ROCK, Math.min(1, (y - 4.5) / 2)); } if (y < -.26 && r > ISL_R - .3) c.lerp(TER_SEA, Math.min(.9, .35 + (-.26 - y) * 1.6));   // under the water: darker and bluer, so you can see it is sea
+  const c = r > ISL_R + 7.5 ? TER_WET.clone() : r > ISL_R - .3 ? TER_SAND.clone() : TER_GRASS.clone().lerp(TER_GRASS2, clamp(nz, 0, 1)); if (r <= ISL_R - .3) { if (sl > .75) c.lerp(TER_DIRT, Math.min(1, (sl - .75) * 1.6)); if (y < -.15) c.lerp(TER_DIRT, Math.min(.85, -y * .8)); if (y > 4.5) c.lerp(TER_ROCK, Math.min(1, (y - 4.5) / 2)); } if (y < -.26 && r > ISL_R - .3) c.lerp(TER_SEA, Math.min(.9, .35 + (-.26 - y) * 1.6));   // under the water: darker and bluer, so you can see it is sea
   C[k * 3] = c.r; C[k * 3 + 1] = c.g; C[k * 3 + 2] = c.b;
 }
 function terMeshAll() { for (let j = 0; j < TER_N; j++) for (let i = 0; i < TER_N; i++) terVert(i, j); terMeshDone(true); }
@@ -45129,7 +45131,7 @@ function surfWave(i, t, K) { const th = surfTh(i);
   const sg = i / 40, s0 = Math.floor(sg), fs = sg - s0, sm = fs * fs * (3 - 2 * fs);
   const a0 = surfHash(k * 31 + (s0 % 13)), a1 = surfHash(k * 31 + ((s0 + 1) % 13)), amp = (.45 + .55 * (a0 + (a1 - a0) * sm)) * K;
   const f = p < .3 ? 1 - Math.pow(1 - p / .3, 2) : 1 - (function (x) { x = Math.min(1, Math.max(0, (x - .3) / .7)); return x * x * (3 - 2 * x); })(p);
-  const M = amp * 3.4; return { p, k, D: f * M, M }; }
+  const M = amp * 4.4; return { p, k, D: f * M, M }; }
 const SURF_LINE_VS = `attribute float aA; varying float vA; varying vec3 vW;
 #include <fog_pars_vertex>
 void main(){ vA = aA; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
@@ -47873,4 +47875,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797310880').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797313126').catch(()=>{});</script></body></html>
