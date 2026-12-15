@@ -3055,7 +3055,7 @@ function houseTick() {
     curHouse = h;
     if (h) { $('houseTxt').textContent = h.name + (h.cont.some(c => !c.open) ? ' · 还有 ' + h.cont.filter(c => !c.open).length + ' 处可以搜刮' : ' · 已搜空'); $('houseTxt').classList.add('on'); } else $('houseTxt').classList.remove('on');
   }
-  if (h && !S.dead) for (const c of h.cont) if (!c.open && Math.hypot(player.pos.x - c.mx, player.pos.z - c.mz) < 1.9) { searchCont(c); $('houseTxt').textContent = h.name + (h.cont.some(x => !x.open) ? ' · 还有 ' + h.cont.filter(x => !x.open).length + ' 处可以搜刮' : ' · 已搜空'); }
+  if (h && !S.dead && !(typeof skhAir === 'function' && skhAir())) for (const c of h.cont) if (!c.open && Math.hypot(player.pos.x - c.mx, player.pos.z - c.mz) < 1.9) { searchCont(c); $('houseTxt').textContent = h.name + (h.cont.some(x => !x.open) ? ' · 还有 ' + h.cont.filter(x => !x.open).length + ' 处可以搜刮' : ' · 已搜空'); }
   for (const hh of HOUSES) for (const c of hh.cont) if (!c.open && c.m.visible) { c.m.rotation.y += .03; c.m.position.y += Math.sin(S.t * 3 + c.mx) * .004; }
 }
 
@@ -4569,7 +4569,7 @@ function updateCrates(dt) {
   for (const c of crates.values()) {
     if (!c.open) {
       c.lid.rotation.x = Math.sin(S.t * 2 + c.x) * .02;
-      if (!S.dead && Math.hypot(player.pos.x - c.x, player.pos.z - c.z) < 2.6) openCrate(c);
+      if (!S.dead && !(typeof skhAir === 'function' && skhAir()) && Math.hypot(player.pos.x - c.x, player.pos.z - c.z) < 2.6) openCrate(c);
     } else c.lid.rotation.x = lerp(c.lid.rotation.x, -1.9, 1 - Math.exp(-8 * dt));
   }
 }
@@ -7790,7 +7790,7 @@ onChunkUnload.push((cx, cz) => { for (const p of PLANTS.slice()) if (p.cx === cx
 const ISL_PLANTS = [['apple', -22, 10], ['apple', -27, 16], ['apple', -19, 19], ['berry', -15, 15], ['berry', -24, 23], ['chili', -12, 21], ['chili', -10, 24], ['mush', 9, 18], ['mush', 20, 13]];
 ISL_PLANTS.forEach((q, i) => addPlant('isl' + i, q[0], HOME.x + q[1], HOME.z + q[2], 'isl', 'isl'));
 function plantNear() {
-  if (S.dead) return null; let best = null, bd = 1e9;
+  if (S.dead || (typeof skhAir === 'function' && skhAir())) return null; let best = null, bd = 1e9;
   for (const p of PLANTS) { const d = Math.hypot(player.pos.x - p.x, player.pos.z - p.z) - (p.kind === 'apple' ? .7 : 0); if (d < 2 && d < bd) { bd = d; best = p; } }
   return best;
 }
@@ -10037,8 +10037,9 @@ function updateLoot(dt) {
     l.m.position.y = .65 + Math.sin(l.t * 3) * .12 + (l.y || 0); l.m.rotation.y += dt * 2;
     const dx = player.pos.x - l.m.position.x, dz = player.pos.z - l.m.position.z, d = Math.hypot(dx, dz), room = bagRoom(l.type);
     if (l.hold) { if (d > 2.8) l.hold = 0; else { if (l.life <= 0) { scene.remove(l.m); loot.splice(i, 1); } continue; } }   /* dropped from the bag: not picked up again until you walked away once */
-    if (!S.dead && d < 5 && room > 0) { const sp = 7 + (5 - d) * 2; l.m.position.x += dx / d * sp * dt; l.m.position.z += dz / d * sp * dt; }
-    if (!S.dead && d < 1.2 && l.life > 0) {
+    const air = typeof skhAir === 'function' && skhAir();
+    if (!S.dead && !air && d < 5 && room > 0) { const sp = 7 + (5 - d) * 2; l.m.position.x += dx / d * sp * dt; l.m.position.z += dz / d * sp * dt; }
+    if (!S.dead && !air && d < 1.2 && l.life > 0) {
       if (room <= 0) { if (S.t > _fullT) { _fullT = S.t + 4; uiToast('背包满了（' + bagSlotsUsed() + ' / ' + bagCap() + ' 格），放进储物柜或卖掉一些'); } continue; }
       const n = Math.min(room, l.amt); gain(l.type, l.type === 'coin' ? Math.round(n * (1 + streakBonus())) : n); l.amt -= n;
       if (l.amt <= 0) { scene.remove(l.m); loot.splice(i, 1); } continue; }
@@ -33616,7 +33617,7 @@ function fmDig(t) { const T = fmS().t[t]; if (!T) return; delete fmS().t[t];
   try { fxRing(player.pos.x, player.pos.z, .5, 4, .8, 0xffd27a); } catch (e) { } try { burst(player.pos.x, 1, player.pos.z, 0xffd27a, 24); } catch (e) { }
   try { sfxTone(523, 1046, .4, .08, 'triangle'); sfxTone(784, 1568, .5, .06, 'sine', { delay: .15 }); } catch (e) { }
   banner('挖到宝藏！', got.join(' · '), 3.2); try { refreshHud(); mp2Dirty(); saveGame(); } catch (e) { } }
-setInterval(() => { try { if (!S.started || S.dead || S.isl || S.dun) return; const s = fmS(); for (const t in s.t) { const T = s.t[t]; if (Math.hypot(T.x - player.pos.x, T.z - player.pos.z) < 6) fmDig(+t); } } catch (e) { } }, 400);
+setInterval(() => { try { if (!S.started || S.dead || S.isl || S.dun || (typeof skhAir === 'function' && skhAir())) return; const s = fmS(); for (const t in s.t) { const T = s.t[t]; if (Math.hypot(T.x - player.pos.x, T.z - player.pos.z) < 6) fmDig(+t); } } catch (e) { } }, 400);
 /* ---- on the maps: known lairs, mapped landmarks and treasure X, over the fog ---- */
 drawExtraRadar = (o => function (tx, tz, edgeMark) { o(tx, tz, edgeMark);
   try { if (S.isl || S.dun) return; const s = fmS(), c = mctx, W = c.canvas.width, k = _mapK || 2, sc = tx(1) - tx(0); if (!(sc > 0)) return;
@@ -34727,9 +34728,9 @@ function s5ClueTick() { const want = new Set();
     for (let i = 0; i < n; i++) { if (mask & (1 << i)) continue; const id = A.key + ':' + i; want.add(id); if (S5.clue.has(id)) continue;
       const s0 = sp[(i * 3 + 1) % sp.length], [x, z] = lmWorld(L, s0[0] + (i % 2 ? .9 : -.9), s0[1] + .7); s5ClueMake(id, x, z, A, i); } }
   for (const id of [...S5.clue.keys()]) if (!want.has(id)) s5ClueDrop(id); }
-function s5CluePick() { if (S.dead || S.isl || S.dun) return; const t = (typeof mtNow === 'function' ? mtNow() : Date.now()) / 1000;
+function s5CluePick() { if (S.dead || S.isl || S.dun) return; const _air = typeof skhAir === 'function' && skhAir(); const t = (typeof mtNow === 'function' ? mtNow() : Date.now()) / 1000;
   for (const [id, c] of S5.clue) { c.paper.rotation.y = t * 1.6; c.g.position.y = c.y + Math.sin(t * 2.2 + c.i) * .12;
-    if (Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > 1.8) continue;
+    if (_air || Math.hypot(player.pos.x - c.x, player.pos.z - c.z) > (c.rad || 1.8)) continue;
     S.s5c = S.s5c || {}; S.s5c[c.key] = (S.s5c[c.key] || 0) | (1 << c.i); s5ClueDrop(id);
     const A = s5Objs().find(a => a.key === c.key); const got = A ? Math.min(c.n, A.p + 1) : 0;
     feed('找到线索（' + got + '/' + c.n + '）', '#ffd27a'); try { sfxTone(880, 1320, .25, .07, 'triangle'); sfxTone(1320, 1760, .3, .05, 'sine', { delay: .1 }); } catch (e) { }
@@ -37936,6 +37937,8 @@ const SKH_HI = 2.5;
 function skhOn() { try { return !!PT.ride && ptWaterRide() && !S.dead && !S.dun; } catch (e) { return false; } }
 function skhL() { return skhOn() ? SKH.L : 0; }
 function skhHigh() { return skhOn() && SKH.L > SKH_HI; }
+/* in the air (rider lifted off the ground): nothing on the ground can be picked up / opened / searched */
+function skhAir() { return skhOn() && SKH.L > .3; }
 function skhFly() { return skhOn() && SKH.fy != null; }
 /* the ceiling (owner 13 Dec: 只能比这个世界最高的山高一点点): highest ground of every mountain, sampled once, + SKH_OVER */
 const SKH_OVER = 20; let _skhTop = 0;
@@ -38035,6 +38038,56 @@ updateBoss = (o => function (b, dt) {
 // voices / footsteps of zombies fade out as you climb (gone above 8 m)
 zombieVoice = (o => function (z) { if (skhOn() && SKH.L > 8) return; return o.apply(this, arguments); })(zombieVoice);
 zombieAudio = (o => function (dt) { if (skhOn() && SKH.L > 8) return; return o.apply(this, arguments); })(zombieAudio);
+/* RIDE STAMINA (owner 15 Dec: 骑马时体力条人和坐骑分开算，体力圈要跟着马飞高).
+   While riding a pet, running drains the MOUNT's stamina (its own ring left of the head, blue-green);
+   your own stamina does not drop from running and regrows as usual. The mount's value is kept per pet. */
+const RSTA = { by: {}, ex: false, sta: 100, max: 100, cd: 0, id: null };
+function rstaMax(P) { return 100 + 2 * Math.min(60, (P && P.p && P.p.lv) || 1); }
+function rstaOn() { return !!(PT && PT.ride && PETS.get(PT.ride)); }
+function rstaLoad() {
+  const P = PETS.get(PT.ride); if (!P) return false;
+  if (RSTA.id !== PT.ride) {
+    if (RSTA.id) RSTA.by[RSTA.id] = { s: RSTA.sta, t: S.t, ex: RSTA.ex };
+    RSTA.id = PT.ride; RSTA.max = rstaMax(P); const o = RSTA.by[PT.ride];
+    RSTA.sta = o ? Math.min(RSTA.max, o.s + Math.max(0, S.t - o.t) * 12) : RSTA.max; RSTA.ex = o ? o.ex && RSTA.sta < 25 : false; RSTA.cd = 0;
+  }
+  return true;
+}
+sprintTick = (o => function (dt, moving) {
+  if (!rstaOn() || S.dead) { if (RSTA.id) { RSTA.by[RSTA.id] = { s: RSTA.sta, t: S.t, ex: RSTA.ex }; RSTA.id = null; } return o.apply(this, arguments); }
+  rstaLoad();
+  const sp = S.sprint;
+  if (sp && moving && !RSTA.ex) { RSTA.sta -= 16 * dt; RSTA.cd = .8; S.idleT = 0; if (RSTA.sta <= 0) { RSTA.sta = 0; RSTA.ex = true; feed('坐骑累了，歇一会儿', '#ff9b8a'); } }
+  else { RSTA.cd -= dt; if (RSTA.cd <= 0 && RSTA.sta < RSTA.max) RSTA.sta = Math.min(RSTA.max, RSTA.sta + 14 * dt); if (RSTA.ex && RSTA.sta >= 25) RSTA.ex = false; }
+  S.sprint = false; const r = o.call(this, dt, false); S.sprint = RSTA.ex ? false : sp;
+  if (S.sprint && !moving) { S.idleT = (S.idleT || 0) + dt; if (S.idleT > 1.2) S.sprint = false; }
+  return r;
+})(sprintTick);
+let _mRing = null, _mRingT = 0;
+function rstaRing() {
+  if (_mRing) return _mRing; const d = document.createElement('div'); d.id = 'staRingM'; d.setAttribute('aria-hidden', 'true');
+  d.innerHTML = '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="16" class="bg"/><circle cx="20" cy="20" r="16" class="fg" id="staArcM"/></svg>';
+  const st = document.createElement('style'); st.textContent = '#staRingM{position:fixed;left:0;top:0;width:30px;height:30px;pointer-events:none;opacity:0;transition:opacity .35s;z-index:5}#staRingM.on{opacity:1}#staRingM svg{width:100%;height:100%;transform:rotate(-90deg)}#staRingM circle{fill:none;stroke-width:5}#staRingM .bg{stroke:rgba(0,0,0,.5)}#staRingM .fg{stroke:#58d6e8;stroke-linecap:round;stroke-dasharray:100.5;transition:stroke .3s}#staRingM.ex .fg{stroke:#ff5a4a}#staRingM.ex{animation:staBlink .6s infinite}';
+  document.head.appendChild(st); document.body.appendChild(d); _mRing = d; return d; }
+const _rsV = new THREE.Vector3();
+staRingTick = (o => function (dt) {
+  const r = o(dt);
+  try {
+    const m = rstaOn() && S.started && !S.dead && !S.paused, ring = $('staRing');
+    const full = RSTA.sta >= RSTA.max - .5 && !S.sprint; _mRingT = full ? _mRingT + dt : 0;
+    const el = rstaRing(), show = m && _mRingT < .8 && !fpOn(); el.classList.toggle('on', show); el.classList.toggle('ex', !!RSTA.ex);
+    if (m) { const a = $('staArcM'); if (a) a.style.strokeDashoffset = (100.5 * (1 - RSTA.sta / RSTA.max)).toFixed(1); }
+    /* the rings follow the rider's real height (flying / riding), not a fixed 2.5 m above the ground */
+    if (m && !fpOn() && !!_rsV.project && (ring.classList.contains('on') || show)) {
+      const W = window.innerWidth, H = window.innerHeight, y = (pm && pm.g ? pm.g.position.y : 0) + 2.5;
+      _rsV.set(player.pos.x, y, player.pos.z).project(camera);
+      const px = (_rsV.x * .5 + .5) * W, py = (-_rsV.y * .5 + .5) * H;
+      ring.style.transform = 'translate(' + (px + 34) + 'px,' + py + 'px) translate(-50%,-50%)';
+      el.style.transform = 'translate(' + (px - 34) + 'px,' + py + 'px) translate(-50%,-50%)';
+    }
+  } catch (e) { }
+  return r;
+})(staRingTick);
 /* ============ 小提示 (owner 30 Nov: 任何在屏幕中间的提示词，直接在手机中间上面小提示就行，不用一直这样提示很挡视野) ============
    banner() used to write big glowing text at 26 % (36 % in landscape) of the screen height for 3 s or more — right over the fight.
    Now every banner is a small dark pill at the TOP middle (under the notch), the second line follows on the same pill in a smaller
@@ -47223,7 +47276,7 @@ function felledTick(dt) {
 /* ---- gathering: walk up to a dead tree (axe) or a wreck / ruin / rock (pickaxe) and tap the tool button ---- */
 const GATH = { t: 0, o: null, kind: null, back: null, idle: 0 };
 function gatherNear() {
-  if (S.dead) return null; let best = null, bd = 1.7;
+  if (S.dead || (typeof skhAir === 'function' && skhAir())) return null; let best = null, bd = 1.7;
   for (const o of queryObstacles(player.pos.x, player.pos.z, 4)) { if (!o.g || (S.isl && !o.islT)) continue;
     const ex = o.t === 0 ? Math.hypot(player.pos.x - o.x, player.pos.z - o.z) - o.r : Math.max(Math.abs(player.pos.x - o.x) - o.hw, Math.abs(player.pos.z - o.z) - o.hd);
     if (ex < bd) { bd = ex; best = o; } }
@@ -47803,4 +47856,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797309817').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797309894').catch(()=>{});</script></body></html>
