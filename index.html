@@ -47436,6 +47436,384 @@ try { const sy = document.createElement('style'); sy.textContent =
   'body.rgSp #stickbase{border:2.5px dashed #ffd27a;box-shadow:0 0 14px rgba(255,210,122,.7)}' +
   '@keyframes rgPul{50%{box-shadow:0 0 24px rgba(255,210,122,1);transform:scale(1.06)}}';
   document.head.appendChild(sy); } catch (e) { }
+/* ===== boss models (owner 18 Dec: every boss its own detailed model, beasts welcome) =====
+   BOSSM[title] = { k: visual scale, sc: collision size (boss.sc), build() -> {g, b, legs, head, seat} (bstKit finish result),
+   biped: true when armL/armR/legL/legR are arms + legs of an upright figure }.
+   spawnBoss swaps the old human mesh for the model when site.title has an entry; updateBoss keeps its states, bossmPose re-poses after it. */
+const BOSSM = {};
+function bossmSwap(b, key) {
+  const M = BOSSM[key], r = M.build(), L = r.legs, old = b.g, p = old.position;
+  const h = { g: r.g, body: r.b, head: r.head, armL: L[0], armR: L[1], legL: L[2], legR: L[3], bm: M, all: L };
+  r.g.position.copy(p); r.g.scale.setScalar(M.k || 1); scene.remove(old); try { memFree(old); } catch (e) { }
+  scene.add(r.g); blob((M.sc || 3) * .9, r.g);
+  b.g = r.g; b.h = h; b.bm = M; b.pos = r.g.position; b.sc = M.sc || b.sc; b.r = b.sc * .48; b.bmPrev = [p.x, p.z];
+}
+spawnBoss = (o => function (site) { const r = o.apply(this, arguments); try { if (boss && site && site.title && BOSSM[site.title] && !boss.bm) bossmSwap(boss, site.title); } catch (e) { console.warn('bossm', e); } return r; })(spawnBoss);
+function bossmPose(b, dt) {
+  const h = b.h, M = b.bm, st = b.state, L = h.body, a = b.anim * 1.7;
+  const mv = Math.min(1, Math.hypot(b.pos.x - b.bmPrev[0], b.pos.z - b.bmPrev[1]) / Math.max(.001, dt) / 3); b.bmPrev = [b.pos.x, b.pos.z];
+  let sw = Math.sin(a) * .75 * mv, bx = 0, fr = 0;
+  if (st === 'slam' || st === 'bolt') { bx = M.biped ? -.15 : -.45; fr = -1.1; sw = 0; }
+  else if (st === 'windC') { bx = M.biped ? .18 : .14; fr = .25; sw = 0; }
+  else if (st === 'charge') { bx = M.biped ? .3 : .2; sw *= 1.5; }
+  if (M.biped) {
+    if (st === 'slam' || st === 'bolt') { h.armL.rotation.x = -2.6; h.armR.rotation.x = -2.6 + Math.sin(b.st * 14) * .1; }
+    else if (st === 'windC') { h.armL.rotation.x = .5; h.armR.rotation.x = .5; }
+    else { h.armL.rotation.x = -sw * .9 - (st === 'chase' ? .5 : .15); h.armR.rotation.x = sw * .9 - (st === 'chase' ? .5 : .15); }
+    h.legL.rotation.x = sw; h.legR.rotation.x = -sw;
+  } else {
+    const f = fr || 1;
+    h.armL.rotation.x = fr ? fr : sw; h.armR.rotation.x = fr ? fr : -sw; h.legL.rotation.x = -sw; h.legR.rotation.x = sw;
+    for (let i = 4; i < h.all.length; i++) h.all[i].rotation.x = ((i & 1) ? 1 : -1) * Math.sin(a + i) * .6 * mv;
+  }
+  L.rotation.x += (bx - L.rotation.x) * Math.min(1, dt * 8);
+  L.position.y = (M.hover ? Math.sin(performance.now() / 600) * .25 : 0) + (mv ? Math.abs(Math.sin(a)) * (M.biped ? .08 : .1) : 0);
+}
+updateBoss = (o => function (b, dt) { const r = o.apply(this, arguments); try { if (b.bm && !b.dead) bossmPose(b, dt); } catch (e) { } return r; })(updateBoss);
+
+/* helpers shared by the models */
+function bmMat(c, o) { return new THREE.MeshPhongMaterial(Object.assign({ color: c, flatShading: true, shininess: 40 }, o || {})); }
+function bmGlow(c) { return new THREE.MeshBasicMaterial({ color: c }); }
+function bmBox(K, p, m, x, y, z, w, h, d) { return K.add(new THREE.BoxGeometry(w, h, d), m, p, x, y, z); }
+function bmCyl(K, p, m, x, y, z, rt, rb, h, n) { return K.add(new THREE.CylinderGeometry(rt, rb, h, n || 8), m, p, x, y, z); }
+function bmSph(K, p, m, x, y, z, r, sx, sy, sz) { const o = K.add(new THREE.SphereGeometry(r, 9, 6), m, p, x, y, z); o.scale.set(sx || 1, sy || 1, sz || 1); return o; }
+function bmRock(K, p, m, x, y, z, r, sx, sy, sz) { const o = K.add(new THREE.IcosahedronGeometry(r, 0), m, p, x, y, z); o.scale.set(sx || 1, sy || 1, sz || 1); o.rotation.set(x * 3.1, y * 2.3, z * 1.7); return o; }
+function bmCone(K, p, m, x, y, z, r, h, rx, rz, n) { const o = K.add(new THREE.ConeGeometry(r, h, n || 5), m, p, x, y, z); o.rotation.set(rx || 0, 0, rz || 0); return o; }
+// upright figure: torso, two arms (K.legs[0..1]) and two legs (K.legs[2..3]) pivoting at shoulder / hip; returns the anchors
+function bmMan(K, o) { const B = K.B, S = o.s || 1, W = o.wd || 1, hip = 1.0 * S, c0 = o.c0 == null ? K.pal.c0 : o.c0, c1 = o.c1 == null ? K.pal.c1 : o.c1, sk = o.skin == null ? 0x8a7a6a : o.skin;
+  K.loft([[0, hip - .05, 0, .27 * W * S, .2 * S], [0, hip + .3 * S, 0, .34 * W * S, .22 * S], [0, hip + .62 * S, 0, .42 * W * S, .24 * S], [0, hip + .86 * S, 0, .34 * W * S, .21 * S]], 10, { c0, c1, ridge: .05 }, B, 8);
+  const head = new THREE.Group(); head.position.set(0, hip + 1.05 * S, .03); B.add(head);
+  const arms = [], legs = [];
+  for (const s of [1, -1]) { const A = new THREE.Group(); A.position.set(s * .46 * W * S, hip + .8 * S, 0); B.add(A);
+    const sl = o.sleeve == null ? null : o.sleeve;
+    K.loft([[0, 0, 0, .12 * W * S, .12 * W * S], [0, -.36 * S, 0, .1 * W * S, .1 * W * S], [0, -.74 * S, .04, .08 * S, .08 * S]], 8, { c0: sl == null ? c1 : sl, c1: sl == null ? c0 : sl }, A, 6);
+    if (!o.noHand) bmSph(K, A, bmMat(sk), 0, -.8 * S, .05, .09 * S); arms.push(A); }
+  for (const s of [1, -1]) { const L = new THREE.Group(); L.position.set(s * .17 * W * S, hip, 0); B.add(L);
+    K.loft([[0, 0, 0, .15 * W * S, .15 * W * S], [0, -.5 * S, .02, .12 * S, .12 * S], [0, -hip + .08, 0, .09 * S, .1 * S]], 8, { c0: o.pants == null ? c0 : o.pants, c1: o.pants == null ? c1 : o.pants }, L, 6);
+    bmBox(K, L, bmMat(o.boot || 0x1a1612), 0, -hip + .04, .06 * S, .2 * S, .1 * S, .34 * S); legs.push(L); }
+  K.legs.push(arms[0], arms[1], legs[0], legs[1]);
+  return { head, arms, legs, hip, S, W }; }
+// a round head with slit eyes
+function bmHead(K, H, col, r, eyeS) { bmSph(K, H, bmMat(col), 0, 0, 0, r || .22, 1, 1.08, 1); for (const s of [-1, 1]) K.eye(H, s, (r || .22) * .5, (r || .22) * .12, (r || .22) * .85, eyeS || .045); return H; }
+/* boss models, lands 1-4 (owner 18 Dec) */
+// 铁钩码头王: dock boss, right arm a giant iron hook + dragging chain, anchor on the back, rusty bells on a fishing net
+BOSSM['铁钩码头王'] = { k: 1.55, sc: 2.8, biped: true, build() {
+  const K = bstKit({ c0: 0x1c2a3a, c1: 0x3f5a72, acc: 0xb0602a, accE: 0x2a1000, eye: 0xff4020, glow: 0xff6a30, fA: 'rgba(255,120,60,1)', fB: 'rgba(255,200,120,1)', gold: 0x8a5a2a, goldD: 0x5a3a1a });
+  const { B, M } = K, m = bmMan(K, { wd: 1.3, c0: 0x1a2430, c1: 0x35506a, skin: 0xa88a74, boot: 0x120e0a, sleeve: 0x2a3c50 });
+  bmHead(K, m.head, 0xa88a74, .24, .05); bmCyl(K, m.head, bmMat(0x14202c), 0, .2, 0, .25, .27, .09, 10); bmBox(K, m.head, bmMat(0x14202c), 0, .17, .24, .4, .03, .2);
+  const rust = bmMat(0x7a3a1a, { shininess: 10 }), iron = bmMat(0x3a3e44, { shininess: 70 }), A = m.arms[1];
+  bmCyl(K, A, iron, 0, -.58, .05, .14, .17, .62, 8); K.horn([[0, -.9, .05], [0, -1.2, .35], [0, -1.05, .7], [0, -.7, .75], [0, -.52, .55]], .09, .02, iron, A, 7);
+  for (let i = 0; i < 7; i++) bmSph(K, B, iron, .55 + Math.sin(i * .9) * .12, .3 - i * .06, .5 - i * .42, .08, 1, 1, 1.4);
+  const an = new THREE.Group(); an.position.set(0, m.hip + .85, -.34); an.rotation.x = .1; B.add(an);
+  bmBox(K, an, rust, 0, .05, 0, .1, 1.3, .1); bmBox(K, an, rust, 0, .55, 0, .7, .09, .1); K.horn([[-.45, -.55, 0], [-.35, -.78, 0], [0, -.82, 0], [.35, -.78, 0], [.45, -.55, 0]], .05, .05, rust, an, 6);
+  bmCone(K, an, rust, -.46, -.5, 0, .07, .2, 0, .5); bmCone(K, an, rust, .46, -.5, 0, .07, .2, 0, -.5); K.add(new THREE.TorusGeometry(.1, .025, 5, 10), rust, an, 0, .75, 0);
+  const net = bmMat(0x8a8a6a, { transparent: true, opacity: .7 }); K.add(new THREE.TorusGeometry(.43, .03, 4, 14), net, B, 0, m.hip + .2, 0).rotation.x = Math.PI / 2;
+  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; bmCyl(K, B, net, Math.sin(a) * .43, m.hip - .1, Math.cos(a) * .43, .012, .012, .55, 4); bmSph(K, B, M.gold, Math.sin(a) * .43, m.hip - .4, Math.cos(a) * .43, .045); }
+  K.glowDot(m.head, -.1, .03, .2, .6, 0xff4020);
+  return K.finish(m.head); } };
+// 集装箱巨兽: a shipping-container beast: crane-arm legs, container on its back (cracked, red light inside), container-door face, anchor chain tail
+BOSSM['集装箱巨兽'] = { k: 1.5, sc: 3.3, build() {
+  const K = bstKit({ c0: 0x3a2a22, c1: 0x6a4a3a, acc: 0xffa020, accE: 0x402000, eye: 0xff3020, glow: 0xff5a30, fA: 'rgba(255,90,40,1)', fB: 'rgba(255,210,120,1)', gold: 0xd9a21a, goldD: 0x8a6410 });
+  const { B, M } = K, red = bmMat(0x8a3322, { shininess: 15 }), dk = bmMat(0x2a1a14), yel = bmMat(0xd9a21a, { shininess: 50 });
+  K.loft([[0, 1.3, -.9, .5, .5], [0, 1.3, -.3, .7, .55], [0, 1.3, .5, .7, .55], [0, 1.3, 1.0, .55, .45]], 8, { c0: 0x2a1c16, c1: 0x5a3a2c }, B, 8);
+  const box = bmBox(K, B, red, 0, 2.25, -.1, 1.5, 1.2, 3.0); K.edges(box, 15);
+  for (let i = -3; i <= 3; i++) bmBox(K, B, dk, i * .21, 2.25, -.1, .04, 1.22, 3.02).scale.z = 1; for (let i = 0; i < 7; i++) bmBox(K, B, dk, 0, 2.25, -1.45 + i * .45, 1.52, .04, .05);
+  // crack with red light
+  bmBox(K, B, bmGlow(0xff5a2a), .1, 2.55, -.1, .26, .08, 2.4).rotation.z = .12; bmBox(K, B, bmGlow(0xffd27a), .1, 2.55, -.1, .1, .1, 2.2).rotation.z = .12; K.glowDot(B, 0, 2.7, -.1, 2.8, 0xff5a2a).material.opacity = .45;
+  for (const z of [-1.1, .4]) bmBox(K, B, yel, 0, 2.9, z, 1.4, .08, .12); bmBox(K, B, dk, .78, 2.25, -.1, .04, 1.2, 2.5);
+  // door face
+  const H = new THREE.Group(); H.position.set(0, 1.55, 1.25); B.add(H); bmBox(K, H, bmMat(0x7a2e1e), -.2, 0, 0, .46, .9, .08); bmBox(K, H, bmMat(0x6a2818), .22, 0, 0, .46, .9, .08).rotation.y = -.35;
+  bmBox(K, H, dk, 0, -.3, .03, .9, .14, .06); for (let i = 0; i < 6; i++) bmBox(K, H, bmMat(0x9a9a8a), -.36 + i * .14, -.3, .09, .06, .12, .06); for (const s of [-1, 1]) { bmBox(K, H, bmGlow(0xff3020), s * .2, .15, .06, .22, .07, .05).rotation.z = s * .3; K.glowDot(H, s * .2, .15, .1, .55, 0xff3020); }
+  // crane legs: boxy segments with hinge joints
+  const leg = (x, z, back) => { const L = new THREE.Group(); L.position.set(x, 1.3, z); B.add(L); K.legs.push(L); const s = Math.sign(x);
+    bmBox(K, L, yel, 0, -.45, 0, .26, .95, .26).rotation.z = s * .1; bmSph(K, L, dk, 0, -.95, 0, .2); bmBox(K, L, yel, s * .1, -1.45, back ? -.12 : .12, .22, .95, .22).rotation.x = back ? .2 : -.2;
+    bmBox(K, L, dk, 0, -1.98, back ? -.2 : .2, .5, .1, .62); bmCone(K, L, dk, 0, -1.9, back ? -.55 : .55, .1, .3, back ? -1.6 : 1.6); bmBox(K, L, bmMat(0x886622), s * .14, -.55, 0, .04, .8, .06); return L; };
+  leg(.6, .7, 0); leg(-.6, .7, 0); leg(.6, -.8, 1); leg(-.6, -.8, 1);
+  // anchor chain tail
+  for (let i = 0; i < 8; i++) { const l = K.add(new THREE.TorusGeometry(.1, .03, 4, 8), bmMat(0x66625a), B, 0, 1.1 - i * .06, -1.1 - i * .22); l.rotation.set(i % 2 ? 0 : Math.PI / 2, i % 2 ? Math.PI / 2 : 0, 0); }
+  bmCone(K, B, bmMat(0x66625a), 0, .7, -2.9, .2, .4, Math.PI / 2 + .3, 0, 4);
+  return K.finish(H); } };
+// 林中母巢: giant spider-queen: bloated abdomen of egg sacs, dead branches along the spine, a cluster of glowing fungus eyes, eight bent legs
+BOSSM['林中母巢'] = { k: 1.5, sc: 3.2, build() {
+  const K = bstKit({ c0: 0x1a1410, c1: 0x4a3a2a, acc: 0x7affc0, accE: 0x104a30, eye: 0x9affd0, glow: 0x7affc0, fA: 'rgba(100,255,190,1)', fB: 'rgba(220,255,240,1)', paw: 0x1a1410, gold: 0x7a6a4a, goldD: 0x4a3a2a });
+  const { B, M } = K, wood = bmMat(0x4a3622), egg = bmMat(0xe6e0c8, { emissive: 0x1a2a20 });
+  K.loft([[0, 1.5, .5, .3, .3], [0, 1.55, .9, .42, .42], [0, 1.5, 1.3, .3, .3]], 9, {}, B, 8);
+  K.loft([[0, 1.55, -.1, .5, .55], [0, 1.75, -.7, .85, .95], [0, 1.7, -1.5, .9, 1.0], [0, 1.4, -2.2, .5, .6]], 11, { ridge: .15 }, B, 10);
+  for (let i = 0; i < 16; i++) { const a = i * 2.4, t = i / 15; const e = bmSph(K, B, egg, Math.sin(a) * .8, 1.7 + Math.cos(a * 1.3) * .6, -.9 - t * 1.0, .17 + (i % 3) * .04); K.glowDot(B, e.position.x, e.position.y, e.position.z, .5, 0x7affc0).material.opacity = .35; }
+  for (let i = 0; i < 6; i++) K.horn([[(i - 2.5) * .22, 2.1, -.3 - i * .25], [(i - 2.5) * .3, 2.6, -.4 - i * .25], [(i - 2.5) * .5, 3.0 + (i % 2) * .3, -.3 - i * .25]], .05, .012, wood, B, 5);
+  const H = new THREE.Group(); H.position.set(0, 1.55, 1.35); B.add(H); bmSph(K, H, bmMat(0x2a2018), 0, 0, 0, .34, 1, .9, 1.1);
+  for (let i = 0; i < 7; i++) { const a = (i - 3) * .35, r = i % 2 ? .06 : .1; K.add(new THREE.SphereGeometry(r, 7, 5), M.eye, H, Math.sin(a) * .3, .08 + (i % 2) * .1, .28 + Math.cos(a) * .05); }
+  for (const s of [-1, 1]) { K.horn([[s * .1, -.1, .3], [s * .13, -.34, .42], [s * .06, -.5, .36]], .06, .015, M.fang, H, 5); bmSph(K, H, bmMat(0x39d08a, { emissive: 0x104a30 }), s * .26, .2, .1, .08); }
+  const leg = (x, z, ang, ix) => { const L = new THREE.Group(); L.position.set(x, 1.5, z); L.rotation.y = ang; B.add(L); K.legs.push(L); const s = Math.sign(x) || 1;
+    K.loft([[s * .1, .1, 0, .1, .1], [s * .8, .75, 0, .07, .07], [s * 1.5, .3, 0, .06, .06], [s * 1.9, -.7, 0, .05, .05], [s * 2.05, -1.45, 0, .02, .02]], 6, { c0: 0x14100c, c1: 0x3a2e22 }, L, 12); return L; };
+  leg(.4, .8, .4); leg(-.4, .8, -.4); leg(.5, -.1, .05); leg(-.5, -.1, -.05); leg(.45, .4, .2); leg(-.45, .4, -.2); leg(.5, -.6, -.3); leg(-.5, -.6, .3);
+  K.motes(14, () => [(Math.random() - .5) * 2, 1.2 + Math.random(), -1 - Math.random() * 1.4], [0x7affc0, 0xe0ffe8]);
+  return K.finish(H); } };
+// 枯枝猎手: a deer skeleton: bone ribs round a drifting green soul-fire, branching dead antlers, long twig legs
+BOSSM['枯枝猎手'] = { k: 1.6, sc: 2.9, build() {
+  const K = bstKit({ c0: 0x6a5a42, c1: 0xcfc3a8, acc: 0x8aff7a, accE: 0x1a5a10, eye: 0x9aff6a, glow: 0x8aff6a, fA: 'rgba(120,255,110,1)', fB: 'rgba(230,255,220,1)', paw: 0x2a2218, gold: 0x4a3a26, goldD: 0x2a2014 });
+  const { B, M } = K, bone = bmMat(0xd8cfb8, { shininess: 25 }), wood = bmMat(0x4a3826);
+  K.loft([[0, 1.7, -.9, .1, .1], [0, 1.8, -.2, .26, .3], [0, 1.78, .5, .3, .34]], 7, { c0: 0x3a3024, c1: 0x6a5a44 }, B, 8);
+  for (let i = 0; i < 7; i++) { const z = .7 - i * .22, r = .38 - Math.abs(i - 2) * .03; const rib = K.add(new THREE.TorusGeometry(r, .022, 4, 14, Math.PI * 1.6), bone, B, 0, 1.55, z); rib.rotation.set(0, 0, -Math.PI * .3 + Math.PI * .5); }
+  bmSph(K, B, bmGlow(0x8aff6a), 0, 1.55, .15, .18); K.glowDot(B, 0, 1.55, .15, 1.8, 0x8aff6a).material.opacity = .6; K.flame(B, .6, 1.0, 0, 1.4, .15, 0, -.1, 1.2, .7);
+  K.loft([[0, 1.8, .5, .17, .2], [0, 2.1, .8, .14, .15], [0, 2.45, 1.0, .11, .13]], 7, { c0: 0x5a4a34, c1: 0xb9ad94 }, B, 8);
+  const H = new THREE.Group(); H.position.set(0, 2.55, 1.1); B.add(H); K.loft([[0, 0, -.12, .12, .11], [0, -.02, .1, .1, .1], [0, -.05, .34, .06, .06]], 7, { c0: 0xb9ad94, c1: 0xe6dfcc }, H, 6);
+  for (const s of [-1, 1]) { bmSph(K, H, bmGlow(0x8aff6a), s * .09, .04, .08, .04); K.glowDot(H, s * .09, .04, .1, .35, 0x8aff6a);
+    const A = [[s * .08, .08, -.05], [s * .28, .5, -.15], [s * .5, .95, -.3], [s * .62, 1.45, -.2]]; K.horn(A, .035, .012, wood, H, 5);
+    K.horn([[s * .3, .52, -.15], [s * .08, .8, .0], [s * .04, 1.15, .18]], .025, .008, wood, H, 4); K.horn([[s * .5, .95, -.3], [s * .78, 1.15, -.05], [s * .95, 1.5, .0]], .022, .008, wood, H, 4); K.horn([[s * .58, 1.3, -.25], [s * .4, 1.65, -.1]], .018, .006, wood, H, 4); }
+  K.legs4({ foot: 'hoof', fy: 1.7, hy: 1.7, w: .2, sc: .65, c1: 0x9a8a70 }); K.motes(14, () => [(Math.random() - .5) * .8, 1.3 + Math.random() * .6, .8 - Math.random() * 1.2], [0x8aff6a, 0xe0ffe0]);
+  return K.finish(H); } };
+// 黄沙巨像: a headless giant of stacked rock and sand, a spinning sun seal on the chest, a broken arm pouring sand
+BOSSM['黄沙巨像'] = { k: 1.6, sc: 3.4, biped: true, build() {
+  const K = bstKit({ c0: 0x6a5232, c1: 0xd2b27a, acc: 0xffd24a, accE: 0x6a4a00, eye: 0xffc040, glow: 0xffd24a, fA: 'rgba(255,200,80,1)', fB: 'rgba(255,240,180,1)', gold: 0xd2a23a, goldD: 0x8a6a22 });
+  const { B, M } = K, rk = (c) => bmMat(c, { shininess: 8 }), cols = [0xc2a06a, 0xa88652, 0xd8b87e, 0x8a6a40];
+  bmBox(K, B, rk(0x8a6a40), 0, 1.25, 0, 1.0, .5, .7);
+  for (let i = 0; i < 9; i++) bmRock(K, B, rk(cols[i % 4]), (Math.sin(i * 2.1)) * .35, 1.5 + (i % 4) * .22, Math.cos(i * 1.7) * .15, .38 + (i % 3) * .08, 1.3, .8, .9);
+  for (const s of [-1, 1]) bmRock(K, B, rk(cols[s > 0 ? 0 : 2]), s * .8, 2.2, 0, .5, 1, .8, 1);
+  bmCyl(K, B, rk(0x8a6a40), 0, 2.5, 0, .25, .4, .35, 8);
+  const sun = new THREE.Group(); sun.position.set(0, 1.85, .45); B.add(sun); K.add(new THREE.TorusGeometry(.3, .045, 5, 18), M.gold, sun); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28; bmCone(K, sun, M.gold, Math.sin(a) * .42, Math.cos(a) * .42, 0, .05, .18, 0, -a, 4).rotation.z = -a; }
+  bmSph(K, sun, bmGlow(0xffd24a), 0, 0, 0, .16); K.glowDot(sun, 0, 0, .05, 1.0, 0xffd24a); K.fx.pulse.push((T) => { sun.rotation.z = T * .6; });
+  const arm = (s, broken) => { const A = new THREE.Group(); A.position.set(s * 1.0, 2.1, 0); B.add(A); K.legs.push(A);
+    bmRock(K, A, rk(cols[1]), 0, -.2, 0, .42, 1, 1.3, 1); bmRock(K, A, rk(cols[2]), 0, -.8, .05, .36, 1, 1.4, 1); if (!broken) bmRock(K, A, rk(cols[0]), 0, -1.45, .1, .5, 1, 1, 1);
+    else { for (let i = 0; i < 3; i++) bmCone(K, A, rk(0x8a6a40), (i - 1) * .15, -1.35, .05, .1, .3, Math.PI); } return A; };
+  arm(1, 0); const bA = arm(-1, 1);
+  for (let i = 0; i < 18; i++) { const sp = bmSph(K, bA, bmMat(0xe0c690, { transparent: true, opacity: .8 }), 0, -1.6, .05, .03); sp.userData.o = i; }
+  K.fx.pulse.push((T) => { bA.children.forEach(c => { if (c.userData.o != null) { const t = ((T * .9 + c.userData.o / 18) % 1); c.position.set(Math.sin(c.userData.o) * .06, -1.4 - t * 1.6, .05); c.material.opacity = 1 - t; } }); });
+  const leg = (s) => { const L = new THREE.Group(); L.position.set(s * .38, 1.1, 0); B.add(L); K.legs.push(L); bmRock(K, L, rk(cols[3]), 0, -.3, 0, .42, 1, 1.5, 1); bmRock(K, L, rk(cols[1]), 0, -.85, .05, .36, 1.1, 1.3, 1.2); bmBox(K, L, rk(0x6a5232), 0, -1.08, .1, .62, .2, .8); return L; };
+  leg(1); leg(-1); K.legs.splice(0, 4, K.legs[0], K.legs[1], K.legs[2], K.legs[3]);
+  const H = new THREE.Group(); H.position.set(0, 2.7, 0); B.add(H); K.motes(16, () => [(Math.random() - .5) * 2.2, 1 + Math.random() * 1.6, (Math.random() - .5) * .8], [0xe0c690, 0xffe9b0]);
+  return K.finish(H, [.5, 0]); } };
+// 沙丘潜伏者: giant sand scorpion half buried in the dune, moon-blade tail stinger, claws like curved scimitars, sand streaming off the carapace
+BOSSM['沙丘潜伏者'] = { k: 1.55, sc: 3.0, build() {
+  const K = bstKit({ c0: 0x7a5a30, c1: 0xd9b370, acc: 0xffe27a, accE: 0x6a4a00, eye: 0xff9a30, glow: 0xffd24a, fA: 'rgba(230,200,140,1)', fB: 'rgba(255,240,200,1)', gold: 0xe0c070, goldD: 0x8a6a30 });
+  const { B, M } = K, sh = bmMat(0x8a6a3a, { shininess: 30 }), pl = bmMat(0xc8a060, { shininess: 30 });
+  K.loft([[0, .8, -.9, .55, .35], [0, 1.0, -.2, .8, .5], [0, 1.0, .6, .7, .45], [0, .85, 1.1, .45, .3]], 10, { ridge: .3, flat: .4 }, B, 12);
+  for (let i = 0; i < 5; i++) bmBox(K, B, i % 2 ? sh : pl, 0, 1.38 - Math.abs(i - 2) * .06, -.7 + i * .38, 1.1 - Math.abs(i - 2) * .1, .12, .34);
+  // tail: curved segmented, ending in a crescent stinger
+  const tp = [[0, 1.0, -1.1], [0, 1.4, -1.9], [0, 2.3, -2.2], [0, 3.1, -1.7], [0, 3.35, -.9]]; K.horn(tp, .24, .1, sh, B, 7);
+  for (const p of tp.slice(1)) bmSph(K, B, pl, p[0], p[1], p[2], .17);
+  K.horn([[0, 3.35, -.9], [0, 3.3, -.45], [0, 3.0, -.2], [0, 2.7, -.28]], .12, .015, M.gold, B, 5); K.flame(B, .3, .8, 0, 3.2, -.5, 0, .4, 1.4, .6, 'rgba(255,230,140,1)', 'rgba(255,255,220,1)');
+  // claws: curved scimitars
+  for (const s of [-1, 1]) { const A = new THREE.Group(); A.position.set(s * .75, .9, 1.0); B.add(A); K.legs.push(A);
+    K.horn([[0, 0, 0], [s * .3, 0, .6], [s * .35, 0, 1.1]], .13, .09, sh, A, 6); bmSph(K, A, pl, s * .35, 0, 1.1, .2);
+    K.horn([[s * .2, 0, 1.1], [s * .55, 0, 1.6], [s * .25, 0, 2.0]], .1, .015, M.gold, A, 5); K.horn([[s * .5, 0, 1.0], [s * .75, 0, 1.4], [s * .65, 0, 1.8]], .07, .012, M.fang, A, 5); }
+  for (let i = 0; i < 6; i++) { const s = i % 2 ? 1 : -1; const L = new THREE.Group(); L.position.set(s * .6, .85, -.5 + (i >> 1) * .55); B.add(L); K.legs.push(L); K.horn([[0, 0, 0], [s * .6, .35, 0], [s * 1.1, -.25, 0], [s * 1.3, -.85, 0]], .07, .025, sh, L, 5); }
+  const H = new THREE.Group(); H.position.set(0, .95, 1.35); B.add(H); for (const s of [-1, 1]) { K.glowDot(H, s * .12, .17, .15, .35, 0xff9a30); bmSph(K, H, M.eye, s * .12, .17, .15, .06); K.horn([[s * .1, -.05, .1], [s * .15, -.25, .3], [s * .05, -.3, .35]], .05, .012, M.fang, H, 5); }
+  K.motes(18, () => [(Math.random() - .5) * 2.4, .4 + Math.random() * 1.2, (Math.random() - .5) * 2.6], [0xe0c690, 0xffe9b0]);
+  return K.finish(H); } };
+// 毒雾屠夫: bird-beak plague mask, barrel of green poison gas on the back with leaking pipes, a belt of huge syringes
+BOSSM['毒雾屠夫'] = { k: 1.5, sc: 2.7, biped: true, build() {
+  const K = bstKit({ c0: 0x2a2e22, c1: 0x4a5a38, acc: 0x7aff40, accE: 0x1a5a00, eye: 0xb0ff50, glow: 0x7aff40, fA: 'rgba(120,255,60,1)', fB: 'rgba(220,255,160,1)', gold: 0x9a8a5a, goldD: 0x5a4a2a });
+  const { B, M } = K, m = bmMan(K, { wd: 1.25, c0: 0x2a2a20, c1: 0x4a4a38, skin: 0x7a6a5a, boot: 0x0e0e0a, sleeve: 0x3a3a2c });
+  const lea = bmMat(0x3a2a1c, { shininess: 15 }), glass = bmMat(0xb8ff80, { transparent: true, opacity: .75, emissive: 0x2a6a10 });
+  bmSph(K, m.head, lea, 0, 0, 0, .25, 1, 1.05, 1); K.horn([[0, -.02, .2], [0, -.1, .55], [0, -.34, .8]], .13, .015, lea, m.head, 7); bmCyl(K, m.head, bmMat(0x1a1a14), 0, .22, 0, .24, .27, .1, 9); bmCyl(K, m.head, bmMat(0x1a1a14), 0, .27, 0, .15, .2, .12, 8);
+  for (const s of [-1, 1]) { bmSph(K, m.head, glass, s * .11, .06, .2, .09, 1, 1, .5); K.glowDot(m.head, s * .11, .06, .24, .35, 0xb0ff50); }
+  bmCyl(K, B, bmMat(0x2a3a22, { shininess: 60 }), 0, m.hip + .9, -.55, .32, .32, .95, 10); for (const y of [.55, 1.0, 1.4]) bmCyl(K, B, bmMat(0x6a5a2a), 0, m.hip + y - .1, -.55, .34, .34, .06, 10);
+  bmSph(K, B, bmGlow(0x7aff40), 0, m.hip + 1.45, -.55, .08); for (let i = 0; i < 3; i++) K.horn([[(i - 1) * .2, m.hip + 1.3, -.55], [(i - 1) * .4, m.hip + 1.55, -.3], [(i - 1) * .7, m.hip + 1.2, .1]], .035, .02, bmMat(0x3a3a30), B, 5);
+  K.flame(B, .5, 1.0, 0, m.hip + 1.8, -.55, 0, 0, 1.3, .55); K.flame(B, .4, .8, .5, m.hip + 1.3, -.1, 0, -.3, 1.1, .5);
+  for (let i = 0; i < 4; i++) { const a = (i - 1.5) * .5; const sy = bmCyl(K, B, glass, Math.sin(a) * .42, m.hip + .05, Math.cos(a) * .42, .035, .035, .5, 6); sy.rotation.x = .1; bmCone(K, B, bmMat(0xcfcfcf), Math.sin(a) * .42, m.hip - .3, Math.cos(a) * .42, .02, .22, Math.PI); }
+  K.glowDot(B, 0, m.hip + .5, .2, 2.4, 0x7aff40).material.opacity = .2;
+  K.motes(16, () => [(Math.random() - .5) * 1.6, 1 + Math.random() * 2, (Math.random() - .5) * 1.4], [0x7aff40, 0xd8ffa8]);
+  return K.finish(m.head); } };
+// 沼泽巨口: croc-toad hybrid: a huge mouth with a tongue to the ground, glowing poison warts, mud-crusted back
+BOSSM['沼泽巨口'] = { k: 1.5, sc: 3.1, build() {
+  const K = bstKit({ c0: 0x2a3a1c, c1: 0x6a7a3a, acc: 0xc8ff40, accE: 0x4a6a00, eye: 0xffe040, glow: 0xc8ff40, fA: 'rgba(180,255,60,1)', fB: 'rgba(240,255,170,1)', gold: 0x7a8a4a, goldD: 0x4a5a2a });
+  const { B, M } = K, skin = bmMat(0x4a5a2a), wart = bmMat(0xc8ff40, { emissive: 0x4a6a00 }), tg = bmMat(0xc04060, { shininess: 70 });
+  K.loft([[0, .9, -1.4, .3, .3], [0, 1.05, -.8, .8, .6], [0, 1.1, .0, .95, .75], [0, 1.0, .9, .8, .6], [0, .85, 1.5, .6, .45]], 11, { ridge: .12, flat: .4 }, B, 14);
+  for (let i = 0; i < 20; i++) { const a = i * 2.39; const w = bmSph(K, B, i % 3 ? skin : wart, Math.sin(a) * .7, 1.5 + Math.cos(a * 1.7) * .1, -1.0 + (i / 19) * 2.4, .1 + (i % 4) * .03); if (i % 3 == 0) K.glowDot(B, w.position.x, w.position.y, w.position.z, .5, 0xc8ff40).material.opacity = .5; }
+  const H = new THREE.Group(); H.position.set(0, 1.0, 1.55); B.add(H); K.loft([[0, .05, -.25, .5, .3], [0, .08, .2, .58, .22], [0, .05, .75, .45, .17]], 10, { c0: 0x3a4a20, c1: 0x6a7a3a, flat: .5 }, H, 8);
+  const jaw = new THREE.Group(); jaw.position.set(0, -.12, -.1); jaw.rotation.x = .55; H.add(jaw); K.loft([[0, -.05, 0, .46, .12], [0, -.08, .5, .42, .1], [0, -.05, .95, .3, .08]], 10, { c0: 0x2a3a18, c1: 0x5a6a30, flat: .6 }, jaw, 8); K.add(new THREE.PlaneGeometry(.8, .9), bmMat(0x8a2030, { side: THREE.DoubleSide }), jaw, 0, .02, .45).rotation.x = -Math.PI / 2;
+  K.horn([[0, 0, .1], [0, -.5, .5], [0, -1.1, 1.0], [0, -1.55, 1.2]], .12, .05, tg, jaw, 7);
+  for (let i = 0; i < 8; i++) { const x = (i - 3.5) * .11; bmCone(K, H, M.fang, x * 1.6, -.1, .8 - Math.abs(x) * .3, .035, .22, Math.PI); bmCone(K, jaw, M.fang, x * 1.6, .1, .9 - Math.abs(x) * .3, .035, .22, 0); }
+  for (const s of [-1, 1]) { bmSph(K, H, skin, s * .32, .32, .05, .14); bmSph(K, H, M.eye, s * .32, .36, .1, .08, 1, 1, .6); K.glowDot(H, s * .32, .36, .14, .4, 0xffe040); }
+  K.legs4({ foot: 'claw', sc: 1.2, fy: .9, hy: .9, fz: .9, hz: -.9, w: .32 }); K.motes(16, () => [(Math.random() - .5) * 2, .3 + Math.random(), (Math.random() - .5) * 3], [0xc8ff40, 0xe8ffb0]);
+  return K.finish(H, [.8, .3]); } };
+// 冰窟女王: crowned ice queen: crystal gown flaring into an ice skirt, tall spiked crown, a scepter, floating ice shards
+BOSSM['冰窟女王'] = { k: 1.55, sc: 2.7, biped: true, build() {
+  const K = bstKit({ c0: 0x6aa8d8, c1: 0xeaf6ff, acc: 0xaee6ff, accE: 0x1e5a86, eye: 0x80e0ff, glow: 0xaee6ff, fA: 'rgba(150,215,255,1)', fB: 'rgba(255,255,255,1)', gold: 0xc8e0f0, goldD: 0x8ab0cc });
+  const { B, M } = K, ice = bmMat(0xbfe6ff, { transparent: true, opacity: .85, shininess: 120, emissive: 0x0a3a5a });
+  K.loft([[0, 2.5, 0, .1, .1], [0, 1.8, 0, .22, .18], [0, 1.2, 0, .5, .4], [0, .6, 0, .9, .8], [0, .05, 0, 1.15, 1.05]], 12, { c0: 0x4a88b8, c1: 0xeaf6ff, ridge: .25 }, B, 12);
+  for (let i = 0; i < 14; i++) { const a = i / 14 * 6.28; K.crystal(B, Math.sin(a) * 1.0, .35 + (i % 3) * .1, Math.cos(a) * 0.95, .1, .5 + (i % 3) * .2, Math.cos(a) * .3, -Math.sin(a) * .3); }
+  K.loft([[0, 1.75, 0, .27, .2], [0, 2.1, 0, .2, .17], [0, 2.4, 0, .12, .12]], 9, { c0: 0xeaf6ff, c1: 0xbfe0f8 }, B, 8);
+  for (const s of [-1, 1]) { const A = new THREE.Group(); A.position.set(s * .35, 2.3, 0); B.add(A); K.legs.push(A); K.loft([[0, 0, 0, .1, .1], [s * .2, -.5, .1, .08, .08], [s * .3, -1.0, .35, .06, .06]], 7, { c0: 0xbfe0f8, c1: 0xeaf6ff }, A, 6);
+    for (let i = 0; i < 3; i++) K.crystal(A, 0, .05 + i * .03, 0, .1, .35, 0, s * (.5 + i * .5), K.M.acc); if (s > 0) { K.horn([[s * .3, -1.0, .35], [s * .3, -.6, .5], [s * .3, .8, .5]], .035, .03, M.gold, A, 6); K.crystal(A, s * .3, .95, .5, .16, .5, 0, 0); K.glowDot(A, s * .3, .95, .5, 1.1, 0x80e0ff); } }
+  K.legs.push(new THREE.Group(), new THREE.Group());
+  const H = new THREE.Group(); H.position.set(0, 2.62, 0); B.add(H); bmSph(K, H, bmMat(0xe8dcd8), 0, 0, 0, .21, 1, 1.1, 1); for (const s of [-1, 1]) K.eye(H, s, .09, .03, .18, .04);
+  bmCyl(K, H, M.gold, 0, .18, 0, .22, .22, .08, 9); for (let i = 0; i < 7; i++) { const a = (i / 7 - .5) * 2.6; K.crystal(H, Math.sin(a) * .2, .5 + (1 - Math.abs(a) / 1.3) * .22, Math.cos(a) * .2 * .4 - .02, .05, .4 + (1 - Math.abs(a) / 1.3) * .35, 0, -a * .4); }
+  K.loft([[0, 2.6, -.2, .22, .12], [0, 1.9, -.5, .32, .1], [0, .9, -.6, .45, .08]], 8, { c0: 0xbfe0f8, c1: 0xeaf6ff, flat: .8 }, B, 8);
+  for (let i = 0; i < 5; i++) { const a = i / 5 * 6.28; const c = K.crystal(B, Math.sin(a) * 1.3, 2.0 + (i % 2) * .5, Math.cos(a) * 1.3, .1, .4, a, 0); K.fx.pulse.push(T => { c.position.y = 2.0 + (i % 2) * .5 + Math.sin(T * 1.4 + i) * .15; }); }
+  K.motes(18, () => [(Math.random() - .5) * 2.4, Math.random() * 2.6, (Math.random() - .5) * 2.4], [0xffffff, 0xaee6ff]);
+  return K.finish(H, [.4, .1]); } };
+/* boss models, lands 6-10 (owner 18 Dec) */
+// 废城屠夫: welder-mask butcher: a chainsaw in one fist, hydraulic claw on the other, generator on the back, apron of scrap
+BOSSM['废城屠夫'] = { k: 1.55, sc: 2.8, biped: true, build() {
+  const K = bstKit({ c0: 0x3a2e28, c1: 0x6a5a4a, acc: 0xffa030, accE: 0x4a2a00, eye: 0xffb040, glow: 0xffa030, fA: 'rgba(255,170,60,1)', fB: 'rgba(255,230,160,1)', gold: 0x8a7a5a, goldD: 0x5a4a30 });
+  const { B, M } = K, m = bmMan(K, { wd: 1.4, c0: 0x4a3a2a, c1: 0x7a5a3a, skin: 0x8a6a5a, boot: 0x14100c, sleeve: 0x5a4636 });
+  const iron = bmMat(0x55585c, { shininess: 80 }), rust = bmMat(0x8a4a22), orange = bmMat(0xd07a22);
+  bmSph(K, m.head, bmMat(0x2a2a2e, { shininess: 90 }), 0, .02, 0, .27, 1, 1.05, 1); bmBox(K, m.head, bmGlow(0x66dd88), 0, .05, .24, .32, .07, .04); K.glowDot(m.head, 0, .05, .3, .5, 0x66dd88).material.opacity = .6;
+  bmBox(K, B, rust, 0, m.hip + .5, .42, 1.0, .75, .06); for (let i = 0; i < 5; i++) bmBox(K, B, iron, (i - 2) * .2, m.hip + .22, .46, .12, .3, .03).rotation.z = (i - 2) * .1;
+  bmBox(K, B, orange, 0, m.hip + .85, -.5, .85, .8, .55); bmCyl(K, B, iron, .2, m.hip + 1.5, -.5, .06, .06, .4, 6); bmBox(K, B, bmGlow(0xffa030), 0, m.hip + .85, -.23, .5, .12, .02);
+  const R = m.arms[0]; bmBox(K, R, iron, 0, -.9, .25, .16, .22, .9); for (let i = 0; i < 9; i++) bmBox(K, R, bmMat(0xcfcfcf), 0, -.82 + (i % 2) * .1, .05 + i * .1, .02, .06, .07); K.flame(R, .3, .5, 0, -.85, 1.2, 0, 0, 1.4, .5);
+  const L = m.arms[1]; bmBox(K, L, iron, 0, -.85, .1, .18, .2, .3); K.horn([[.1, -.85, .25], [.14, -.85, .65], [.04, -.85, .9]], .06, .02, iron, L, 5); K.horn([[-.1, -.85, .25], [-.14, -.85, .65], [-.04, -.85, .9]], .06, .02, iron, L, 5); bmCyl(K, L, bmMat(0x886622), 0, -.5, .08, .06, .06, .5, 6);
+  K.motes(10, () => [(Math.random() - .5) * 1.4, 1 + Math.random() * 2, (Math.random() - .5)], [0xffa030, 0xffe0a0]);
+  return K.finish(m.head); } };
+// 锈铁女王: built from pipes and cables, a crown of loudspeaker horns, an old radio in the chest
+BOSSM['锈铁女王'] = { k: 1.6, sc: 2.9, biped: true, build() {
+  const K = bstKit({ c0: 0x5a3a2a, c1: 0x9a6a3a, acc: 0xffd27a, accE: 0x4a3a00, eye: 0xff6a3a, glow: 0xffa060, fA: 'rgba(255,150,70,1)', fB: 'rgba(255,230,170,1)', gold: 0xb08a4a, goldD: 0x6a4a22 });
+  const { B, M } = K, m = bmMan(K, { s: 1.15, wd: 1.1, c0: 0x5a3a2a, c1: 0x9a6a3a, skin: 0x7a5a48, boot: 0x2a1a10, sleeve: 0x6a4a30 });
+  const pipe = bmMat(0x7a5a3a, { shininess: 60 }), rust = bmMat(0x8a3a1a), cop = bmMat(0xb06a3a, { shininess: 90 });
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * 6.28; K.horn([[Math.sin(a) * .15, m.hip + .2, Math.cos(a) * .12], [Math.sin(a) * .4, m.hip + .9 * m.S, Math.cos(a) * .3], [Math.sin(a) * .3, m.hip + 1.2 * m.S, Math.cos(a) * .25]], .05, .04, i % 2 ? pipe : cop, B, 6); }
+  const rd = new THREE.Group(); rd.position.set(0, m.hip + .75 * m.S, .36); B.add(rd); bmBox(K, rd, bmMat(0x5a3a22), 0, 0, 0, .46, .32, .14); bmCyl(K, rd, bmMat(0xd8c8a0), -.1, 0, .08, .1, .1, .02, 12).rotation.x = Math.PI / 2; bmBox(K, rd, bmGlow(0xffd27a), .12, .05, .08, .12, .05, .01); bmCyl(K, rd, bmMat(0x888888), .2, .17, 0, .01, .01, .3, 4); K.glowDot(rd, 0, 0, .1, .8, 0xffd27a).material.opacity = .5;
+  K.fx.pulse.push(T => { rd.scale.setScalar(1 + Math.sin(T * 6) * .03); });
+  bmSph(K, m.head, bmMat(0xa8886a), 0, 0, 0, .23, 1, 1.08, 1); for (const s of [-1, 1]) K.eye(m.head, s, .1, .04, .2, .04);
+  for (let i = 0; i < 5; i++) { const a = (i / 4 - .5) * 2.4; const h = bmCone(K, m.head, i % 2 ? cop : pipe, Math.sin(a) * .26, .3 + Math.cos(a) * .12, -.03, .16, .46, Math.cos(a) * 1.0, -Math.sin(a) * 1.0, 8); h.rotation.set(-Math.cos(a) * .3, 0, -Math.sin(a) * .9); }
+  for (const s of [-1, 1]) { const A = m.arms[s > 0 ? 0 : 1]; for (let i = 0; i < 3; i++) K.add(new THREE.TorusGeometry(.14 + i * .01, .03, 5, 10), pipe, A, 0, -.2 - i * .22, 0).rotation.x = Math.PI / 2; K.horn([[0, -.78, .05], [s * .2, -.95, .25], [s * .4, -1.2, .1]], .06, .02, pipe, A, 5); K.horn([[0, -.78, .05], [s * .05, -1.05, .35], [s * .3, -1.4, .25]], .05, .02, cop, A, 5); }
+  K.loft([[0, m.hip + .1, -.1, .5, .3], [0, m.hip - .4, .1, .75, .55], [0, .08, .05, .95, .8]], 10, { c0: 0x5a3a2a, c1: 0x9a6a3a, ridge: .2 }, B, 8);
+  for (let i = 0; i < 6; i++) { const a = i / 6 * 6.28; K.horn([[Math.sin(a) * .5, .5, Math.cos(a) * .4], [Math.sin(a) * .85, .25, Math.cos(a) * .7], [Math.sin(a) * 1.0, .05, Math.cos(a) * .85]], .03, .02, i % 2 ? cop : pipe, B, 5); }
+  K.motes(10, () => [(Math.random() - .5) * 1.6, 1 + Math.random() * 2, (Math.random() - .5) * 1.2], [0xffa060, 0xffe0b0]);
+  return K.finish(m.head); } };
+// 峡谷疾行者: lean iguana-goat of red rock: ribs showing, rock spurs on the spine, a long whip tail trailing red sand
+BOSSM['峡谷疾行者'] = { k: 1.55, sc: 2.8, build() {
+  const K = bstKit({ c0: 0x7a3a2a, c1: 0xd0704a, acc: 0xffb070, accE: 0x4a1a00, eye: 0xffd040, glow: 0xff8040, fA: 'rgba(255,120,60,1)', fB: 'rgba(255,220,160,1)', gold: 0xb05a3a, goldD: 0x6a2a1a });
+  const { B, M } = K, rock = bmMat(0x8a3a2a, { shininess: 15 }), bone = bmMat(0xe8d8c0);
+  K.loft([[0, 1.1, -.9, .2, .22], [0, 1.15, -.4, .34, .4], [0, 1.2, .2, .36, .42], [0, 1.28, .8, .26, .32]], 9, { ridge: .3, flat: .3 }, B, 12);
+  for (let i = 0; i < 6; i++) for (const s of [-1, 1]) { const r = K.add(new THREE.TorusGeometry(.32, .02, 4, 10, Math.PI * .9), bone, B, 0, 1.1, -.5 + i * .22); r.rotation.set(0, Math.PI / 2, s > 0 ? Math.PI * .1 : Math.PI * 1.1); r.position.x = s * .02; }
+  for (let i = 0; i < 9; i++) K.crystal(B, 0, 1.6 + Math.sin(i / 8 * 3) * .1, -.85 + i * .26, .06, .22 + (i % 3) * .12, -.1, 0, rock);
+  K.loft([[0, 1.25, .75, .2, .24], [0, 1.55, 1.1, .15, .17]], 8, {}, B, 6);
+  const H = new THREE.Group(); H.position.set(0, 1.65, 1.35); B.add(H); K.loft([[0, 0, -.12, .14, .13], [0, -.03, .15, .11, .1], [0, -.06, .42, .06, .05]], 8, { c0: 0x8a3a2a, c1: 0xd0704a, ridge: .3 }, H, 6);
+  for (const s of [-1, 1]) { K.eye(H, s, .08, .06, .1, .045); K.horn([[s * .08, .1, -.08], [s * .25, .3, -.2], [s * .42, .6, -.15]], .05, .012, M.gold, H, 5); K.horn([[s * .1, .08, -.1], [s * .2, .16, -.35]], .04, .01, bone, H, 4); }
+  const tl = K.loft([[0, 1.15, -.9, .14, .14], [0, 1.0, -1.8, .1, .1], [0, 1.2, -2.8, .06, .06], [0, 1.0, -3.6, .03, .03]], 6, {}, B, 10); K.fx.pulse.push(T => { tl.rotation.y = Math.sin(T * 2) * .05; });
+  K.flame(B, .6, 2.2, 0, .5, -2.3, 0, Math.PI / 2 + .1, 1.2, .35, 'rgba(255,120,60,1)', 'rgba(255,220,160,1)');
+  K.legs4({ foot: 'claw', sc: 1.1, fy: 1.1, hy: 1.1, fz: .6, hz: -.55, w: .2 }); K.motes(14, () => [(Math.random() - .5) * 1.2, .2 + Math.random() * .8, -Math.random() * 3], [0xff8040, 0xffd0a0]);
+  return K.finish(H, [.5, .3]); } };
+// 赤砂女王: veiled queen in red robes with a gem mask, four sand-snake braids, sand streaming off the robe hem
+BOSSM['赤砂女王'] = { k: 1.55, sc: 2.7, biped: true, build() {
+  const K = bstKit({ c0: 0x8a2a1a, c1: 0xe0603a, acc: 0xffd24a, accE: 0x6a4a00, eye: 0xffe070, glow: 0xff6a3a, fA: 'rgba(255,110,60,1)', fB: 'rgba(255,230,170,1)', gold: 0xe0b04a, goldD: 0x8a6a22 });
+  const { B, M } = K, m = bmMan(K, { s: 1.1, wd: 1.0, c0: 0x8a2a1a, c1: 0xe0603a, skin: 0xb88a6a, boot: 0x3a1a10, sleeve: 0xb03a22 });
+  const sand = bmMat(0xd8b080, { transparent: true, opacity: .8 });
+  K.loft([[0, m.hip + .2, 0, .42, .3], [0, m.hip - .4, 0, .7, .5], [0, .05, 0, 1.0, .85]], 12, { c0: 0x8a2a1a, c1: 0xe0603a, ridge: .3, flat: .3 }, B, 8);
+  K.add(new THREE.TorusGeometry(.95, .04, 4, 24), M.gold, B, 0, .12, 0).rotation.x = Math.PI / 2;
+  bmSph(K, m.head, bmMat(0xb88a6a), 0, 0, 0, .21, 1, 1.1, 1);
+  const mask = K.plate([[-.15, .12], [.15, .12], [.17, -.08], [0, -.2], [-.17, -.08]], .03, M.gold, m.head, 0, .02, .2, 0, 0, 0); for (const s of [-1, 1]) { K.add(new THREE.OctahedronGeometry(.045, 0), bmMat(0xff2a3a, { emissive: 0x6a0010 }), m.head, s * .08, .04, .24); } K.add(new THREE.OctahedronGeometry(.06, 0), bmMat(0x30e0d0, { emissive: 0x106a60 }), m.head, 0, .12, .22);
+  bmBox(K, m.head, bmMat(0xb03a22, { transparent: true, opacity: .8 }), 0, -.1, .2, .3, .24, .02);
+  for (let i = 0; i < 4; i++) { const s = i < 2 ? -1 : 1, o = (i % 2) * .08; const sn = K.horn([[s * (.14 + o), .08, -.1], [s * (.3 + o), -.3, -.2], [s * (.38 + o), -.75, -.1], [s * (.3 + o), -1.2, .05]], .05, .022, bmMat(0xc09a40, { shininess: 80 }), m.head, 6); bmCone(K, m.head, M.fang, s * (.3 + o), -1.25, .08, .03, .1, Math.PI); K.fx.pulse.push(T => { sn.rotation.z = Math.sin(T * 2 + i) * .06; }); }
+  K.plate([[-.3, 0], [.3, 0], [.12, .5], [-.12, .5]], .04, M.gold, m.head, 0, .28, -.02, -.2, 0, 0);
+  for (const s of [-1, 1]) { const A = m.arms[s > 0 ? 0 : 1]; bmBox(K, A, bmMat(0xb03a22, { transparent: true, opacity: .85 }), s * .12, -.55, 0, .02, .9, .5); K.add(new THREE.TorusGeometry(.12, .02, 4, 10), M.gold, A, 0, -.75, 0).rotation.x = Math.PI / 2; }
+  K.motes(22, () => [(Math.random() - .5) * 2, Math.random() * .8, (Math.random() - .5) * 2], [0xd8b080, 0xffe0b0]);
+  return K.finish(m.head); } };
+// 熔炉巨像: a steel-furnace body with an open glowing hearth in the chest, mould-casting arms, chimney on the head
+BOSSM['熔炉巨像'] = { k: 1.6, sc: 3.4, biped: true, build() {
+  const K = bstKit({ c0: 0x2a2a30, c1: 0x5a5a62, acc: 0xff8a30, accE: 0x6a2a00, eye: 0xffa040, glow: 0xff7a20, fA: 'rgba(255,110,30,1)', fB: 'rgba(255,230,140,1)', gold: 0x8a8a92, goldD: 0x4a4a52 });
+  const { B, M } = K, st = bmMat(0x44464e, { shininess: 80 }), dk = bmMat(0x22242a), hot = bmGlow(0xff7a20);
+  bmBox(K, B, st, 0, 2.1, 0, 1.7, 1.7, 1.1); for (let i = 0; i < 4; i++) bmBox(K, B, bmMat(0x6a6a72), 0, 1.5 + i * .45, .57, 1.75, .06, .05);
+  bmBox(K, B, dk, 0, 2.1, .56, 1.0, .9, .1); bmBox(K, B, hot, 0, 2.05, .6, .84, .72, .04); K.glowDot(B, 0, 2.05, .8, 2.4, 0xff7a20).material.opacity = .6; K.flame(B, .7, .9, 0, 1.9, .65, 0, -.2, 1.6, .8);
+  for (const s of [-1, 1]) bmBox(K, B, bmMat(0x6a6a72), s * .5, 2.7, .6, .08, .5, .08);
+  bmCyl(K, B, st, .5, 3.4, -.1, .28, .32, .9, 8); bmCyl(K, B, dk, .5, 3.9, -.1, .3, .26, .15, 8); K.flame(B, .6, 1.2, .5, 4.2, -.1, 0, 0, 1.3, .5, 'rgba(120,120,130,1)', 'rgba(60,60,70,1)');
+  const H = new THREE.Group(); H.position.set(0, 3.2, .05); B.add(H); bmBox(K, H, st, 0, 0, 0, .7, .5, .6); bmBox(K, H, hot, 0, .02, .31, .52, .08, .02); K.glowDot(H, 0, .02, .36, .9, 0xff7a20);
+  const arm = (s) => { const A = new THREE.Group(); A.position.set(s * 1.2, 2.7, 0); B.add(A); K.legs.push(A); bmSph(K, A, dk, 0, 0, 0, .35); bmBox(K, A, st, 0, -.7, 0, .5, 1.0, .5); bmSph(K, A, dk, 0, -1.25, 0, .28);
+    bmBox(K, A, st, 0, -1.8, .1, .9, .8, .9); bmBox(K, A, dk, 0, -2.2, .1, .7, .1, .7); K.add(new THREE.TorusGeometry(.26, .05, 5, 10), hot, A, 0, -2.25, .1).rotation.x = Math.PI / 2; return A; };
+  arm(1); arm(-1);
+  const leg = (s) => { const L = new THREE.Group(); L.position.set(s * .5, 1.3, 0); B.add(L); K.legs.push(L); bmBox(K, L, st, 0, -.55, 0, .55, 1.0, .55); bmBox(K, L, dk, 0, -1.2, .12, .75, .25, .9); return L; };
+  leg(1); leg(-1);
+  K.motes(18, () => [(Math.random() - .5) * 1.6, 2 + Math.random() * 2, .3 + Math.random() * .6], [0xff7a20, 0xffe0a0]);
+  return K.finish(H, [.5, 0]); } };
+// 焦土屠夫: a charred giant with lava cracks, an anvil hammer, a broken drill bit lodged in the shoulder
+BOSSM['焦土屠夫'] = { k: 1.6, sc: 3.0, biped: true, build() {
+  const K = bstKit({ c0: 0x1a1210, c1: 0x3a2a24, acc: 0xff6a20, accE: 0x6a2000, eye: 0xff8a30, glow: 0xff5a10, fA: 'rgba(255,90,20,1)', fB: 'rgba(255,220,120,1)', gold: 0x4a3a30, goldD: 0x2a1e18 });
+  const { B, M } = K, m = bmMan(K, { s: 1.2, wd: 1.6, c0: 0x2a1a14, c1: 0x4a3226, skin: 0x2a1a14, boot: 0x120a08, sleeve: 0x2a1a14, noHand: false });
+  const hot = bmGlow(0xff6a20), iron = bmMat(0x3a3a40, { shininess: 80 });
+  for (let i = 0; i < 12; i++) { const a = i * 1.9; const c = bmBox(K, B, hot, Math.sin(a) * .35, m.hip + .2 + (i % 6) * .16, .24 + Math.abs(Math.cos(a)) * .08, .03, .25, .02); c.rotation.z = Math.sin(a * 2) * .6; }
+  K.glowDot(B, 0, m.hip + .6, .3, 1.6, 0xff6a20).material.opacity = .35;
+  bmSph(K, m.head, bmMat(0x2a1a14), 0, 0, 0, .27, 1, 1.05, 1); for (const s of [-1, 1]) K.eye(m.head, s, .11, .04, .24, .05); bmBox(K, m.head, hot, 0, -.1, .24, .22, .03, .02);
+  for (const s of [-1, 1]) K.horn([[s * .12, .15, 0], [s * .3, .4, -.1], [s * .35, .7, -.2]], .06, .012, bmMat(0x14100e), m.head, 5);
+  const R = m.arms[0]; bmCyl(K, R, bmMat(0x6a4a2a), 0, -1.0, .3, .07, .07, 1.5, 6).rotation.x = 1.2; bmBox(K, R, iron, 0, -1.4, 1.0, .5, .4, .8); bmBox(K, R, iron, 0, -1.2, 1.0, .3, .15, .5); bmBox(K, R, hot, 0, -1.62, 1.0, .46, .03, .76);
+  bmCone(K, B, iron, -.8, m.hip + 1.5, .1, .12, .9, 0, .6, 6); for (let i = 0; i < 4; i++) K.add(new THREE.TorusGeometry(.1 - i * .015, .02, 4, 8), bmMat(0x6a6a72), B, -.8 - i * .06, m.hip + 1.2 + i * .15, .1).rotation.set(Math.PI / 2, 0, .6);
+  K.motes(18, () => [(Math.random() - .5) * 1.8, Math.random() * 3, (Math.random() - .5) * 1.4], [0xff6a20, 0xffd080]);
+  return K.finish(m.head); } };
+// 暗影女王: skirt of translucent black mist, a crown hanging upside-down, shattered mirror pieces across her face
+BOSSM['暗影女王'] = { k: 1.6, sc: 2.8, biped: true, build() {
+  const K = bstKit({ c0: 0x1a1230, c1: 0x4a3a7a, acc: 0xb09aff, accE: 0x2a1a6a, eye: 0xc8b0ff, glow: 0x9a7aff, fA: 'rgba(150,110,255,1)', fB: 'rgba(230,220,255,1)', gold: 0x6a5a9a, goldD: 0x3a2a6a });
+  const { B, M } = K, mist = bmMat(0x14102a, { transparent: true, opacity: .7 }), mir = bmMat(0xcfd8ff, { shininess: 150, emissive: 0x2a2a5a });
+  K.loft([[0, 2.2, 0, .14, .12], [0, 1.6, 0, .26, .2], [0, 1.0, 0, .5, .4], [0, .3, 0, .95, .85]], 12, { c0: 0x14102a, c1: 0x3a2e6a, ridge: .3 }, B, 10).material = mist;
+  for (let i = 0; i < 9; i++) { const a = i / 9 * 6.28; const t = K.flame(B, .7, 1.2, Math.sin(a) * .85, .5, Math.cos(a) * .8, a, 0, 1.0, .45, 'rgba(110,80,220,1)', 'rgba(30,20,70,1)'); }
+  for (const s of [-1, 1]) { const A = new THREE.Group(); A.position.set(s * .3, 2.0, 0); B.add(A); K.legs.push(A); K.loft([[0, 0, 0, .09, .09], [s * .15, -.5, .2, .07, .07], [s * .1, -.95, .5, .05, .05]], 7, { c0: 0x14102a, c1: 0x3a2e6a }, A, 6); for (let i = 0; i < 4; i++) K.horn([[s * .1, -.95, .5], [s * (.2 + i * .05), -1.1, .8 + i * .05], [s * (.25 + i * .06), -1.2, 1.1 + i * .06]], .03, .01, M.fang, A, 4); }
+  K.legs.push(new THREE.Group(), new THREE.Group());
+  const H = new THREE.Group(); H.position.set(0, 2.35, 0); B.add(H); bmSph(K, H, bmMat(0x8a7aa0), 0, 0, 0, .2, 1, 1.1, 1);
+  K.plate([[-.1, .12], [.12, .1], [.14, -.1], [-.02, -.14]], .02, mir, H, .04, -.01, .2, 0, 0, .2); K.plate([[-.12, 0], [.06, .1], [.1, -.12]], .02, mir, H, -.08, .08, .2, 0, 0, -.3); K.eye(H, -1, .09, .03, .2, .04);
+  K.add(new THREE.CylinderGeometry(.2, .26, .02, 8), M.gold, H, 0, .66, 0); for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28; bmCone(K, H, M.gold, Math.sin(a) * .22, .56, Math.cos(a) * .22, .04, .22, Math.PI); } K.glowDot(H, 0, .62, 0, 1.0, 0x9a7aff).material.opacity = .5;
+  for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28; const p = K.plate([[-.1, 0], [.12, .1], [0, .3]], .02, mir, B, Math.sin(a) * 1.1, 1.8 + (i % 2) * .5, Math.cos(a) * 1.1, 0, a, .3); K.fx.pulse.push(T => { p.position.y = 1.8 + (i % 2) * .5 + Math.sin(T * 1.3 + i) * .12; p.rotation.y = a + T * .4; }); }
+  K.motes(18, () => [(Math.random() - .5) * 2.4, Math.random() * 2.4, (Math.random() - .5) * 2.4], [0x9a7aff, 0xe0d8ff]);
+  return K.finish(H, [.4, .1]); } };
+// 虚空巨像: a floating giant eyeball core wrapped in broken stone slabs, void cracks, a ring of orbiting tablets
+BOSSM['虚空巨像'] = { k: 1.6, sc: 3.2, hover: true, build() {
+  const K = bstKit({ c0: 0x1a1a2a, c1: 0x4a4a6a, acc: 0xb08aff, accE: 0x2a0a6a, eye: 0xd8b0ff, glow: 0xb08aff, fA: 'rgba(170,120,255,1)', fB: 'rgba(240,230,255,1)', gold: 0x6a6a8a, goldD: 0x3a3a5a });
+  const { B, M } = K, stone = bmMat(0x3a3a52, { shininess: 25 }), void_ = bmGlow(0x2a0a4a);
+  const core = new THREE.Group(); core.position.y = 2.3; B.add(core); bmSph(K, core, bmMat(0xefe8ff, { shininess: 100 }), 0, 0, 0, .8); bmSph(K, core, bmGlow(0x7a3aff), 0, 0, .66, .38, 1, 1, .4); bmSph(K, core, bmGlow(0x0a0014), 0, 0, .78, .16, 1, 1, .3);
+  for (let i = 0; i < 10; i++) { const a = i / 10 * 6.28; bmBox(K, core, bmMat(0xb03a3a), Math.sin(a) * .5, Math.cos(a) * .5, .56, .015, .3, .015).rotation.z = -a; }
+  K.glowDot(core, 0, 0, .8, 3, 0xa06aff).material.opacity = .5;
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28, r = 1.2 + (i % 3) * .22; const s = bmRock(K, core, stone, Math.sin(a) * r, Math.cos(a * 1.4) * .8, Math.cos(a) * r * .8, .38 + (i % 3) * .1, .6, 1.2, 1); K.fx.pulse.push(T => { s.position.y = Math.cos(a * 1.4) * .8 + Math.sin(T * 1.2 + i) * .12; }); }
+  for (let i = 0; i < 6; i++) { const t = bmBox(K, core, stone, Math.sin(i * 1.05) * 2.0, .2 * Math.sin(i), Math.cos(i * 1.05) * 2.0, .5, .9, .1); t.rotation.y = i * 1.05; K.fx.pulse.push(T => { const a = i * 1.05 + T * .35; t.position.set(Math.sin(a) * 2.0, .2 * Math.sin(i + T), Math.cos(a) * 2.0); t.rotation.y = a; }); bmBox(K, t, bmGlow(0xb08aff), 0, .1, .06, .06, .5, .01); }
+  K.legs.push(new THREE.Group(), new THREE.Group(), new THREE.Group(), new THREE.Group());
+  K.fx.pulse.push(T => { core.rotation.y = Math.sin(T * .5) * .3; core.position.y = 2.3 + Math.sin(T * 1.1) * .15; });
+  K.motes(20, () => [(Math.random() - .5) * 3, 1 + Math.random() * 2.6, (Math.random() - .5) * 3], [0xb08aff, 0xe8d8ff]);
+  return K.finish(core, [.4, 0]); } };
+// 余烬屠夫: an ember-marked giant, ribs aflame, a string of extinguished lanterns over the shoulder, a huge cleaver
+BOSSM['余烬屠夫'] = { k: 1.6, sc: 3.0, biped: true, build() {
+  const K = bstKit({ c0: 0x2a1a16, c1: 0x5a3a2a, acc: 0xff7a30, accE: 0x6a2800, eye: 0xffa040, glow: 0xff6a20, fA: 'rgba(255,100,30,1)', fB: 'rgba(255,230,160,1)', gold: 0x6a5040, goldD: 0x3a2a20 });
+  const { B, M } = K, m = bmMan(K, { s: 1.2, wd: 1.5, c0: 0x3a2a22, c1: 0x6a4a36, skin: 0x4a3226, boot: 0x1a100c, sleeve: 0x4a3226 });
+  const bone = bmMat(0xd8c8b0), hot = bmGlow(0xff7a30), iron = bmMat(0x44444a, { shininess: 90 });
+  for (let i = 0; i < 5; i++) for (const s of [-1, 1]) { const r = K.add(new THREE.TorusGeometry(.34, .03, 4, 10, Math.PI * .8), bone, B, s * .05, m.hip + .35 + i * .13, .1); r.rotation.set(0, Math.PI / 2 * s, Math.PI * .1); }
+  K.glowDot(B, 0, m.hip + .65, .2, 1.4, 0xff7a30).material.opacity = .6; K.flame(B, .5, .7, 0, m.hip + .65, .25, 0, -.1, 1.5, .7);
+  for (let i = 0; i < 14; i++) { const a = i * 1.7; bmBox(K, B, hot, Math.sin(a) * .4, m.hip + .2 + (i % 7) * .14, .26, .02, .18, .02).rotation.z = Math.sin(a) * .8; }
+  bmSph(K, m.head, bmMat(0x4a3226), 0, 0, 0, .27, 1, 1.05, 1); for (const s of [-1, 1]) K.eye(m.head, s, .11, .04, .24, .05); K.glowDot(m.head, 0, .3, 0, .9, 0xff7a30).material.opacity = .4;
+  for (let i = 0; i < 6; i++) { const lan = new THREE.Group(); lan.position.set(-.5 + i * .02, m.hip + 1.4 - i * .22, .3 - i * .12); B.add(lan); bmCyl(K, lan, bmMat(0x6a5a3a), 0, 0, 0, .06, .08, .14, 6); bmSph(K, lan, bmMat(0x2a2220), 0, -.1, 0, .06); K.horn([[0, .07, 0], [-.04, .2, 0]], .008, .008, iron, lan, 3); }
+  const R = m.arms[0]; bmBox(K, R, bmMat(0x4a2a1a), 0, -.9, .25, .1, .2, .5); bmBox(K, R, iron, 0, -1.5, .3, .1, .9, .8); bmBox(K, R, hot, 0, -1.9, .3, .12, .06, .8); for (let i = 0; i < 4; i++) bmCyl(K, R, hot, 0, -1.2 - i * .12, .3 + (i % 2) * .2, .03, .03, .02, 6);
+  K.motes(18, () => [(Math.random() - .5) * 1.8, Math.random() * 3.2, (Math.random() - .5) * 1.4], [0xff7a30, 0xffd8a0]);
+  return K.finish(m.head); } };
+// 灰烬女王: ash-grey feathered wings, bone crown, a ring of burning ash, a fire seed cupped in her right hand, fire under the skirt
+BOSSM['灰烬女王'] = { k: 1.6, sc: 2.9, biped: true, build() {
+  const K = bstKit({ c0: 0x4a4a52, c1: 0xb8b8c0, acc: 0xff8a30, accE: 0x6a2a00, eye: 0xffa040, glow: 0xff7a20, fA: 'rgba(255,110,30,1)', fB: 'rgba(255,230,170,1)', gold: 0xd8cdb8, goldD: 0x8a7a68 });
+  const { B, M } = K, m = bmMan(K, { s: 1.15, wd: 1.0, c0: 0x3a3a42, c1: 0x8a8a94, skin: 0xa09a94, boot: 0x2a2a30, sleeve: 0x5a5a64 });
+  const ash = bmMat(0x8a8a94, { shininess: 30 }), bone = bmMat(0xe8e0d0);
+  K.loft([[0, m.hip + .2, 0, .42, .3], [0, m.hip - .4, 0, .7, .5], [0, .05, 0, .98, .85]], 12, { c0: 0x3a3a42, c1: 0x8a8a94, ridge: .25, flat: .3 }, B, 8); K.flame(B, 1.6, 1.0, 0, .1, 0, 0, 0, 1.3, .7); K.glowDot(B, 0, .15, 0, 2.6, 0xff7a20).material.opacity = .45;
+  bmSph(K, m.head, bmMat(0xb0a8a0), 0, 0, 0, .21, 1, 1.1, 1); for (const s of [-1, 1]) K.eye(m.head, s, .09, .03, .19, .04);
+  for (let i = 0; i < 7; i++) { const a = (i / 6 - .5) * 2.4; bmCone(K, m.head, bone, Math.sin(a) * .2, .22 + Math.cos(a) * .06, Math.cos(a) * .12 - .04, .035, .3 + (1 - Math.abs(a) / 1.2) * .22, 0, -a * .35, 4); }
+  for (const s of [-1, 1]) { const W = new THREE.Group(); W.position.set(s * .3, m.hip + .85, -.22); B.add(W); for (let i = 0; i < 9; i++) { const t = i / 8; K.plate([[0, 0], [s * .1, .45 + t * .4], [s * .3, 1.2 + t * .5], [s * .16, .3]].map(p => [p[0] * (s > 0 ? 1 : 1), p[1]]), .02, i % 2 ? ash : M.goldD, W, 0, .05, -t * .02, 0, 0, s * (-.2 - t * 1.2)); }
+    K.fx.pulse.push(T => { W.rotation.z = s * (.1 + Math.sin(T * 1.2) * .06); }); for (let i = 0; i < 5; i++) K.flame(W, .2, .5, s * (.5 + i * .35), .6 + i * .15, -.05, 0, 0, 1.4, .5); }
+  const ring = K.add(new THREE.TorusGeometry(1.35, .04, 5, 30), hotM(), B, 0, m.hip + 1.1, 0); ring.rotation.x = Math.PI / 2; K.fx.pulse.push(T => { ring.rotation.z = T * .5; });
+  for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28; const e = bmSph(K, B, bmGlow(0xff8a30), Math.sin(a) * 1.35, m.hip + 1.1, Math.cos(a) * 1.35, .05); K.fx.pulse.push(T => { const b = a + T * .5; e.position.set(Math.sin(b) * 1.35, m.hip + 1.1 + Math.sin(T * 3 + i) * .05, Math.cos(b) * 1.35); }); }
+  const R = m.arms[0]; bmSph(K, R, bmGlow(0xff7a20), 0, -.95, .3, .12); K.glowDot(R, 0, -.95, .3, 1.0, 0xff7a20); K.flame(R, .2, .4, 0, -.85, .3, 0, 0, 1.6, .8);
+  K.motes(24, () => [(Math.random() - .5) * 2.4, Math.random() * 3, (Math.random() - .5) * 2.4], [0xff8a30, 0xc8c8d0]);
+  function hotM() { return new THREE.MeshBasicMaterial({ color: 0xff7a20, transparent: true, opacity: .7 }); }
+  return K.finish(m.head); } };
+/* boss models, land 5 寒霜岭 (owner 18 Dec) */
+// 雪原猎手: a scarred old white wolf king (no star pattern — war-torn): ice pauldrons, ice-spike ridge, frost breath, torn ear, cloudy scarred eye
+BOSSM['雪原猎手'] = { k: 1.65, sc: 2.9, build() {
+  const K = bstKit({ c0: 0xaab4c2, c1: 0xffffff, acc: 0xaee6ff, accE: 0x1e5a86, eye: 0xff5a3a, glow: 0xaee6ff, fA: 'rgba(150,215,255,1)', fB: 'rgba(255,255,255,1)', paw: 0x2a2f38, spec: 0xaaccff, gold: 0x9fb4c8, goldD: 0x5e7186 });
+  const { B, M } = K;
+  K.loft([[0, 1.18, -1.05, .2, .2], [0, 1.25, -.8, .38, .42], [0, 1.25, -.45, .42, .46], [0, 1.2, -.1, .38, .4], [0, 1.34, .28, .5, .62], [0, 1.3, .6, .42, .56], [0, 1.44, .84, .3, .38]], 12, { ridge: .22, flat: .2 }, B, 16);
+  K.loft([[0, 1.42, .74, .34, .42], [0, 1.62, .98, .28, .32], [0, 1.78, 1.12, .24, .27]], 9, { ridge: .3 });
+  const H = new THREE.Group(); H.position.set(0, 1.86, 1.2); H.scale.setScalar(1.5); H.rotation.x = .1; B.add(H); bstHeadCanine(K, H, { brow: M.acc });
+  // cloudy scarred left eye + three claw scars + torn ear
+  const scar = new THREE.MeshPhongMaterial({ color: 0x5a1a1a, flatShading: true });
+  K.add(new THREE.BoxGeometry(.012, .26, .02), scar, H, .1, .1, .2).rotation.set(.2, 0, -.5); K.add(new THREE.BoxGeometry(.012, .22, .02), scar, H, .13, .08, .19).rotation.set(.2, 0, -.5); K.add(new THREE.BoxGeometry(.012, .2, .02), scar, H, .07, .12, .21).rotation.set(.2, 0, -.5);
+  K.add(new THREE.SphereGeometry(.052, 8, 6), new THREE.MeshBasicMaterial({ color: 0xcfd8dc }), H, -.14, .07, .2).scale.set(1, .5, .4);
+  // ice pauldrons: clusters of crystals frozen onto both shoulders
+  for (const s of [-1, 1]) { for (let i = 0; i < 6; i++) { const w = .1 + (i % 3) * .035; K.crystal(B, s * (.42 + (i % 2) * .05), 1.7 + (i % 3) * .05, .42 + (i - 2.5) * .11, w * .8, .3 + (i % 3) * .14, (i - 2.5) * .1, s * (.12 + (i % 3) * .1)); }
+    K.plate([[-.3, .08], [.3, .12], [.34, -.1], [0, -.2], [-.3, -.1]], .05, M.gold, B, s * .5, 1.56, .5, 0, s * Math.PI / 2, s * .4); }
+  // ice-spike ridge down the back
+  for (let i = 0; i < 9; i++) { const t = i / 8; K.crystal(B, 0, 1.78 - t * .16, .55 - t * 1.4, .07, .26 + Math.sin(t * Math.PI) * .28, -.25, 0); }
+  // chest ruff of frozen fur blades
+  for (let i = 0; i < 7; i++) { const a = (i / 6 - .5) * 2.4; K.plate([[0, 0], [-.1, .3], [.05, .42], [.1, .08]], .015, i % 2 ? M.gold : M.goldD, B, Math.sin(a) * .34, 1.5 + Math.cos(a) * .08, .95 - Math.abs(a) * .06, -.8, a * .6, 0); }
+  // flank scars
+  for (const s of [-1, 1]) for (let i = 0; i < 3; i++) K.add(new THREE.BoxGeometry(.012, .34, .02), scar, B, s * .43, 1.3 + i * .02, .1 - i * .12).rotation.set(0, 0, s * (.6 + i * .1));
+  K.loft([[0, 1.26, -1.02, .11, .11], [0, 1.1, -1.32, .09, .09], [0, 1.14, -1.62, .06, .06]], 6, {}, B, 8);
+  // frost breath: pale icy flames + ice shards drifting off the muzzle
+  K.flame(H, .5, .9, 0, -.05, .55, 0, -1.45, 1.6, .75, 'rgba(170,225,255,1)', 'rgba(255,255,255,1)'); K.flame(H, .4, .7, .02, -.05, .55, .5, -1.5, 1.4, .6);
+  for (let i = 0; i < 4; i++) K.crystal(H, (i - 1.5) * .05, -.04 + (i % 2) * .03, .72 + i * .1, .025, .12 + i * .02, -1.5 + i * .1, 0);
+  K.legs4({ foot: 'claw', sc: 1.2, greave: M.gold, flame: ['rgba(150,215,255,1)', 'rgba(255,255,255,1)'], fy: 1.2, hy: 1.22 });
+  K.motes(18, () => [(Math.random() - .5) * 1.3, .3 + Math.random() * 1.5, .9 - Math.random() * 2.2], [0xffffff, 0xaee6ff]);
+  return K.finish(H, [.6, .2]); } };
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -48538,4 +48916,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797537362').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797538536').catch(()=>{});</script></body></html>
