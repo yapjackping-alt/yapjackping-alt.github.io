@@ -5902,7 +5902,7 @@ function renderWeapon() {
     b.textContent = on ? (i === 0 ? '正在手持' : '正在备用') : n; b.addEventListener('click', () => { setWeaponSlot(i, id); renderWeapon(); }); acts.appendChild(b); });
   box.appendChild(acts);
   // this weapon's own skins (each weapon keeps its own list)
-  const RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话'], own = k => S.wskOwn.includes(k + ':' + id), keys = Object.keys(WSKINS).filter(q => !WSKINS[q].only || WSKINS[q].only === id).sort((a, b) => WSKINS[b].r - WSKINS[a].r);
+  const RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话', '至尊'], own = k => S.wskOwn.includes(k + ':' + id), keys = Object.keys(WSKINS).filter(q => !WSKINS[q].only || WSKINS[q].only === id).sort((a, b) => WSKINS[b].r - WSKINS[a].r);
   const sh = document.createElement('div'); sh.className = 'wskh'; sh.innerHTML = '<b>' + W.n + ' 的外观</b><span>已拥有 ' + keys.filter(own).length + ' / ' + keys.length + ' · 点已拥有的换上，点没有的可以预览</span>'; box.appendChild(sh);
   const grid = document.createElement('div'); grid.className = 'wgrid wskg';
   [''].concat(keys).forEach(k => { const K = WSKINS[k], ow = !k || own(k), on = (S.wsk[id] || '') === k;
@@ -6216,10 +6216,16 @@ const MAX_CHARS = 12;
 const Acct = { uid: null, col: null, mode: 'local', chars: [], cur: null, ready: false };
 let lastSaved = '', saveChain = Promise.resolve(), saveTimer = 0, worldEntered = false;
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } };
+let lsFailT = 0;
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { const t = Date.now(); if (t - lsFailT > 30000) { lsFailT = t; try { feed('存档写入失败（手机存储空间不足？）请清理空间，并在设置里导出存档备份', '#ff7a6a'); } catch (e2) { } } return false; } };
 const LS_KEY = () => 'ember_chars_v2_' + (Acct.uid || 'guest');
-function localChars() { try { const a = JSON.parse(lsGet(LS_KEY()) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-function localPut(obj) { const a = localChars().filter(c => c.id !== obj.id); a.push(obj); lsSet(LS_KEY(), JSON.stringify(a)); }
+function localChars() { const raw = lsGet(LS_KEY()); if (!raw) return []; try { const a = JSON.parse(raw); return Array.isArray(a) ? a : []; } catch (e) {
+  /* damaged save text: keep a copy before anything can overwrite it */
+  try { if (lsGet(LS_KEY() + '_bad') == null) localStorage.setItem(LS_KEY() + '_bad', raw); } catch (e2) { } return []; } }
+function localPut(obj) { const key = LS_KEY(), raw = lsGet(key); let a = localChars();
+  /* last good text is kept as a backup before each write */
+  try { if (raw && Array.isArray(JSON.parse(raw)) && raw.length > 2) localStorage.setItem(key + '_bak', raw); } catch (e) { }
+  a = a.filter(c => c.id !== obj.id); a.push(obj); lsSet(key, JSON.stringify(a)); }
 function legacyData() { if (lsGet('ember_save_v1_imported')) return null; try { return JSON.parse(lsGet('ember_save_v1') || 'null'); } catch (e) { return null; } }
 
 async function acctInit() {
@@ -8906,7 +8912,7 @@ function skinPreview(key) {
   const K = SKINS[key]; if (!K) return;
   const old = $('skpv'); if (old && old.parentNode) old.parentNode.removeChild(old);
   const m = document.createElement('div'); m.id = 'skpv'; m.className = 'skpv r' + K.r;
-  const RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话'];
+  const RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话', '至尊'];
   m.innerHTML = '<div class="skpvbox pvbox"><button class="skpvx" aria-label="关闭">✕</button><div class="skpvfig"></div><div class="skpvt"><b>' + K.n + '</b><em class="wr r' + K.r + '">' + RN[K.r] + '</em><span>' + K.d + '</span>' +
     (K.stt ? '<span class="sst">神话属性：' + K.stt + '</span>' : '<span class="sst dim">只改外观，不加属性</span>') + '<small>' + (S.skins.includes(key) ? '已拥有 · 在「背包 · 外观衣柜」换上' : '左右拖动可以转动角色') + '</small></div></div>';
   document.body.appendChild(m);
@@ -8983,7 +8989,7 @@ function poolInfo(K) {
 function wskPreview(k, id) {
   const K = WSKINS[k]; if (!K) return; id = WEAP[id] ? id : 'rifle';
   const old = $('skpv'); if (old && old.parentNode) old.parentNode.removeChild(old);
-  const m = document.createElement('div'); m.id = 'skpv'; m.className = 'skpv r' + K.r; const RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话'];
+  const m = document.createElement('div'); m.id = 'skpv'; m.className = 'skpv r' + K.r; const RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话', '至尊'];
   m.innerHTML = '<div class="skpvbox pvbox"><button class="skpvx" aria-label="关闭">✕</button><div class="skpvfig wpvfig"></div><div class="skpvt"><b>' + K.n + ' · ' + WEAP[id].n + '</b><em class="wr r' + K.r + '">' + RN[K.r] + '</em><span>' + K.d + '</span>' +
     '<span class="sst">属性：' + K.stt + '</span><small>' + (S.wskOwn.includes(k + ':' + id) ? '已拥有 · 在背包点这把武器换上' : (K.only ? '只属于' + WEAP[K.only].n + '这把武器' : '抽到时会随机给你的一把武器') + ' · 左右拖动可以转动') + '</small></div></div>';
   document.body.appendChild(m);
@@ -9014,10 +9020,13 @@ window.payPrices = o => { Object.assign(PAY_PRICE, o || {}); try { if ($('mall')
 window.payDone = (id, tok) => { PAYQ.push([id, tok]); payFlush(); };
 window.payPending = () => feed('付款处理中，Google 确认后晶石会自动到账', '#ffc94a');
 window.payFail = (id, msg) => { feed(msg || '付款没有完成', '#ff9b8a'); if (msg && !/取消/.test(msg)) try { banner('付款没有完成', msg, 5); const L = $('mallList'); if (L && L.prepend) { const d = document.createElement('div'); d.className = 'snote'; d.style.cssText = 'color:#ff9b8a;border:1px solid #ff9b8a;border-radius:10px;padding:8px'; d.textContent = msg; L.prepend(d); } } catch (e) { } };   // a big notice, not only the small line
+/* device-wide list of purchase tokens already given (the per-character list alone lets a second character get the same purchase again) */
+function payTokSeen(t) { try { return (JSON.parse(localStorage.getItem('ember_paytok') || '[]')).includes(t); } catch (e) { return false; } }
+function payTokMark(t) { try { const a = JSON.parse(localStorage.getItem('ember_paytok') || '[]'); a.push(t); localStorage.setItem('ember_paytok', JSON.stringify(a.slice(-200))); } catch (e) { } }
 function payFlush() {
   if (!Acct.cur || !PAYQ.length) return;
   while (PAYQ.length) { const [id, tok] = PAYQ.shift(), i = PAY_IDS.indexOf(id);
-    if (i >= 0 && !S.payTok.includes(tok)) { const n = PACKS[i][0]; S.gemFirst = S.gemFirst || []; const f = !S.gemFirst.includes(i); if (f) S.gemFirst.push(i);
+    if (i >= 0 && !S.payTok.includes(tok) && !payTokSeen(tok)) { payTokMark(tok); const n = PACKS[i][0]; S.gemFirst = S.gemFirst || []; const f = !S.gemFirst.includes(i); if (f) S.gemFirst.push(i);
       S.payTok.push(tok); if (S.payTok.length > 60) S.payTok.splice(0, S.payTok.length - 60);
       addGem(n * (f ? 2 : 1), f ? '首充双倍' : '充值'); banner('充值成功', n * (f ? 2 : 1) + ' 晶石已到账', 3); sfx.build(); }
     saveGame(); try { flushSave(); } catch (e) { }
@@ -9236,7 +9245,7 @@ function renderWardrobe(box) {
   // weapon skins now live on each weapon's own page (tap the hand / backup weapon in the bag)
   const ks = Object.keys(SKINS); if (skinSel == null || (skinSel && !SKINS[skinSel])) skinSel = S.skin || '';
   box.appendChild(el2('div', 'wtitle', '<b>外观衣柜</b><span>已拥有 ' + S.skins.length + ' / ' + ks.length + '</span>'));
-  const wrap = el2('div', 'wardrobe'), K = SKINS[skinSel], own = !skinSel || S.skins.includes(skinSel), RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话'];
+  const wrap = el2('div', 'wardrobe'), K = SKINS[skinSel], own = !skinSel || S.skins.includes(skinSel), RN = ['普通', '优秀', '稀有', '史诗', '传说', '神话', '至尊'];
   const pv = el2('div', 'wpv' + (K ? ' r' + K.r : ''), '<div class="wfig">' + icHtml('skin:' + (skinSel || 'none'), 'fig') + '</div><b>' + (K ? K.n : '默认装扮') + '</b>' + (K ? '<em class="wr r' + K.r + '">' + RN[K.r] + '</em>' : '') +
     '<span>' + (K ? K.d : '不穿外观时，身上显示你穿的装备。') + '</span>' + (K && K.stt ? '<span class="sst">神话属性：' + K.stt + '</span>' : K ? '<span class="sst dim">只改外观，不加属性</span>' : ''));
   if (K) { const wb = el2('button', 'go', S.skin === skinSel ? '脱下外观' : own ? '穿上' : '还没有这套外观'); wb.disabled = !own; wb.addEventListener('click', () => wearSkin(skinSel)); pv.appendChild(wb);
@@ -9909,6 +9918,16 @@ function passBooks(box) {
     const b = pel2('button', 'go' + (own || (!gold && cur >= 2) ? ' ghost' : ''), !gold && cur >= 2 ? T2('特级已包含', 'Included in Elite') : own ? T2('已开通', 'Unlocked') : (gold && cur === 1 ? T2('升级 · ', 'Upgrade · ') : T2('开通 · ', 'Unlock · ')) + shown);
     b.disabled = own || (!gold && cur >= 2); b.addEventListener('click', () => passBuy(k)); card.appendChild(b); wrap.appendChild(card); });
   box.appendChild(wrap);
+}
+/* Server-side purchase check (owner 18 Dec: real money). With PAY_VERIFY_URL set, a paid token is sent to the verify
+   service first (Cloud Function in docs/backend): only an 'ok' answer lets payDone give the goods. Empty URL = old behaviour. */
+const PAY_VERIFY_URL = '';
+if (PAY_VERIFY_URL) {
+  window.payDone = (o => function (id, tok) {
+    const bad = m => { try { feed(m || '付款验证没有通过，请稍后重试（不会重复扣款）', '#ff9b8a'); } catch (e) { } };
+    fetch(PAY_VERIFY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, token: tok, pkg: 'com.yapjackping.emberdoom', uid: (typeof Acct !== 'undefined' && Acct.uid) || '' }) })
+      .then(r => r.json()).then(j => { if (j && j.ok && j.id === id) o(id, tok); else bad(j && j.msg); }).catch(() => bad());
+  })(window.payDone);
 }
 /* ============ 装备库: gear from the 装备补给箱 waits here instead of going straight into your bag ============
    Take out the pieces you want; break the rest into 碎片 (one pool shared with the attachment vault, z_bp.js). Fragments buy a 黄金 or 神话 piece for the slot you
@@ -17768,7 +17787,7 @@ const SKIN_PRICE = { 5: 1176, 4: 616, 3: 230 };   // owner 7 Dec: every 晶石 s
 // only outfits made for direct sale go here; gacha outfits stay in the gacha. Add a key to this list to sell a new one.
 const SKIN_DIRECT = ['abyss'];
 const SKIN_SHOP = () => SKIN_DIRECT.filter(k => SKINS[k]);
-const SK_RN = { 5: ['神话', '#ff4d8d'], 4: ['传说', '#ffc94a'], 3: ['史诗', '#c28bff'] };
+const SK_RN = { 6: ['至尊', '#ffe08a'], 5: ['神话', '#ff4d8d'], 4: ['传说', '#ffc94a'], 3: ['史诗', '#c28bff'] };
 let _skArm = '', _skArmT = 0;
 function skinBuy(k, b) { const P = SKINS[k].pr || SKIN_PRICE[SKINS[k].r]; if (S.skins.includes(k)) return;
   if (_skArm !== k || Date.now() - _skArmT > 3000) { _skArm = k; _skArmT = Date.now();   // first tap arms the button, second tap buys
@@ -17785,11 +17804,11 @@ function skinShopRender(box, el2) {
   box.appendChild(el2('div', 'snote intro', skSub === 'o' ? T2('直接用晶石买，不用抽。点格子看详情；买下后在「背包 · 外观衣柜」换上。', 'Buy outright with gems. Tap for details; wear it from Bag · Wardrobe.') : T2('武器皮肤只换这把武器的样子和特效。点格子看详情；买下后在武器页面换上。', 'Weapon skins change how that weapon looks. Tap for details; equip on the Weapons page.')));
   const g = el2('div', 'skgrid');
   if (skSub === 'o') SKIN_SHOP().forEach(k => { const K = SKINS[k], R = SK_RN[K.r], own = S.skins.includes(k), P = K.pr || SKIN_PRICE[K.r];
-    const t = el2('button', 'sktile' + (own ? ' own' : '')); t.style.setProperty('--qc', R[1]);
+    const t = el2('button', 'sktile' + (own ? ' own' : '') + (K.r >= 6 ? ' r6' : '')); t.style.setProperty('--qc', R[1]);
     t.innerHTML = '<em class="sktag">' + (own ? '已拥有' : '限定') + '</em><div class="skpic">' + icHtml('skin:' + k) + '</div><b>' + K.n + '</b><small>' + (own ? '已拥有' : skPrice(P)) + '</small>';
     t.addEventListener('click', () => skinDetail(k)); g.appendChild(t); });
   else WSK_SHOP().forEach(([k, id]) => { const K = WSKINS[k], R = SK_RN[K.r], own = S.wskOwn.includes(k + ':' + id), P = SKIN_PRICE[K.r];
-    const t = el2('button', 'sktile' + (own ? ' own' : '')); t.style.setProperty('--qc', R[1]);
+    const t = el2('button', 'sktile' + (own ? ' own' : '') + (K.r >= 6 ? ' r6' : '')); t.style.setProperty('--qc', R[1]);
     t.innerHTML = '<em class="sktag">' + (own ? '已拥有' : (WEAP[id] ? WEAP[id].n : '武器')) + '</em><div class="skpic">' + icHtml('wsk:' + k + ':' + id) + '</div><b>' + wskName(k, id) + '</b><small>' + (own ? '已拥有' : skPrice(P)) + '</small>';
     t.addEventListener('click', () => wskDetail(k, id)); g.appendChild(t); });
   box.appendChild(g);
@@ -42041,7 +42060,7 @@ function sk10PanH() { if (SK10.panH !== undefined) return SK10.panH; SK10.panH =
     x.fillStyle = '#59c8e8'; x.fillRect(30, 60, 36, 5);
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; SK10.panH = t; } catch (e) { SK10.panH = false; }
   return SK10.panH; }
-SKINS.mechsam = { n: '苍刃·机武者', r: 5, pr: 2400, st: { dmg: .06, crit: .03, hpPct: .08, def: .03, spd: .5 }, stt: '伤害 +6%、暴击率 +3%、生命 +8%、减伤 +3%、奔跑飞行时移动速度 +50%、体力消耗 -50%',
+SKINS.mechsam = { n: '苍刃·机武者', r: 6, pr: 2400, st: { dmg: .06, crit: .03, hpPct: .08, def: .03, spd: .5 }, stt: '伤害 +6%、暴击率 +3%、生命 +8%、减伤 +3%、奔跑飞行时移动速度 +50%、体力消耗 -50%',
   d: '（制作中）武士风格的机甲：背后推进器底座上伸出两排棱角分明的刃翼，红色镶线、青色发光边，翼尾喷着半透明的青色火焰；跑起来火焰拉长，飞行时不扇动，只靠火焰推进，带自己的喷射声。' };
 const SK10_BL = [[.8, 1.0, .085], [1.15, 1.4, .1], [1.5, 1.55, .1], [1.9, 1.25, .095], [2.3, .9, .08], [.5, 1.35, .09, 1], [2.1, 1.4, .09, 1]];   // splay from straight up (rad, ~1.57 = sideways), length, half width
 /* wing pack: hub + five long blade fins per side. add(x,y,z) must return a new Group already parented where the wings go; returns nothing. */
@@ -42350,6 +42369,12 @@ wsCast = (o => function () { const id = S.wp, before = S.wsCd && S.wsCd[id]; con
 
 /* owner 18 Dec 02:32: on sale in 外观直售 at 2400 晶石 (own price `pr`, above the 1176 of other mythics) */
 SKIN_DIRECT.push('mechsam');
+/* 至尊 (r6) frame: a turning gold-white light border + soft glow, different from every other grade (owner 18 Dec) */
+(function () { const st = document.createElement('style'); st.textContent =
+  '@property --r6a{syntax:"<angle>";inherits:false;initial-value:0deg}@keyframes r6spin{to{--r6a:360deg}}' +
+  '.sktile.r6,.wdcell.r6,.wdpv.r6,.skpv.r6,.gbxc.r6{border:2px solid transparent!important;background:linear-gradient(#17120c,#17120c) padding-box,conic-gradient(from var(--r6a),#fff3c4,#ffb938,#fff,#ff7a3c,#ffe08a,#fff3c4) border-box!important;animation:r6spin 3.2s linear infinite;box-shadow:0 0 16px rgba(255,200,90,.6),inset 0 0 14px rgba(255,220,140,.18)!important}' +
+  '.sktile.r6 b,.wdcell.r6 b{color:#ffe08a;text-shadow:0 0 6px rgba(255,190,70,.8)}';
+  document.head.appendChild(st); })();
 /* 武士刀挥砍 2.0: every skin's katana now cycles through five cuts (the old diagonal cut, a rising cut, a level slice, an overhead chop, a thrust).
    Same duration and hit time as the old cut, so damage timing is unchanged. 九霄剑诀 keeps its own nine moves. */
 const KT2 = { idx: 0, t: 0, in: false };
@@ -48509,4 +48534,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797533462').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797533822').catch(()=>{});</script></body></html>
