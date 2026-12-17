@@ -42222,12 +42222,66 @@ function sk10JetTick(dt) { if (typeof AC === 'undefined' || !AC) return; const o
   const want = on ? (mv > .15 ? 1 : .45) : 0; SK10J.th += (want - SK10J.th) * Math.min(1, dt * (want > SK10J.th ? 6 : 3));
   if (SK10J.th > .02) sk10JetInit(); if (!SK10J.n) return; const t = AC.currentTime, k = SK10J.th;
   SK10J.g.gain.setTargetAtTime(k * .2, t, .08); SK10J.f.frequency.setTargetAtTime(700 + k * 1500, t, .1); SK10J.og.gain.setTargetAtTime(k * .12, t, .1); SK10J.o.frequency.setTargetAtTime(55 + k * 40, t, .15);
-  if (on && !SK10J.was) { try { sfxNoise(.5, .26, 1800, { type: 'bandpass', q: .7, f1: 300 }); sfxTone(110, 40, .4, .2, 'sawtooth'); sfxNoise(.12, .18, 5000, { type: 'highpass' }); } catch (e) { } }
+  if (on && !SK10J.was) { try { sk10Takeoff(); } catch (e) { }
+    try { sfxNoise(.5, .26, 1800, { type: 'bandpass', q: .7, f1: 300 }); sfxTone(110, 40, .4, .2, 'sawtooth'); sfxNoise(.12, .18, 5000, { type: 'highpass' }); } catch (e) { } }
   if (!on && SK10J.was) { try { sfxNoise(.35, .12, 3000, { type: 'highpass' }); } catch (e) { } }
   SK10J.was = on ? 1 : 0;
   if (on && typeof WFLY !== 'undefined' && WFLY.on) { SK10J.sp -= dt; if (SK10J.sp <= 0) { SK10J.sp = mv > .15 ? .18 : .3; try { const lvl = WFLY.lvl != null ? WFLY.lvl : WFLY.y - .35; fxRing(player.pos.x, player.pos.z, .4, 2.4, .7, 0xbff6ff, .5, lvl - .06); burst(player.pos.x + rand(-.4, .4), lvl + .05, player.pos.z + rand(-.4, .4), 0xeaf8ff, 3, 2); } catch (e) { } } } }
 petsTick = (o => function (dt) { const r = o(dt); try { sk10JetTick(dt); } catch (e) { } return r; })(petsTick);
 wflapTick = (o => function () { if (!mechOn()) return o(); })(wflapTick);
+
+/* ---- 苍刃 effects (owner 18 Dec): 起飞 / 飞行拖尾 / 攻击 / 击杀 / 技能 / 装备合体. 3-5 work with ANY weapon: bold with the original weapon look, faint when the weapon wears its own skin. Visual only. ---- */
+const SK10C = 0x59e3ff, SK10W = 0xeaf8ff, SK10R = 0xff4a3a;
+const sk10Out = () => S.skin === 'mechsam' && !S.dead && !(typeof fpOn === 'function' && fpOn());
+const sk10K = () => { try { return S.wsk && S.wsk[S.wp] ? .35 : 1; } catch (e) { return 1; } };
+const sk10Fw = () => [Math.sin(player.face), Math.cos(player.face)];
+function sk10Takeoff() { const x = player.pos.x, z = player.pos.z, y = (typeof fxPY === 'function' ? fxPY() : 0);
+  fxRing(x, z, .4, 5.2, .6, SK10W, .75); fxRing(x, z, .3, 3.2, .45, SK10C, .9, y + .04);
+  burst(x, y + .3, z, 0xd8e8f0, 16, 6); burst(x, y + .5, z, SK10C, 10, 5);
+  const F = fxGeo(); for (let i = 0; i < 2; i++) fxPiece(F.box, SK10C, x, y + 1, z, .5, (k, m) => { m.position.y = y + 1 - k * .9; m.scale.set(.5 * (1 + k * 3), 1.6 * (1 - k * .5), .5 * (1 + k * 3)); m.material.opacity = .55 * (1 - k); }); }
+/* one nozzle puff from each shoulder thruster, backwards */
+function sk10Puff(n, sp, len) { const [fx, fz] = sk10Fw(), y = (typeof fxPY === 'function' ? fxPY() : 0) + 2.05;
+  for (const s of [-1, 1]) for (let i = 0; i < n; i++) fxStreak(player.pos.x + fz * s * .45 - fx * .3, y, player.pos.z - fx * s * .45 - fz * .3, -fx * sp + (Math.random() - .5), .6 + Math.random(), -fz * sp + (Math.random() - .5), i % 2 ? SK10C : SK10W, len, .05); }
+shoot = (o => function () { const c0 = S.fireCd, r = o.apply(this, arguments);
+  try { if (sk10Out() && S.fireCd !== c0 && S.fireCd > 0) { const k = sk10K(); sk10Puff(k > .5 ? 2 : 1, 4, .3 + .15 * k); if (k > .5) { const [fx, fz] = sk10Fw(), F = fxGeo(), y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.3;
+    fxPiece(F.ring, SK10C, player.pos.x + fx * .9, y, player.pos.z + fz * .9, .22, (m2, m) => { m.rotation.set(0, player.face, 0); m.scale.setScalar(.7 + m2 * 1.6); m.material.opacity = .85 * (1 - m2); }); } } } catch (e) { }
+  return r; })(shoot);
+swingLand = (o => function () { const r = o.apply(this, arguments);
+  try { if (sk10Out()) { const k = sk10K(), [fx, fz] = sk10Fw(), F = fxGeo(), y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.2; sk10Puff(k > .5 ? 3 : 1, 5, .35);
+    fxPiece(F.arc, SK10C, player.pos.x + fx * .6, y, player.pos.z + fz * .6, .3, (m2, m) => { m.rotation.set(0, player.face, 0); m.scale.setScalar(.8 + m2 * .5); m.material.opacity = (.35 + .55 * k) * (1 - m2); });
+    if (k > .5) fxPiece(F.arc, SK10W, player.pos.x + fx * .7, y + .05, player.pos.z + fz * .7, .22, (m2, m) => { m.rotation.set(0, player.face, 0); m.scale.setScalar(.65 + m2 * .4); m.material.opacity = .8 * (1 - m2); }); } } catch (e) { }
+  return r; })(swingLand);
+killZombie = (o => function (z) { const mine = z && !z.dead && !z.animal && !z.mirror && !z.hitBy && sk10Out(), x = z && z.pos ? z.pos.x : 0, zz = z && z.pos ? z.pos.z : 0, y = z && z.pos ? (z.pos.y || 0) : 0;
+  const r = o.apply(this, arguments);
+  try { if (mine) { const k = sk10K(), F = fxGeo(); fxRing(x, zz, .3, 2 + 3 * k, .5, SK10C, .35 + .6 * k, y + .08);
+    fxPiece(F.oct, SK10W, x, y + 1, zz, .35, (m2, m) => { m.scale.setScalar(2 + m2 * 9 * k); m.material.opacity = .9 * (1 - m2) * k; m.rotation.y = m2 * 3; });
+    burst(x, y + 1, zz, SK10C, k > .5 ? 12 : 4, 5); if (k > .5) fxPiece(F.box, SK10C, x, y, zz, .4, (m2, m) => { m.scale.set(.14 * (1 - m2), 3 * Math.min(1, m2 * 5), .14 * (1 - m2)); m.position.y = y + 1.2 * Math.min(1, m2 * 5); m.material.opacity = 1 - m2; }); } } catch (e) { }
+  return r; })(killZombie);
+/* skill: the whole suit lights up, all thrusters fire, a light blade cuts out in front */
+wsCast = (o => function () { const id = S.wp, before = S.wsCd && S.wsCd[id]; o.apply(this, arguments);
+  try { if (sk10Out() && S.wsCd && S.wsCd[id] !== before) { const k = sk10K(), [fx, fz] = sk10Fw(), F = fxGeo(), px = player.pos.x, pz = player.pos.z, y = (typeof fxPY === 'function' ? fxPY() : 0);
+    sk10Puff(k > .5 ? 6 : 3, 7, .5); fxRing(px, pz, .3, 2.6 + 3 * k, .6, SK10C, .4 + .5 * k, y + .05); fxRing(px, pz, .3, 1.8 + 2 * k, .45, SK10R, .3 + .5 * k, y + .07);
+    fxPiece(F.ring, SK10C, px, y + 1, pz, .5, (m2, m) => { m.rotation.set(-Math.PI / 2, 0, 0); m.position.y = y + .1 + m2 * 2.4; m.scale.setScalar(2.2 - m2 * .8); m.material.opacity = (.35 + .5 * k) * (1 - m2); });
+    const L = 3 + 7 * k; fxPiece(F.box, SK10C, px + fx * (L / 2 + 1), y + 1.2, pz + fz * (L / 2 + 1), .45, (m2, m) => { m.rotation.set(0, player.face, 0); m.scale.set(.1 + .5 * k * (1 - m2), .06 + .5 * k * (1 - m2), L * Math.min(1, m2 * 4)); m.material.opacity = .85 * (1 - m2); });
+    fxPiece(F.box, SK10W, px + fx * (L / 2 + 1), y + 1.2, pz + fz * (L / 2 + 1), .35, (m2, m) => { m.rotation.set(0, player.face, 0); m.scale.set(.03, .03 + .15 * k * (1 - m2), L * Math.min(1, m2 * 5)); m.material.opacity = 1 - m2; });
+    try { sfxNoise(.4, .2 * (.5 + k), 2500, { type: 'bandpass', q: .8, f1: 400 }); sfxTone(180, 700, .3, .12 * (.5 + k), 'sawtooth'); } catch (e) { } } } catch (e) { }
+})(wsCast);
+/* flight trail + equip assemble, ticked from petsTick */
+const SK10T = { t: 0, px: 0, pz: 0, sk: null, a: 0 };
+function sk10Assemble() { const x = player.pos.x, z = player.pos.z, y = (typeof fxPY === 'function' ? fxPY() : 0), F = fxGeo();
+  for (let i = 0; i < 11; i++) { const a = i / 11 * 6.283 + Math.random(), r = 4 + Math.random() * 2, h = .4 + Math.random() * 2.2, w = .18 + Math.random() * .2, c = i % 4 === 0 ? SK10R : i % 3 === 0 ? SK10C : 0xf2f4f8;
+    fxPiece(F.box, c, x + Math.cos(a) * r, y + h + 1.2, z + Math.sin(a) * r, .75, (k, m) => { const e = 1 - Math.pow(1 - k, 3), sx = x + Math.cos(a) * r, sz = z + Math.sin(a) * r, sy = y + h + 1.2; m.position.set(sx + (player.pos.x - sx) * e, sy + (y + 1.2 + (h - 1.2) * .2 - sy) * e, sz + (player.pos.z - sz) * e); m.rotation.set(k * 6, k * 4, 0); m.scale.set(w * (1 - k * .6), w * .55 * (1 - k * .6), w * 1.6 * (1 - k * .6)); m.material.opacity = k > .92 ? 0 : 1; }); }
+  setTimeout(() => { try { const x2 = player.pos.x, z2 = player.pos.z; fxRing(x2, z2, .3, 4, .6, SK10C, .9, y + .06); fxRing(x2, z2, .3, 2.4, .45, SK10W, .8, y + .08); burst(x2, y + 1.3, z2, SK10C, 16, 6); burst(x2, y + 1.3, z2, SK10W, 8, 4);
+    fxPiece(F.oct, SK10W, x2, y + 1.3, z2, .4, (k, m) => { m.scale.setScalar(2 + k * 10); m.material.opacity = .8 * (1 - k); }); sfxTone(90, 300, .35, .2, 'square'); sfxNoise(.3, .2, 4000, { type: 'highpass' }); } catch (e) { } }, 720);
+  try { sfxNoise(.5, .12, 1500, { type: 'bandpass', q: 1, f1: 500 }); for (let i = 0; i < 4; i++) setTimeout(() => { try { sfxTone(300 + i * 90, 120, .06, .1, 'square'); } catch (e) { } }, i * 150); } catch (e) { } }
+function sk10Tick(dt) { if (typeof scene === 'undefined' || !player || S.paused) return;
+  if (SK10T.sk !== null && SK10T.sk !== S.skin && S.skin === 'mechsam') { try { sk10Assemble(); } catch (e) { } } SK10T.sk = S.skin;
+  const dx = player.pos.x - SK10T.px, dz = player.pos.z - SK10T.pz; SK10T.px = player.pos.x; SK10T.pz = player.pos.z;
+  if (!mechOn() || S.dead || !(typeof wFlap === 'function' && wFlap())) return; const sp = Math.hypot(dx, dz) / Math.max(.001, dt); if (sp < 2.5) return;
+  SK10T.t -= dt; if (SK10T.t > 0) return; SK10T.t = .08; const F = fxGeo(), ux = dx / (sp * dt), uz = dz / (sp * dt), y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.75, len = Math.min(5, .6 + sp * .18), ang = Math.atan2(ux, uz);
+  for (const s of [-1, 1]) { const bx = player.pos.x - ux * .5 + uz * s * .9, bz = player.pos.z - uz * .5 - ux * s * .9;
+    fxPiece(F.box, SK10C, bx - ux * len / 2, y, bz - uz * len / 2, .5, (k, m) => { m.rotation.set(0, ang, 0); m.scale.set(.1 * (1 - k), .05 + .07 * (1 - k), len * (1 - k * .4)); m.material.opacity = .55 * (1 - k); }); } }
+petsTick = (o => function (dt) { const r = o(dt); try { sk10Tick(dt); } catch (e) { } return r; })(petsTick);
 /* 武士刀挥砍 2.0: every skin's katana now cycles through five cuts (the old diagonal cut, a rising cut, a level slice, an overhead chop, a thrust).
    Same duration and hit time as the old cut, so damage timing is unchanged. 九霄剑诀 keeps its own nine moves. */
 const KT2 = { idx: 0, t: 0, in: false };
@@ -48387,4 +48441,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797530925').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797531332').catch(()=>{});</script></body></html>
