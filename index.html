@@ -42251,9 +42251,14 @@ const SK10 = { tex: null, pan: null };
 function sk10Tex() { if (SK10.tex !== null) return SK10.tex; SK10.tex = false;
   try { const c = document.createElement('canvas'); c.width = 64; c.height = 128; const x = c.getContext('2d');
     x.clearRect(0, 0, 64, 128);
-    const g = x.createLinearGradient(0, 128, 0, 0); g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(.22, 'rgba(150,240,255,.85)'); g.addColorStop(.65, 'rgba(60,160,255,.38)'); g.addColorStop(1, 'rgba(40,120,255,0)');
-    x.fillStyle = g; x.beginPath(); x.moveTo(32, 0); x.bezierCurveTo(58, 44, 60, 96, 44, 128); x.lineTo(20, 128); x.bezierCurveTo(4, 96, 6, 44, 32, 0); x.fill();
-    x.globalCompositeOperation = 'destination-out'; x.fillStyle = 'rgba(0,0,0,.22)'; for (let i = 0; i < 4; i++) { x.beginPath(); x.moveTo(20 + i * 8, 128); x.quadraticCurveTo(14 + i * 11, 70, 32 + (i - 1.5) * 4, 20 + i * 8); x.lineTo(34 + (i - 1.5) * 4, 20 + i * 8); x.quadraticCurveTo(18 + i * 11, 70, 26 + i * 8, 128); x.fill(); }
+    /* soft flame tongue: no hard edges (a flat-filled shape showed as a white slab when seen face-on) */
+    const im = x.createImageData(64, 128), d = im.data;
+    for (let py = 0; py < 128; py++) { const v = py / 127, hw = .06 + .3 * Math.pow(v, .7) * (1 - .55 * v);
+      for (let px = 0; px < 64; px++) { const u = (px - 31.5) / 32, e = Math.exp(-Math.pow(u / hw, 2) * 1.6);
+        const al = e * (v < .12 ? v / .12 : 1) * (.15 + .85 * v) * .9;
+        const k = (py * 64 + px) * 4, core = Math.min(1, e * v * 1.3);
+        d[k] = 120 + 135 * core; d[k + 1] = 220 + 35 * core; d[k + 2] = 255; d[k + 3] = Math.max(0, Math.min(255, al * 255)); } }
+    x.putImageData(im, 0, 0);
     SK10.tex = new THREE.CanvasTexture(c); } catch (e) { SK10.tex = false; }
   return SK10.tex; }
 function sk10Flame(c, op) { const t = sk10Tex(); try { return new THREE.MeshBasicMaterial({ map: t || null, color: c, transparent: true, opacity: t ? op : op * .5, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }); } catch (e) { return mat(c); } }
@@ -42358,8 +42363,8 @@ SKIN_BUILD.mechsam = function (k) {
     /* arms: elbow joint + piston, white vambrace with red band, knuckle plate */
     both((s, L, a) => { bx(.055, .3, .27, WS, s * .15, -.2, 0, a); bx(.06, .02, .28, CY, s * .15, -.06, 0, a);
       cy(.14, .14, .3, MS, 0, -.38, 0, a, 0, 0, Math.PI / 2); for (const e of [-1, 1]) cy(.095, .095, .018, CY, e * .155, -.38, 0, a, 0, 0, Math.PI / 2, 10);
-      pl([[-.17, 0], [.17, 0], [.14, -.3], [-.14, -.3]], .31, .02, WS, a, 0, -.42, -.155); bx(.36, .04, .34, RD, 0, -.5, 0, a); bx(.37, .014, .35, CY, 0, -.56, 0, a);
-      cy(.03, .03, .3, MS, 0, -.55, .19, a); cy(.018, .018, .28, MS2, 0, -.55, .19, a); bx(.25, .07, .27, MS, 0, -.73, .01, a); });
+      pl([[-.11, 0], [.11, 0], [.075, -.3], [-.075, -.3]], .21, .02, WS, a, 0, -.42, -.105); bx(.25, .04, .24, RD, 0, -.5, 0, a); bx(.26, .014, .25, CY, 0, -.56, 0, a);
+      cy(.03, .03, .3, MS, 0, -.55, .19, a); cy(.018, .018, .28, MS2, 0, -.55, .19, a); bx(.17, .07, .19, MS, 0, -.73, .01, a); });
     /* legs: thigh plate, pointed knee guard, shin plate, calf thruster with a flame, piston, angled boots */
     both((s, L) => { pl([[-.14, 0], [.14, 0], [.12, -.33], [0, -.4], [-.12, -.33]], .05, .015, WS, L, 0, -.06, .15); bx(.03, .3, .22, WS, s * .155, -.22, 0, L);
       pl([[-.15, .1], [.15, .1], [.14, -.06], [0, -.17], [-.14, -.06]], .12, .02, WS, L, 0, -.5, .15); bx(.05, .05, .03, RD, 0, -.55, .29, L, 0, 0, Math.PI / 4); bx(.2, .014, .02, CY, 0, -.44, .275, L);
@@ -42549,7 +42554,7 @@ function sk10Tick(dt) { if (typeof scene === 'undefined' || !player || S.paused)
   if (!mechOn() || S.dead || !(typeof wFlap === 'function' && wFlap())) return; const sp = Math.hypot(dx, dz) / Math.max(.001, dt); if (sp < 2.5) return;
   SK10T.t -= dt; if (SK10T.t > 0) return; SK10T.t = .08; const F = fxGeo(), ux = dx / (sp * dt), uz = dz / (sp * dt), y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.75, len = Math.min(5, .6 + sp * .18), ang = Math.atan2(ux, uz);
   for (const s of [-1, 1]) { const bx = player.pos.x - ux * .5 + uz * s * .9, bz = player.pos.z - uz * .5 - ux * s * .9;
-    fxStreak(bx, y, bz, -ux * 3.2, .05, -uz * 3.2, SK10C, len * .22, .05); fxStreak(bx, y, bz, -ux * 2.2, .02, -uz * 2.2, SK10W, len * .14, .035);
+    for (let q = 0; q < 3; q++) fxSpark(bx - ux * q * .25, y, bz - uz * q * .25, q ? SK10C : SK10W, { sp: 0, vy: 0, life: .35 + q * .1, s: 2.2 - q * .4 });
   } }
 petsTick = (o => function (dt) { const r = o(dt); try { sk10Tick(dt); } catch (e) { } return r; })(petsTick);
 /* 苍刃 · 专属音效 / 伤害数字 / 准星 (穿着机武者外观时) */
@@ -50649,4 +50654,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797597903').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797601596').catch(()=>{});</script></body></html>
