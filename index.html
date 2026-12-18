@@ -43032,6 +43032,70 @@ function cgArc(x, y, z, dx, dz, col, R, span, dur, tilt) { const yaw = Math.atan
   const a = new THREE.Mesh(cgGeo('a1' + R.toFixed(1) + span.toFixed(1), () => cgArcGeo(R * .72, R, -span / 2, span / 2, 20)), cgAdd(col, tx)); g.add(a); const b = new THREE.Mesh(cgGeo('a2' + R.toFixed(1) + span.toFixed(1), () => cgArcGeo(R * .94, R * 1.05, -span / 2, span / 2, 20)), cgAdd(0xeaffff, tx, { opacity: .8 })); g.add(b);
   g.position.set(x, y, z); g.rotation.set(tilt || 0, yaw, 0, 'YXZ');
   x9Run(g, dur, k => { const e = 1 - (1 - k) * (1 - k); g.rotation.y = yaw + (.5 - e) * span * .8; g.scale.setScalar(.7 + .5 * e); const o = .95 * (k < .7 ? 1 : (1 - k) / .3); a.material.opacity = o; b.material.opacity = o * .8; }); return g; }
+/* ============ 苍刃·械 特效 4 (owner 18 Dec: 射出的子弹有个方块，别什么都是方块，放科幻的东西；觉醒变红后光束也要红黑色；火箭筒没有攻击特效，只有技能) ============
+   (1) The game's own tracer is a square-section box: hidden for every cg_ gun shot and replaced by `cgBeam` = painted energy beam (two crossed planes, bright core,
+       dashed energy packets, tapering tail). Normal form: cyan + white core. Awakened (AWK): dark-red halo (normal blending so it really reads black) + red core, red-black.
+   (2) 火箭筒 cg_rocket: sci-fi missile model (white steel body, red band, glowing nose, 4 fins, plasma exhaust), launch back-blast, spark trail, hex shock ring + seal + spikes at the boom;
+       the cube smoke / cube explosion bursts of the base rocket are muted while it flies / explodes. Effects only. */
+const CGB = {};
+function cgTexBeam() { return cgTex('beam', 64, 256, (x, w, h) => {
+  // canvas top = tail (v 1), bottom = head (v 0); across: soft edge -> bright centre
+  const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.55, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,1)'); x.fillStyle = g; x.fillRect(0, 0, w, h);
+  x.globalCompositeOperation = 'destination-in'; const a = x.createLinearGradient(0, 0, w, 0); a.addColorStop(0, 'rgba(0,0,0,0)'); a.addColorStop(.3, 'rgba(0,0,0,.5)'); a.addColorStop(.5, 'rgba(0,0,0,1)'); a.addColorStop(.7, 'rgba(0,0,0,.5)'); a.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = a; x.fillRect(0, 0, w, h);
+  x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(0,0,0,.35)'; for (let i = 0; i < h; i += 22) x.fillRect(w * .3, i, w * .4, 6);
+  x.fillStyle = '#fff'; x.shadowColor = '#fff'; x.shadowBlur = 6; x.fillRect(w / 2 - 2, h * .25, 4, h * .75);
+  x.shadowBlur = 0; x.strokeStyle = 'rgba(255,255,255,.7)'; x.lineWidth = 1.5; for (let i = 0; i < 4; i++) { const y0 = h * (.35 + i * .15); x.beginPath(); x.moveTo(w * .2, y0); x.lineTo(w * .35, y0 + 6); x.moveTo(w * .8, y0); x.lineTo(w * .65, y0 + 6); x.stroke(); } }); }
+function cgBeamGeo() { return cgGeo('beamU', () => { const q = new THREE.PlaneGeometry(1, 1); q.rotateX(-Math.PI / 2); q.translate(0, 0, .5); return q; }); }
+function cgBeamMat(col, op, dark) { return new THREE.MeshBasicMaterial({ color: col, map: cgTexBeam(), transparent: true, opacity: op, blending: dark ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }); }
+// energy beam from (sx,sy,sz) to (ex,ey,ez)
+function cgBeam(sx, sy, sz, ex, ey, ez, aw, dur) {
+  const len = Math.hypot(ex - sx, ey - sy, ez - sz); if (len < .3) return; const g = new THREE.Group(), geo = cgBeamGeo();
+  const add = (col, w, op, dark, rz) => { const m = new THREE.Mesh(geo, cgBeamMat(col, op, dark)); m.scale.set(w, 1, len); m.rotation.z = rz; m.userData.w = w; m.userData.op = op; g.add(m); return m; };
+  if (aw) { add(0x14000a, .5, .8, true, 0); add(0x14000a, .5, .8, true, Math.PI / 2); add(0xff2418, .3, .95, false, 0); add(0xff2418, .3, .95, false, Math.PI / 2); add(0xffc0a8, .11, 1, false, 0); }
+  else { add(0x59e3ff, .32, .9, false, 0); add(0x59e3ff, .32, .9, false, Math.PI / 2); add(0xeaffff, .1, 1, false, 0); }
+  g.position.set(sx, sy, sz); g.lookAt(ex, ey, ez); x9Run(g, dur || .16, k => { const f = 1 - k; g.children.forEach(m => { m.material.opacity = m.userData.op * f * f; m.scale.x = m.userData.w * (1 - .55 * k); }); });
+}
+function cgFlash(x, y, z, col, s, dur) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cgTexGlow(), color: col, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, depthWrite: false })); sp.position.set(x, y, z); x9Run(sp, dur, k => { sp.scale.setScalar(s * (.6 + .8 * k)); sp.material.opacity = .95 * (1 - k) * (1 - k); }); }
+const cgTrDark = () => cgAwk();
+/* ---- guns: swap the square tracer for the beam ---- */
+let cgBeamT = 0;
+mythShot = (orig => function (K, ox, oz, dx, dz, end, hit, fm, pel) { const r = orig.apply(this, arguments);
+  if (!K || !/^cg_/.test(K.key || '')) return r;
+  try { const t = tracePool[(traceI - 1 + tracePool.length) % tracePool.length]; if (t) { t.m.visible = false; t.life = 0; }
+    const now = performance.now(); if (now - cgBeamT < 55) return r; cgBeamT = now;
+    const sx = fm ? fm.x : ox, sz = fm ? fm.z : oz, sy = fm ? fm.y : 1.55 + ((typeof playerY === 'function' && playerY()) || 0), aw = cgTrDark(), e = Math.min(end || 12, 40);
+    cgBeam(sx, sy, sz, sx + dx * e, sy - .1, sz + dz * e, aw, .15); cgFlash(sx, sy, sz, aw ? 0xff3020 : 0x59e3ff, .8, .1); } catch (e2) { } return r; })(mythShot);
+/* ---- rocket ---- */
+const cgRk = () => { try { return cgOn() && S.wp === 'rocket'; } catch (e) { return false; } };
+const cgMute = fn => { const ob = burst; burst = function () { }; try { return fn(); } finally { burst = ob; } };
+rktMesh = (o => function () { const g = o.apply(this, arguments); if (!cgRk()) return g;
+  try { const aw = cgTrDark(), col = aw ? 0xff2a1a : 0x59e3ff; while (g.children.length) g.remove(g.children[0]);
+    const mp = (c, o2) => new THREE.MeshPhongMaterial(Object.assign({ color: c, shininess: 70, specular: 0x99aabb }, o2 || {}));
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(.075, .075, .5, 10), mp(aw ? 0x23262d : 0xe8edf2)); body.rotation.x = Math.PI / 2; g.add(body);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(.082, .082, .07, 10), mp(0xd42a2a, { emissive: 0x4a0808 })); band.rotation.x = Math.PI / 2; band.position.z = .02; g.add(band);
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(.062, .075, .14, 10), mp(0x3b414b)); tail.rotation.x = Math.PI / 2; tail.position.z = -.3; g.add(tail);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(.075, .26, 6), mp(aw ? 0xff4a3a : 0xdfe6ee)); nose.rotation.x = Math.PI / 2; nose.position.z = .38; g.add(nose);
+    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(.05), new THREE.MeshBasicMaterial({ color: col })); tip.position.z = .55; tip.scale.z = 1.6; g.add(tip);
+    const fs = new THREE.Shape(); fs.moveTo(0, 0); fs.lineTo(.17, -.02); fs.lineTo(.04, .17); fs.lineTo(0, .17); fs.closePath(); const fg = new THREE.ExtrudeGeometry(fs, { depth: .014, bevelEnabled: false });
+    for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(fg, mp(0x2c323b)); f.rotation.x = Math.PI / 2; f.position.set(.06, 0, -.42); const h = new THREE.Group(); h.add(f); h.rotation.z = i * Math.PI / 2; g.add(h); }
+    const fl = cgBlade(0, 0, -.18, 0, -1, col, .55, .11); fl.rotation.y = Math.PI; const ex = new THREE.Group(); ex.add(fl);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: cgTexGlow(), color: col, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, depthWrite: false })); gl.scale.set(.5, .5, 1); gl.position.z = -.3; ex.add(gl); g.add(ex);
+    g.scale.setScalar(1.5); g.userData.f = ex; g.userData.cg = aw ? 2 : 1; } catch (e) { } return g; })(rktMesh);
+rktLaunch = (o => function (dx, dz) { if (!cgRk()) return o.apply(this, arguments); const r = cgMute(() => o.apply(this, arguments));
+  try { const aw = cgTrDark(), col = aw ? 0xff3020 : 0x59e3ff, y = 1.5 + ((typeof playerY === 'function' && playerY()) || 0), px = player.pos.x, pz = player.pos.z, gy = (typeof fxPY === 'function' ? fxPY() : 0);
+    cgFlash(px + dx * 1.1, y, pz + dz * 1.1, col, 1.6, .2); cgHexRing(px, pz, gy, 2.2, col, .4); for (let i = 0; i < 3; i++) fxStreak(px - dx * .8, y, pz - dz * .8, -dx * 6 + (Math.random() - .5) * 3, .6, -dz * 6 + (Math.random() - .5) * 3, col, .3, .05);
+    sk10B(px + dx, y, pz + dz, col, 8, 5); } catch (e) { } return r; })(rktLaunch);
+rktTick = (o => function (dt) { const any = RKT.list.some(R => R.m && R.m.userData.cg); if (!any) return o.apply(this, arguments);
+  const r = cgMute(() => o.apply(this, arguments));
+  try { for (const R of RKT.list) { if (!R.m || !R.m.userData.cg) continue; const col = R.m.userData.cg === 2 ? 0xff3020 : 0x59e3ff;
+    if (Math.random() < .8) fxStreak(R.x - R.dx * .3, R.y, R.z - R.dz * .3, -R.dx * 2 + (Math.random() - .5), (Math.random() - .5), -R.dz * 2 + (Math.random() - .5), col, .4, .05);
+    if (Math.random() < .35) fxStreak(R.x - R.dx * .2, R.y, R.z - R.dz * .2, (Math.random() - .5) * 2, .5, (Math.random() - .5) * 2, 0xffffff, .25, .03); } } catch (e) { } return r; })(rktTick);
+rktBoom = (o => function (R, x, z) { if (!(R && R.m && R.m.userData.cg)) return o.apply(this, arguments); const r = cgMute(() => o.apply(this, arguments));
+  try { const aw = R.m.userData.cg === 2, col = aw ? 0xff3020 : 0x59e3ff, c2 = aw ? 0x2a0008 : 0xffffff, rad = (WEAP.rocket.boom || 3.6), gy = (typeof fxPY === 'function' ? fxPY() : 0);
+    cgHexRing(x, z, gy, rad * 1.15, col, .55); cgHexRing(x, z, gy, rad * .65, aw ? 0xff9a80 : 0xeaffff, .4, -2.4); cgSeal(x, z, gy, rad * .95, col, .65);
+    cgFlash(x, gy + 1, z, col, rad * 1.2, .3); cgFlash(x, gy + .8, z, 0xffffff, rad * .5, .16);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; cgSpike(x + Math.cos(a) * rad * .7, z + Math.sin(a) * rad * .7, gy, col, 1.8 + (i % 2) * .8, i * .02); }
+    for (let i = 0; i < 3; i++) sk10B(x, gy + .8, z, i ? col : 0xffffff, 14, 9); } catch (e) { } return r; })(rktBoom);
 /* 至尊 (r6) frame: a turning gold-white light border + soft glow, different from every other grade (owner 18 Dec) */
 (function () { const st = document.createElement('style'); st.textContent =
   '@property --r6a{syntax:"<angle>";inherits:false;initial-value:0deg}@keyframes r6spin{to{--r6a:360deg}}' +
@@ -50231,4 +50295,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797580104').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797583414').catch(()=>{});</script></body></html>
