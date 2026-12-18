@@ -21252,7 +21252,7 @@ petsTick = (o => function (dt) { const r = o(dt); try {
    - the mainland grass (z_gfx.js) and the island lawn (z_terpaint.js tpWindMat): bend toward the wind, stronger in a gust,
    - the water shader (z_water2.js): waves travel along the wind, higher in a gust, a few foam crests when strong,
    - falling leaves (here, 高 quality only): in a gust leaves come off nearby trees, drift with the wind and land on the ground. */
-const WIND = { t: 0, a: .7, s: .3, base: .3, gk: 0, gT: 40, gD: 0, gAge: 0, u: { uWx: { value: .76 }, uWz: { value: .65 }, uWs: { value: .3 } },
+const WIND = { t: 0, a: .7, s: .3, base: .3, gk: 0, gT: 40, gD: 0, gAge: 0, u: { uWx: { value: .76 }, uWz: { value: .65 }, uWs: { value: .3 }, uWo: { value: { x: 0, y: 0 } } },
   L: { mesh: null, n: 70, d: [], acc: 0, tmp: null, ok: true } };
 function windStep(dt) {
   const W = WIND; dt = Math.min(dt || 0, .1); W.t += dt;
@@ -21262,6 +21262,7 @@ function windStep(dt) {
   if (W.gT <= 0 && W.gD <= 0) { W.gD = 10 + Math.random() * 8; W.gAge = 0; W.gT = 50 + Math.random() * 60; }
   if (W.gD > 0) { W.gAge += dt; const k = W.gAge / W.gD; if (k >= 1) { W.gD = 0; W.gk = 0; } else W.gk = Math.sin(k * Math.PI); } else W.gk = 0;
   W.s = Math.max(.08, Math.min(1, W.base + W.gk * .6));
+  W.u.uWo.value.x += Math.cos(W.a) * dt * (2 + 7 * W.s); W.u.uWo.value.y += Math.sin(W.a) * dt * (2 + 7 * W.s);
   W.u.uWx.value = Math.cos(W.a); W.u.uWz.value = Math.sin(W.a); W.u.uWs.value = W.s;
 }
 function windLeavesInit() {
@@ -21420,21 +21421,24 @@ function tpFlowerGeo() {
 function tpWindMat(flower) {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.onBeforeCompile = sh => { sh.uniforms.uT = TPW.u.uT; Object.assign(sh.uniforms, WIND.u); Object.assign(sh.uniforms, GPUSH.u);
-    let v = 'uniform float uT;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec4 uPush[12];\n' + (flower ? 'attribute float aTint;\n' : '') + sh.vertexShader;
+    let v = 'uniform float uT;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec2 uWo;uniform vec4 uPush[12];\n' + (flower ? 'attribute float aTint;\n' : '') + sh.vertexShader;
     if (flower) v = v.replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_INSTANCING_COLOR\nvColor.xyz = color.xyz * mix(vec3(1.), instanceColor.xyz, aTint);\n#endif');
     sh.vertexShader = v.replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
 vec4 gp=instanceMatrix*vec4(0.,0.,0.,1.);
 vec2 wd=vec2(uWx,uWz);
 mat3 im3=mat3(instanceMatrix);vec3 ww=vec3(wd.x,0.,wd.y);vec3 isc=vec3(dot(im3[0],im3[0]),dot(im3[1],im3[1]),dot(im3[2],im3[2]));vec3 lw=vec3(dot(im3[0],ww),dot(im3[1],ww),dot(im3[2],ww))/max(isc,vec3(1e-4));
-float band=sin(dot(gp.xz,wd)*.05-uT*1.25)+.35*sin(dot(gp.xz,vec2(-wd.y,wd.x))*.031-uT*.7);
-float gust=pow(max(0.,band*.75),3.)*(.5+1.3*uWs);
+vec2 qg=gp.xz-uWo;
+float gf=.5+.5*(.5*sin(qg.x*.13+qg.y*.09+uT*.11)+.3*sin(qg.y*.17-qg.x*.07+1.7)+.2*sin(qg.x*.31-qg.y*.23+4.));
+float ul=uWs*(.55+.9*gf);
+float lean=1.-exp(-2.1*ul);
+float sway=sin(uT*(1.7+1.4*ul)+gp.x*.9+gp.z*.7)*ul*.06;
 float hy=position.y*${flower ? '2.2' : '1.0'};
-float bend=(gust*.75+.035*(.5+uWs)*sin(uT*2.1+gp.x*.7+gp.z*.5)+.06*uWs)*hy*hy*${flower ? '.18' : '1.'};
+float bend=(lean*.9+sway)*hy*hy*${flower ? '.18' : '1.'};
 transformed.x+=lw.x*bend;transformed.z+=lw.z*bend;transformed.y-=bend*.35*hy;
 ${gpushGLSL('hy', flower ? .38 : .9)}
 #endif`); };
-  m.customProgramCacheKey = () => flower ? 'tpflw5' : 'tpgrs5'; return m; }
+  m.customProgramCacheKey = () => flower ? 'tpflw6' : 'tpgrs6'; return m; }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); TPW.u.uT.value += dt || 0; return r; })(petsTick);
 function tpMeshes() {
   if (TPAINT.meshes) return TPAINT.meshes; const M = {};
@@ -39118,20 +39122,23 @@ function grsGeo() {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((v, i) => i % 3 === 1 ? 1 : 0), 3)); g.setIndex(I); g.userData.keep = 1; GRS.geo = g;
   const m = GRS.mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   m.onBeforeCompile = sh => { Object.assign(sh.uniforms, GRS.u); Object.assign(sh.uniforms, WIND.u); Object.assign(sh.uniforms, GPUSH.u);
-    sh.vertexShader = 'uniform float uT;uniform vec2 uP;uniform float uR;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec4 uPush[12];\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    sh.vertexShader = 'uniform float uT;uniform vec2 uP;uniform float uR;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec2 uWo;uniform vec4 uPush[12];\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
 vec4 gp=instanceMatrix*vec4(0.,0.,0.,1.);
 float fd=smoothstep(uR,uR-7.,distance(gp.xz,uP));
 transformed*=fd;
 vec2 wd=vec2(uWx,uWz);
 mat3 im3=mat3(instanceMatrix);vec3 ww=vec3(wd.x,0.,wd.y);vec3 isc=vec3(dot(im3[0],im3[0]),dot(im3[1],im3[1]),dot(im3[2],im3[2]));vec3 lw=vec3(dot(im3[0],ww),dot(im3[1],ww),dot(im3[2],ww))/max(isc,vec3(1e-4));
-float band=sin(dot(gp.xz,wd)*.05-uT*1.25)+.35*sin(dot(gp.xz,vec2(-wd.y,wd.x))*.031-uT*.7);
-float gust=pow(max(0.,band*.75),3.)*(.5+1.3*uWs);
-float bend=(gust*.75+.035*(.5+uWs)*sin(uT*2.1+gp.x*.7+gp.z*.5)+.06*uWs)*position.y*position.y;
+vec2 qg=gp.xz-uWo;
+float gf=.5+.5*(.5*sin(qg.x*.13+qg.y*.09+uT*.11)+.3*sin(qg.y*.17-qg.x*.07+1.7)+.2*sin(qg.x*.31-qg.y*.23+4.));
+float ul=uWs*(.55+.9*gf);
+float lean=1.-exp(-2.1*ul);
+float sway=sin(uT*(1.7+1.4*ul)+gp.x*.9+gp.z*.7)*ul*.06;
+float bend=(lean*.9+sway)*position.y*position.y;
 transformed.x+=lw.x*bend;transformed.z+=lw.z*bend;transformed.y-=bend*.35*position.y;
 ${gpushGLSL('position.y')}
 #endif`); };
-  m.customProgramCacheKey = () => 'grs5';
+  m.customProgramCacheKey = () => 'grs6';
 }
 function grsPal(B) {
   if (B.snow) return null;
@@ -50310,4 +50317,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797593372').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797593514').catch(()=>{});</script></body></html>
