@@ -42763,6 +42763,61 @@ mythShot = (orig => function (K, ox, oz, dx, dz, end, hit, fm, pel) { const r = 
     if (S.skin === 'mechsam') { const px = -dz * .05, pz = dx * .05; mythBeam(sx + px, sy, sz + pz, ex + px, ey, ez + pz, CGR, .035, .12); }
     if (hit) fxRing(ex, ez, .2, 1.1, .35, CGC, .8, ey - 1.3); } catch (e) { }
   return r; })(mythShot);
+/* ============ 苍刃·械 神马级 2 (owner 18 Dec: 皮肤继续做好，让模型对得上神话) ============
+   The first pass (z_sk11) was clean but plain. Every cg_ builder now gets the mythic layer the other top skins have (owner's 幻影狩蝎 feel):
+   - a ring of 6 floating faceted crystal blades (cyan gem body, white edge lines, red core strip) turning slowly round the weapon, bobbing on their own phase
+   - 4 fixed tall crystal fins breaking the outline (up / down, swept back)
+   - a glowing red core with a turning cyan ring at the centre of the ring
+   - see-through cyan energy flames (crossed additive planes, canvas flame texture) streaming back from the rear / tail, longer and livelier in motion
+   Animated by a tiny always-visible host mesh's onBeforeRender (same trick as w3Tick). Models only, no damage. */
+const CGP = { t: 0 };
+function cgPrem(g, id, reach) {
+  try {
+    const melee = ['axe', 'pick', 'blade', 'spear', 'trident', 'hammer', 'disc'].includes(id), long = ['spear', 'trident', 'blade'].includes(id), disc = id === 'disc';
+    const bb = new THREE.Box3().setFromObject(g), ctr = new THREE.Vector3(), sz = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(sz);
+    if (!isFinite(sz.x) || sz.z <= 0) return;
+    const gem = () => new THREE.MeshPhongMaterial({ color: 0x59e3ff, emissive: 0x1aa6d8, emissiveIntensity: .8, shininess: 90, flatShading: true, transparent: true, opacity: .9 });
+    const white = new THREE.MeshBasicMaterial({ color: 0xdffaff });
+    const R = Math.max(.1, Math.min(.32, sz.y * .55 + .06)), L = Math.max(.1, Math.min(.36, sz.z * .2)), N = disc ? 8 : 6, sh = [];
+    const cz = long ? ctr.z + sz.z * .18 : ctr.z;
+    // the ring of floating crystal blades, each in its own pivot
+    for (let i = 0; i < N; i++) {
+      const piv = new THREE.Group(), blade = new THREE.Group(); piv.add(blade); g.add(piv);
+      const k = .75 + (i % 3) * .22, l = L * k;
+      const m = wm2Shape([[0, 0], [l * .3, l * .16], [l, 0], [l * .3, -l * .16]], .02, gem(), blade, 0, .006);
+      const ed = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0xffffff })); m.add(ed);
+      const core = _bx(.004, .006, l * .7, sk4E(0xff4a3a, 1), 0, 0, l * .45, blade);
+      blade.rotation.y = 0; sh.push({ piv, blade, ph: i / N * Math.PI * 2, bob: Math.random() * 6, l, k });
+    }
+    // fixed outline-breaking fins
+    const fm = sk4M(0xeef0f4, 0x14161a, 70);
+    const fins = disc ? [] : [[.0, ctr.y + sz.y * .5, cz - sz.z * .15, .0, 1], [.0, ctr.y + sz.y * .5, cz + sz.z * .12, .0, 1], [.0, ctr.y - sz.y * .5, cz - sz.z * .05, Math.PI, 1], [.0, ctr.y - sz.y * .5, cz + sz.z * .2, Math.PI, .8]];
+    fins.forEach(f => { const fl = Math.max(.08, Math.min(.2, sz.z * .1)) * f[4];
+      const p = wm2Shape([[0, 0], [-fl * .5, fl * .25], [-fl * 1.3, 0], [-fl * .5, -fl * .1]], .016, fm, g, 0, .004); p.position.set(f[0], f[1], f[2]); p.rotation.z = f[3] === 0 ? 0 : Math.PI; p.rotation.x = 0;
+      const e = _bx(.005, .005, fl * .9, cgL(.9), 0, f[1] + (f[3] === 0 ? 1 : -1) * fl * .12, f[2] - fl * .5, g); });
+    // red core + turning cyan ring
+    const coreG = new THREE.Group(); coreG.position.set(0, ctr.y, cz); g.add(coreG);
+    const oc = new THREE.Mesh(new THREE.OctahedronGeometry(Math.max(.02, R * .16)), sk4E(0xff4a3a, 1)); coreG.add(oc);
+    const tr = new THREE.Mesh(new THREE.TorusGeometry(R * .34, R * .018, 3, 24), sk4G(0x59e3ff, .8)); coreG.add(tr);
+    // energy flames streaming back
+    const flames = [];
+    if (!disc) { const tex = (typeof sk10Tex === 'function') ? sk10Tex() : null;
+      const zb = bb.min.z - .005;
+      for (let a = 0; a < 3; a++) { const grp = new THREE.Group(); grp.position.set(0, ctr.y, zb); grp.rotation.z = a * Math.PI / 3; g.add(grp);
+        const len = Math.max(.3, Math.min(.7, sz.z * .55 + .15)) * (a === 0 ? 1 : .82), wd = Math.max(.07, Math.min(.16, sz.y * .6));
+        let mt; try { mt = sk10Flame(a === 1 ? 0x9a7bff : 0x59e3ff, .5); } catch (e) { mt = new THREE.MeshBasicMaterial({ color: 0x59e3ff, transparent: true, opacity: .4, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }); }
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(wd, len), mt); pl.rotation.x = -Math.PI / 2; pl.position.z = -len / 2; grp.add(pl); flames.push({ grp, pl, len, ph: a * 2.1 }); } }
+    // host mesh that animates everything while it is drawn
+    const host = new THREE.Mesh(new THREE.BoxGeometry(.001, .001, .001), new THREE.MeshBasicMaterial({ color: 0x59e3ff, transparent: true, opacity: .01, depthWrite: false })); g.add(host);
+    host.onBeforeRender = () => { const T = performance.now() / 1000; if (CGP.last === T) return;
+      sh.forEach(s => { const a = T * .8 + s.ph, rr = R * (1 + .08 * Math.sin(T * 1.7 + s.bob)), zz = cz + Math.sin(T * 1.1 + s.bob) * sz.z * .06 + (disc ? 0 : (s.k - 1) * sz.z * .04);
+        s.piv.position.set(Math.cos(a) * rr, ctr.y + Math.sin(a) * rr, zz); s.piv.rotation.set(0, 0, a + Math.PI / 2); s.blade.rotation.set(Math.sin(T * 1.3 + s.bob) * .25, 0, 0); s.blade.rotation.y = (s.ph > 0 && Math.round(s.ph / (Math.PI * 2) * 6) % 2 ? -Math.PI / 2 : 0) + Math.sin(T * .9 + s.bob) * .2; });
+      coreG.rotation.z = T * 1.4; oc.rotation.y = T * 2; oc.scale.setScalar(1 + .12 * Math.sin(T * 5));
+      flames.forEach(f => { const w = 1 + .16 * Math.sin(T * 9 + f.ph) + .08 * Math.sin(T * 17 + f.ph * 2); f.pl.scale.y = w; f.pl.position.z = -f.len * w / 2; f.pl.material.opacity = .42 + .12 * Math.sin(T * 7 + f.ph); f.grp.rotation.y = Math.sin(T * 3 + f.ph) * .08; }); };
+  } catch (e) { console.warn('cgPrem', e); }
+}
+for (const id of CG_IDS) { const e = SK4['cg_' + id]; if (!e) continue; const base = e[1];
+  e[1] = g => { const r = base(g); cgPrem(g, id, r); return r; }; }
 /* 至尊 (r6) frame: a turning gold-white light border + soft glow, different from every other grade (owner 18 Dec) */
 (function () { const st = document.createElement('style'); st.textContent =
   '@property --r6a{syntax:"<angle>";inherits:false;initial-value:0deg}@keyframes r6spin{to{--r6a:360deg}}' +
@@ -49790,4 +49845,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797574395').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797574772').catch(()=>{});</script></body></html>
