@@ -21300,7 +21300,7 @@ function windGround(x, z) { try { return (S.isl && typeof terH === 'function') ?
 function windWaterY(x, z) { try { if (S.isl) { const l = islWaterLevel(x, z); return l == null ? null : l; } return waterAt(x, z) > .3 ? WATER_Y : null; } catch (e) { return null; } }
 function windLeaves(dt) {
   const L = WIND.L, W = WIND;
-  if (gq !== 'high' || (typeof S !== 'undefined' && (S.dun || S.paused))) { if (L.mesh) L.mesh.visible = false; return; }
+  if (!fxOn('leaves') || (typeof S !== 'undefined' && (S.dun || S.paused))) { if (L.mesh) L.mesh.visible = false; return; }
   windLeavesInit(); if (!L.mesh) return; L.mesh.visible = true;
   if (W.s > .5) { L.acc += dt * (W.s - .45) * 14;
     while (L.acc >= 1) { L.acc -= 1; const i = L.d.indexOf(null); if (i < 0) break; const t = windTreePick(); if (!t) break;
@@ -39551,7 +39551,7 @@ function ffDensity() {
 petsTick = (o => function (dt) {
   const r = o(dt);
   try {
-    if (gq !== 'high' || typeof DN === 'undefined') { if (FF.pts) FF.pts.visible = false; return r; }
+    if (!fxOn('fly') || typeof DN === 'undefined') { if (FF.pts) FF.pts.visible = false; return r; }
     if (!FF.pts) ffBuild();
     const night = Math.max(0, Math.min(1, (DN.night - .45) / .25)), tg = ffDensity() * night * .8;
     FF.k += (tg - FF.k) * Math.min(1, dt * .6);
@@ -46266,7 +46266,7 @@ function b2Weather(dt) {
   const W = BIOW; W.t += dt; if (!W.ok) return;
   try {
     if (!W.snow) { W.snow = b2Pts(gq === 'low' ? 450 : gq === 'mid' ? 800 : 1300, B2_SNOW_VS, 0xeaf0fa); W.sand = b2Pts(gq === 'low' ? 140 : 320, B2_SAND_VS, 0xd8b884); W.devil = b2Pts(110, B2_DEVIL_VS, 0xc9a670); }
-    W.tT -= dt; if (W.tT <= 0) { W.tT = .5; W.land = (S.isl || S.dun || S.boat) ? 0 : tierAt(player.pos.x, player.pos.z); }
+    W.tT -= dt; if (W.tT <= 0) { W.tT = .5; W.land = (S.isl || S.dun || S.boat || !fxOn('weather')) ? 0 : tierAt(player.pos.x, player.pos.z); }
     const sn = W.land === 5 ? 1 : 0, sa = W.land === 3 ? 1 : 0;
     W.k.snow += (sn - W.k.snow) * Math.min(1, dt * .8); W.k.sand += (sa - W.k.sand) * Math.min(1, dt * .8);
     const cam = typeof camera !== 'undefined' ? camera : null, px = cam ? (renderer.domElement.height / 2) / Math.tan(cam.fov * Math.PI / 360) : 800;
@@ -46341,7 +46341,7 @@ function fprTick(dt) {
     A[i] = Math.min(1, (p.life - p.t) / (p.life * .4)) * Math.min(1, p.t * 6);
     if (!p.set) { p.set = 1; o.position.set(p.x, p.y, p.z); o.rotation.set(0, p.f + Math.PI, 0); o.scale.set(p.s, 1, 1); o.updateMatrix(); FPR.mesh.setMatrixAt(i, o.matrix); FPR.mesh.instanceMatrix.needsUpdate = true; } }
   if (dirty) FPR.fade.needsUpdate = true;
-  FPR.mesh.visible = !S.dun;
+  FPR.mesh.visible = !S.dun && fxOn('foot');
 }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   try { BIO2.u.uB2Sun.value = Math.max(.15, 1 - (DN.night || 0)) * (gq === 'low' ? 0 : 1); BIO2.u.uB2Q.value = gq === 'low' ? 0 : 1; BIO2.tm = (BIO2.tm + dt) % 4096; BIO2.u.uB2T.value = BIO2.tm; BIO2.u.uB2K.value = .75 + .6 * (typeof WIND !== 'undefined' ? WIND.s : .3); b2Island(); b2Weather(dt); fprTick(dt); } catch (e) { }
@@ -47870,13 +47870,52 @@ window.addEventListener('keydown', e => { if (e.code !== 'F8' || e.repeat || !S.
   '@media (orientation:portrait){#phUI{left:0;right:0;top:auto;width:auto;max-height:46vh;border-left:0;border-top:1px solid rgba(255,224,138,.45);padding:8px 12px calc(env(safe-area-inset-bottom,0px) + 8px)}#phUI.fold{left:auto;max-height:none}}' +
   '#phGrid{position:fixed;inset:0;pointer-events:none;z-index:110;display:none}#phGrid i,#phGrid b{position:absolute;background:rgba(255,255,255,.4)}#phGrid i{top:0;bottom:0;width:1px}#phGrid b{left:0;right:0;height:1px}#phGrid i:nth-child(1){left:33.33%}#phGrid i:nth-child(2){left:66.66%}#phGrid b:nth-child(3){top:33.33%}#phGrid b:nth-child(4){top:66.66%}';
   document.head.appendChild(st); })();
+/* Settings: 画面效果 switches (owner 19 Dec: let players turn effects on / off themselves like other games).
+   Each effect follows the 画质 level until the player taps 开 / 关; the choice is kept in localStorage ember_fx_<key>. */
+const FXSET = [
+  ['shadow', '阴影', '耗电多'], ['grass', '草地', '耗电中'], ['glow', '光晕', '耗电多'], ['leaves', '落叶', '耗电少'],
+  ['fly', '萤火虫', '耗电少'], ['weather', '天气（雪 / 沙）', '耗电少'], ['foot', '脚印', '耗电很少']
+];
+const FXQ = {
+  shadow: q => q.sh > 0, grass: q => q.gR > 0, glow: q => !!q.glow, leaves: q => gq === 'high', fly: q => gq === 'high', weather: () => true, foot: () => true
+};
+function fxPref(k) { try { const v = localStorage.getItem('ember_fx_' + k); return v === '1' ? true : v === '0' ? false : null; } catch (e) { return null; } }
+function fxOn(k) { const p = fxPref(k); if (p !== null) return p; try { return !!FXQ[k](QUALITY[gq] || QUALITY.mid); } catch (e) { return true; } }
+const FX_GC = {};
+gfxQ = (o => function () {
+  const q = o(), p = fxPref('grass'); if (p === null) return q;
+  const key = gq + (p ? '1' : '0'); if (FX_GC[key]) return FX_GC[key];
+  return FX_GC[key] = Object.assign({}, q, p ? { gR: q.gR || 20, gd: q.gd || 1.1 } : { gR: 0, gd: 0 });
+})(gfxQ);
+glwOn = (o => function () {
+  const p = fxPref('glow'); if (p === null) return o();
+  return p && GLW.ok && renderer.getRenderTarget() === null;
+})(glwOn);
+function fxShadowApply() {
+  try {
+    const p = fxPref('shadow'); if (p === null) return; const Q = QUALITY[gq]; const want = p, sh = Q.sh || 1024;
+    if (renderer.shadowMap) renderer.shadowMap.enabled = want; sunLight.castShadow = want;
+    if (want && sunLight.shadow) { if (sunLight.shadow.map && sunLight.shadow.mapSize.x !== sh) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; } sunLight.shadow.mapSize.set(sh, sh); }
+    scene.traverse(o => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => { m.needsUpdate = true; }); } });
+  } catch (e) { }
+}
+applyQuality = (o => function (q) { const r = o.apply(this, arguments); fxShadowApply(); try { grsAll(); } catch (e) { } return r; })(applyQuality);
+setTimeout(() => { fxShadowApply(); try { grsAll(); } catch (e) { } }, 1500);
+function fxReset() { FXSET.forEach(([k]) => { try { localStorage.removeItem('ember_fx_' + k); } catch (e) { } }); fxShadowApply(); try { applyQuality(gq); grsAll(); } catch (e) { } }
+renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!box) return; const lg = box.lastChild;
+  FXSET.forEach(([k, n, c]) => { const r = document.createElement('div'); r.className = 'setrow'; const s = document.createElement('span'); s.textContent = '画面·' + n; s.title = c; r.appendChild(s);
+    const op = document.createElement('div'); op.className = 'opts'; const on = fxOn(k);
+    [[true, '开'], [false, '关']].forEach(([v, nm]) => { const b = document.createElement('button'); b.className = 'sbtn' + (on === v ? ' on' : ''); b.textContent = nm;
+      b.addEventListener('click', () => { try { localStorage.setItem('ember_fx_' + k, v ? '1' : '0'); } catch (e) { } if (k === 'shadow' || k === 'grass') { try { applyQuality(gq); } catch (e) { } } renderSettings(); }); op.appendChild(b); });
+    const h = document.createElement('small'); h.textContent = c; h.style.cssText = 'opacity:.55;margin-left:8px;font-size:11px'; op.appendChild(h);
+    r.appendChild(op); box.insertBefore(r, lg); }); } catch (e) { } })(renderSettings);
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
 const SET2_MAP = [
   [/当前角色|Character|存档备份|Backup|语言|Language|测试代码|Test code/i, 'acc'],
   [/音|Sound|Music|Volume|Ambient|volume/i, 'snd'],
-  [/画质|帧率|卡顿|性能|自检|夜间|Quality|Frame|lag|Perf|Screen|Night|特效工作室|屏幕信息/i, 'gfx'],
+  [/画面·|画质|帧率|卡顿|性能|自检|夜间|Quality|Frame|lag|Perf|Screen|Night|特效工作室|屏幕信息/i, 'gfx'],
   [/视角|指引|箭头|按钮|按键|Arrow|View|Key|Button/i, 'ctl'],
 ];
 const SET2_IC = {
@@ -47893,7 +47932,7 @@ function set2TabOf(r) {
 }
 function set2Reset(tab) {
   const rm = k => { try { localStorage.removeItem(k); } catch (e) { } };
-  if (tab === 'gfx') { applyQuality((navigator.maxTouchPoints > 0 || /Mobi/.test(navigator.userAgent || '')) ? 'mid' : 'high'); rm('ember_fps'); FPSC.cap = 60; rm('ember_autopr'); APERF.auto = true; rm('ember_perf'); APERF.show = false; rm('ember_nlight'); }
+  if (tab === 'gfx') { applyQuality((navigator.maxTouchPoints > 0 || /Mobi/.test(navigator.userAgent || '')) ? 'mid' : 'high'); rm('ember_fps'); FPSC.cap = 60; rm('ember_autopr'); APERF.auto = true; rm('ember_perf'); APERF.show = false; rm('ember_nlight'); try { fxReset(); } catch (e) { } }
   else if (tab === 'snd') { VOL.all = .8; VOL.sfx = 1; VOL.amb = .7; VOL.musOn = true; VOL.mus = .4; try { applyVol(); } catch (e) { } }
   else if (tab === 'ctl') { rm('ember_garw'); }
   else if (tab === 'game') { rm('ember_dmgn'); DMGN_OFF = false; }
@@ -50657,4 +50696,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797615617').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797615813').catch(()=>{});</script></body></html>
