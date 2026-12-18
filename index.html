@@ -21318,7 +21318,7 @@ petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { windS
    overshoot (damped spring), like real grass. GPUSH.u.uPush = 12 slots vec4(x, z, radius, strength): you (now + a short
    trail of where you were), the 6 nearest zombies / animals / pets / companions. Used by the island lawn (z_terpaint)
    and the mainland grass (z_gfx) through gpushGLSL(). */
-const GPUSH = { u: { uPush: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 1, 0)) } }, trail: [], tT: 0, lx: null, lz: null };
+const GPUSH = { u: { uPush: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 1, 0)) } }, trail: [], puffs: [], wt: 0, tT: 0, lx: null, lz: null };
 function gpushGLSL(hy, k) { k = k || .9; return `
 vec2 pbv=vec2(0.);
 for(int i=0;i<12;i++){vec4 q=uPush[i]; if(q.w==0.) continue; vec2 dd=gp.xz-q.xy; float L=length(dd); if(L<q.z){ float f=1.-L/q.z; f=f*f*(3.-2.*f); pbv+=(L>.001?dd/L:vec2(.7,.7))*f*q.w; }}
@@ -21334,6 +21334,15 @@ function gpushTick(dt) {
   const mv = GPUSH.lx == null ? 0 : Math.hypot(P.x - GPUSH.lx, P.z - GPUSH.lz); GPUSH.lx = P.x; GPUSH.lz = P.z;
   GPUSH.tT -= dt; if (onGround && mv > .001 && GPUSH.tT <= 0) { GPUSH.tT = .2; GPUSH.trail.push({ x: P.x, z: P.z, t: 0 }); if (GPUSH.trail.length > 5) GPUSH.trail.shift(); }
   if (onGround) set(P.x, P.z, .95, 1);
+  // flying / hovering: the down-draught of wings or a sword blows the grass outward, wider and weaker the higher you are
+  const hh = py - gy;
+  if (!S.dead && hh >= .8 && hh < 40 && ((typeof WRUN !== 'undefined' && WRUN.on) || (typeof WFLY !== 'undefined' && WFLY.on) || (typeof JSW !== 'undefined' && JSW.on) || (typeof skhFly === 'function' && skhFly()))) {
+    const fk = Math.max(.25, 1.05 - hh / 16); set(P.x, P.z, Math.min(11, 2.6 + hh * .55), fk);
+    GPUSH.wt -= dt; if (mv > .02 && GPUSH.wt <= 0) { GPUSH.wt = .12; GPUSH.puffs.push({ x: P.x, z: P.z, r: Math.min(8, 2.2 + hh * .4), s: fk * .8, t: 0, life: 1.1 }); }
+  }
+  // melee swings (katana, spear, axe...) push a puff of air ahead of the blade
+  for (let i = GPUSH.puffs.length - 1; i >= 0; i--) { const q = GPUSH.puffs[i]; q.t += dt; if (q.t > q.life) { GPUSH.puffs.splice(i, 1); continue; } if (q.t < 0) continue;
+    const k = q.t / q.life; set(q.x, q.z, q.r, q.s * Math.exp(-k * 3) * (1 - k * .2) * (k < .12 ? k / .12 : 1)); }
   for (let i = GPUSH.trail.length - 1; i >= 0; i--) { const q = GPUSH.trail[i]; q.t += dt; if (q.t > 2.6) { GPUSH.trail.splice(i, 1); continue; }
     if (Math.hypot(q.x - P.x, q.z - P.z) < .5) continue; set(q.x, q.z, .85, Math.exp(-q.t * 1.6) * Math.cos(q.t * 4.2) * .85); }
   // things that walk near you
@@ -21345,6 +21354,14 @@ function gpushTick(dt) {
   for (let i = n; i < 12; i++) V[i].w = 0;
 }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { gpushTick(dt || 0); } catch (e) { } return r; })(petsTick);
+
+// a swing moves air: three puffs along the blade's reach (stronger for the heavy weapons)
+swingLand = (o => function () {
+  try { const w = (typeof curW === 'function' && curW()) || {}, id = w.id || S.wp, heavy = id === 'axe' || id === 'pick' || id === 'hammer' ? 1.25 : 1, long = id === 'spear' || id === 'trident' ? 1.6 : 1, f = player.face, cx = Math.sin(f), cz = Math.cos(f);
+    for (let i = 1; i <= 3; i++) GPUSH.puffs.push({ x: player.pos.x + cx * i * 1.3 * long, z: player.pos.z + cz * i * 1.3 * long, r: 2.4 + i * .3, s: .9 * heavy, t: -(i - 1) * .04, life: .7 });
+    if (GPUSH.puffs.length > 24) GPUSH.puffs.splice(0, GPUSH.puffs.length - 24); } catch (e) { }
+  return o.apply(this, arguments);
+})(swingLand);
 /* ============ painting the ground: 草皮 / 花草皮 / 石板路 with the same round brush as the terrain ============
    In the 地形 tab: 草皮 (lush grass with blades), 花草皮 (grass with little flowers), 石板路 (flat stones), 擦掉 (back to plain
    ground). The colour goes into the terrain mesh, the blades / flowers / stones are drawn as instanced meshes (cheap), each
@@ -50317,4 +50334,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797593514').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797593634').catch(()=>{});</script></body></html>
