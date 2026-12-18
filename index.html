@@ -8849,7 +8849,7 @@ function skinFxTick(dt) {
     if (!SKFX.geo) SKFX.geo = new THREE.BoxGeometry(.04, .04, .04); if (!SKFX.mm) SKFX.mm = {}; SKFX.mats = SKFX.mm[S.skin] || (SKFX.mm[S.skin] = (SKINS[S.skin].fx || [0x7ff0ff, 0xc49aff, 0xffe08a, 0xffffff]).map(c => new THREE.MeshBasicMaterial({ color: c, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })));
     SKFX.t -= dt; const moving = Math.hypot(input.mx || 0, input.mz || 0) > .1;
     while (SKFX.t <= 0 && SKFX.p.length < 46) { SKFX.t += moving ? .03 : .07; const a = Math.random() * 6.283, r = .35 + Math.random() * .4;
-      const m = new THREE.Mesh(SKFX.geo, SKFX.mats[Math.floor(Math.random() * 4)].clone()); m.position.set(pm.g.position.x + Math.cos(a) * r, pm.g.position.y + .1 + Math.random() * 1.9, pm.g.position.z + Math.sin(a) * r); scene.add(m);
+      const m = skSpr(SKFX.mats[Math.floor(Math.random() * 4)]); m.position.set(pm.g.position.x + Math.cos(a) * r, pm.g.position.y + .1 + Math.random() * 1.9, pm.g.position.z + Math.sin(a) * r); scene.add(m);
       SKFX.p.push({ m, fol: 1, life: 1.1 + Math.random() * .6, t: 0, vx: (Math.random() - .5) * .25, vy: .45 + Math.random() * .5, vz: (Math.random() - .5) * .25, s: .6 + Math.random() * .9 }); } }
   try { skinPTick(dt); } catch (e) { }
   for (let i = SKFX.p.length - 1; i >= 0; i--) { const q = SKFX.p[i]; q.t += dt; const k = q.t / q.life;
@@ -8948,12 +8948,15 @@ function wskAnimate(g, T) { if (!g || !g.userData.myth) return; for (const o of 
     else if (u.wfx === 'orb') { const a = T * 2.6 + u.ph; o.position.set(u.c[0] + Math.cos(a) * u.r, u.c[1] + Math.sin(a) * u.r, u.c[2] + Math.sin(T * 1.7 + u.ph) * .06); o.rotation.z = T * 3; } } }
 // glowing sparks (shared by outfits, weapons and bullets)
 
+/* soft glow dot instead of a cube: a Group so position / scale / rotation / .material work like the old Mesh */
+function skSpr(mat, base) { if (!SKFX.tex) { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'), g = x.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.35, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 32, 32); SKFX.tex = new THREE.CanvasTexture(c); }
+  const sm = new THREE.SpriteMaterial({ map: SKFX.tex, color: mat.color.getHex(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), sp = new THREE.Sprite(sm), g = new THREE.Group(); sp.scale.setScalar(base || .1); g.add(sp); g.material = sm; return g; }
 function fxSpark(x, y, z, c, o) { o = o || {}; if (SKFX.p.length > 140) return; if (!SKFX.geo) SKFX.geo = new THREE.BoxGeometry(.04, .04, .04);
-  const m = new THREE.Mesh(SKFX.geo, new THREE.MeshBasicMaterial({ color: c, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); m.position.set(x, y, z); scene.add(m);
+  const m = skSpr({ color: new THREE.Color(c) }); m.position.set(x, y, z); scene.add(m);
   const sp = o.sp == null ? .5 : o.sp; SKFX.p.push({ m, life: o.life || (.4 + Math.random() * .4), t: 0, vx: (Math.random() - .5) * sp, vy: o.vy == null ? (Math.random() - .3) * sp : o.vy, vz: (Math.random() - .5) * sp, s: o.s || (.6 + Math.random() * .8), fol: o.fol ? 1 : 0 }); }
-const _beamGeo = new THREE.BoxGeometry(1, 1, 1), BEAMS = [];
+const _beamGeo = (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, -.5, .5, 0, -.5, .5, 0, .5, -.5, 0, -.5, .5, 0, .5, -.5, 0, .5, 0, -.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, -.5, 0, .5, .5, 0, -.5, .5], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(36).fill(0).map((_, i) => i % 3 === 1 ? 1 : 0), 3)); return g; })(), BEAMS = [];
 setInterval(() => { const now = performance.now(); for (let i = BEAMS.length - 1; i >= 0; i--) if (now - (BEAMS[i].at || now) > 2000) { scene.remove(BEAMS[i].m); BEAMS[i].m.material.dispose(); BEAMS.splice(i, 1); } }, 1000);
-function mythBeam(ox, oy, oz, ex, ey, ez, c, w, life) { const m = new THREE.Mesh(_beamGeo, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .75, depthWrite: false, blending: THREE.AdditiveBlending }));
+function mythBeam(ox, oy, oz, ex, ey, ez, c, w, life) { const m = new THREE.Mesh(_beamGeo, new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: .75, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
   m.position.set((ox + ex) / 2, (oy + ey) / 2, (oz + ez) / 2); m.lookAt(ex, ey, ez); m.scale.set(w, w, Math.hypot(ex - ox, ey - oy, ez - oz)); scene.add(m); BEAMS.push({ m, t: 0, l: life, w, at: performance.now() }); while (BEAMS.length > 60) { const o = BEAMS.shift(); scene.remove(o.m); o.m.material.dispose(); } }
 function mythShot(K, ox, oz, dx, dz, end, hit) {   // the bullet's star trail and the burst where it lands
   const ex = ox + dx * end, ez = oz + dz * end, PY = fxPY(); mythBeam(ox, 1.55 + PY, oz, ex, 1.5 + PY, ez, K.tr, .3, .2); mythBeam(ox, 1.55 + PY, oz, ex, 1.5 + PY, ez, K.tr2, .16, .16); mythBeam(ox, 1.55 + PY, oz, ex, 1.5 + PY, ez, 0xffffff, .07, .12);
@@ -50643,4 +50646,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797594756').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797597810').catch(()=>{});</script></body></html>
