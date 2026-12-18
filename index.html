@@ -42818,6 +42818,88 @@ function cgPrem(g, id, reach) {
 }
 for (const id of CG_IDS) { const e = SK4['cg_' + id]; if (!e) continue; const base = e[1];
   e[1] = g => { const r = base(g); cgPrem(g, id, r); return r; }; }
+/* ============ 苍刃·械 特效 2 (owner 18 Dec: 做特效 — 有时装 / 没有时装的攻击特效、技能、技能联动、音效) ============
+   Own flying crystal blades (`cgBlade`, flat kite plates) are the language of every effect.
+   ATTACK  guns: a crystal blade rides each shot to its end + impact burst; melee: blades fly off the swing.
+           alone = cyan + white; with 苍刃·机武者 (S.skin==='mechsam') = + red twin blades, white cross streaks, take-off ring, thruster hiss.
+   SKILL   four themes by weapon: 齐射 (guns: fan of blades hovers, then fires), 刃翼斩 (blade, spear: giant blades cut along the dash, red cross with the outfit),
+           震地 (axe, hammer, pick: hex seal + crystal spikes erupt, red outer ring + pillar with the outfit), 回旋 (trident, disc: blades spiral out and back).
+   SOUND   skill = servo rise + crystal chime + low boom; with the outfit also a thruster roar and a second high chord; attacks: soft blade swish, outfit adds a hiss.
+   Effects only, no damage. */
+const cgOut = () => { try { return S.skin === 'mechsam'; } catch (e) { return false; } };
+const CGW = 0xeaffff;
+function cgBlade(x, y, z, dx, dz, col, len, w) {
+  const g = new THREE.Group(), l = len || .5, ww = w || .16;
+  const m = new THREE.Mesh(new THREE.ShapeGeometry((() => { const s = new THREE.Shape(); s.moveTo(0, 0); s.lineTo(l * .3, ww); s.lineTo(l, 0); s.lineTo(l * .3, -ww); s.lineTo(0, 0); return s; })()), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .95, side: THREE.DoubleSide, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.rotation.z = -Math.PI / 2; g.add(m);          // plate lies flat, tip towards local +z
+  const c = new THREE.Mesh(new THREE.ShapeGeometry((() => { const s = new THREE.Shape(); s.moveTo(l * .1, 0); s.lineTo(l * .3, ww * .35); s.lineTo(l * .85, 0); s.lineTo(l * .3, -ww * .35); return s; })()), new THREE.MeshBasicMaterial({ color: CGW, transparent: true, opacity: .95, side: THREE.DoubleSide, depthWrite: false }));
+  c.rotation.x = -Math.PI / 2; c.rotation.z = -Math.PI / 2; c.position.y = .004; g.add(c);
+  g.position.set(x, y, z); g.rotation.y = Math.atan2(dx, dz); return g; }
+/* a blade that hovers (rise + grow) then flies `dist` along (dx,dz); calls end(x,z) on arrival */
+function cgFly(x0, z0, dx, dz, y, col, o) {
+  o = o || {}; const hv = o.hover || 0, fl = o.fly || .28, dist = o.dist || 12, len = o.len || .55, tl = hv + fl, gy = (typeof fxPY === 'function' ? fxPY() : 0);
+  const g = cgBlade(x0, gy + y, z0, dx, dz, col, len, o.w); let done = 0, last = 0;
+  x9Run(g, tl + .05, k => { const t = k * (tl + .05);
+    if (t < hv) { const s = t / hv; g.scale.setScalar(.2 + .8 * s); g.position.y = gy + y - .3 + .3 * s; g.position.x = x0; g.position.z = z0; }
+    else { const u = Math.min(1, (t - hv) / fl), e = u * u; g.scale.setScalar(1); g.position.set(x0 + dx * dist * e, gy + y, z0 + dz * dist * e);
+      if (t - last > .03) { last = t; try { fxStreak(g.position.x, g.position.y, g.position.z, -dx * 2, 0, -dz * 2, col, .22, .03); } catch (e2) { } }
+      if (u >= 1 && !done) { done = 1; try { o.end && o.end(g.position.x, g.position.z); } catch (e3) { } } }
+    g.traverse(q => { if (q.material) q.material.opacity = Math.min(.95, (k > .9 ? (1 - k) * 10 : 1) * .95); }); });
+}
+function cgBurst(x, z, col, big) { try { const y = (typeof fxPY === 'function' ? fxPY() : 0); fxRing(x, z, .2, big ? 2.6 : 1.3, .35, col, .85, y + .1); sk10B(x, y + 1.1, z, col, big ? 12 : 6, big ? 6 : 4); } catch (e) { } }
+/* ---------------- attack ---------------- */
+let cgLastAtk = 0;
+const cgIsGun = id => ['pistol', 'rifle', 'sniper', 'shotgun', 'smg', 'dmr', 'rocket'].includes(id);
+mythShot = (orig => function (K, ox, oz, dx, dz, end, hit, fm, pel) { const r = orig.apply(this, arguments);
+  if (!K || !/^cg_/.test(K.key || '')) return r;
+  try { const now = performance.now(); if (now - cgLastAtk < 90) return r; cgLastAtk = now;
+    const sx = fm ? fm.x : ox, sz = fm ? fm.z : oz, out = cgOut(), d = Math.min(end || 12, 30), t = d / 60;
+    cgFly(sx, sz, dx, dz, 1.35, CGC, { dist: d, fly: Math.max(.08, t), len: .5, end: (x, z) => cgBurst(x, z, CGC, 0) });
+    if (out) { const px = -dz * .3, pz = dx * .3; [-1, 1].forEach(s => cgFly(sx + px * s, sz + pz * s, dx, dz, 1.35, CGR, { dist: d, fly: Math.max(.08, t), len: .34, w: .1, end: (x, z) => cgBurst(x, z, CGR, 0) }));
+      sfxNoise(.1, .035, 3600, { type: 'highpass' }); } } catch (e) { }
+  return r; })(mythShot);
+swingLand = (orig => function () { const r = orig.apply(this, arguments);
+  try { if (cgOn() && !cgIsGun(S.wp)) { const now = performance.now(); if (now - cgLastAtk < 120) return r; cgLastAtk = now;
+    let [dx, dz] = aimDir(); const dd = Math.hypot(dx, dz) || 1; dx /= dd; dz /= dd; const x = player.pos.x, z = player.pos.z, out = cgOut();
+    cgFly(x + dx * .8, z + dz * .8, dx, dz, 1.2, CGC, { dist: out ? 6 : 4, fly: .2, len: .8, w: .22, end: (px, pz) => cgBurst(px, pz, CGC, 0) });
+    if (out) { [-.5, .5].forEach((a, i) => { const c = Math.cos(a), s = Math.sin(a), ex = dx * c - dz * s, ez = dx * s + dz * c; cgFly(x + dx * .8, z + dz * .8, ex, ez, 1.2, i ? CGW : CGR, { dist: 5, fly: .22, len: .55, w: .14, end: (px, pz) => cgBurst(px, pz, CGR, 0) }); });
+      sfxNoise(.16, .05, 2200, { type: 'bandpass', f1: 1600, q: .8 }); } } } catch (e) { }
+  return r; })(swingLand);
+/* ---------------- skills ---------------- */
+function cgSkSnd(C) { try { const out = cgOut(); sfxTone(260, 900, .28, .06, 'sawtooth'); sfxTone(90, 50, .4, .12, 'sine', { delay: .2 }); my3Chime(784); my3Chime(1175, .12);
+  if (out) { sfxNoise(.55, .09, 900, { type: 'lowpass' }); my3Chime(1568, .24); sfxTone(180, 700, .35, .05, 'square', { delay: .05 }); } } catch (e) { } }
+const CG_THEME = { pistol: 'vol', rifle: 'vol', sniper: 'vol', shotgun: 'vol', smg: 'vol', dmr: 'vol', rocket: 'vol', blade: 'sla', spear: 'sla', axe: 'qk', hammer: 'qk', pick: 'qk', trident: 'spin', disc: 'spin' };
+function cgVolley(C) { const out = cgOut(), n = 7, px = -C.dz, pz = C.dx;
+  for (let i = 0; i < n; i++) { const t = i - (n - 1) / 2, sx = C.px + C.dx * 1.2 + px * t * .6, sz = C.pz + C.dz * 1.2 + pz * t * .6;
+    cgFly(sx, sz, C.dx, C.dz, 1 + Math.abs(t) * .06, CGC, { hover: .26 + i * .05, fly: .3, dist: 14, len: .7, w: .2, end: (x, z) => cgBurst(x, z, CGC, 1) }); }
+  if (out) { for (let i = 0; i < 5; i++) { const a = (i - 2) * .32, c = Math.cos(a), s = Math.sin(a), ex = C.dx * c - C.dz * s, ez = C.dx * s + C.dz * c;
+      cgFly(C.px + C.dx * .8, C.pz + C.dz * .8, ex, ez, 1.5, i % 2 ? CGW : CGR, { hover: .5 + i * .04, fly: .3, dist: 13, len: .6, w: .16, end: (x, z) => cgBurst(x, z, CGR, 1) }); }
+    try { sk10Takeoff(); } catch (e) { } } }
+function cgSlash(C) { const out = cgOut(), px = -C.dz, pz = C.dx;
+  [0, -.6, .6].forEach((o, i) => cgFly(C.px - C.dx * 1.5 + px * o, C.pz - C.dz * 1.5 + pz * o, C.dx, C.dz, 1.1, i ? CGC : CGW, { hover: i * .05, fly: .26, dist: 10, len: 2.2, w: .3, end: (x, z) => cgBurst(x, z, CGC, 1) }));
+  if (out) [-.55, .55].forEach((a, i) => { const c = Math.cos(a), s = Math.sin(a), ex = C.dx * c - C.dz * s, ez = C.dx * s + C.dz * c;
+    cgFly(C.px + C.dx * 1, C.pz + C.dz * 1, ex, ez, 1.3, CGR, { hover: .15, fly: .24, dist: 9, len: 1.6, w: .22, end: (x, z) => cgBurst(x, z, CGR, 1) }); }); }
+function cgSeal(x, z, y, r1, col, dur) { const g = new THREE.Group(), mk = (r0, r2, op) => { const m = new THREE.Mesh(new THREE.RingGeometry(r0, r2, 6), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })); m.rotation.x = -Math.PI / 2; g.add(m); return m; };
+  const a = mk(.9, 1, .9), b = mk(.55, .6, .7), c = mk(0, .5, .12); g.position.set(x, y + .08, z);
+  x9Run(g, dur, k => { const s = .5 + (r1 - .5) * Math.min(1, k * 2.2); g.scale.setScalar(s); g.rotation.y = k * 3; const f = 1 - k * k; a.material.opacity = .9 * f; b.material.opacity = .7 * f; c.material.opacity = .12 * f; }); }
+function cgSpike(x, z, y, col, h, delay) { skL(delay, () => { const m = new THREE.Mesh(new THREE.ConeGeometry(.28, h, 5), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .9, depthWrite: false }));
+  m.position.set(x, y, z); x9Run(m, .6, k => { const u = k < .25 ? k / .25 : 1 - (k - .25) / .75; m.position.y = y + h * .5 * u - h * .1; m.scale.set(1, Math.max(.01, u), 1); m.material.opacity = .9 * (1 - k * .6); }); }); }
+function cgQuake(C) { const out = cgOut(), y = (typeof fxPY === 'function' ? fxPY() : 0), x = C.px, z = C.pz;
+  cgSeal(x, z, y, 5.5, CGC, .6); fxRing(x, z, .5, 5.6, .5, CGC, .9, y + .1); fxRing(x, z, .3, 3.4, .4, CGW, .8, y + .15);
+  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; cgSpike(x + Math.cos(a) * 3.2, z + Math.sin(a) * 3.2, y, CGC, 2.6, 120 + i * 35); }
+  if (out) { cgSeal(x, z, y, 8, CGR, .75); fxRing(x, z, .5, 8, .6, CGR, .9, y + .12);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283 + .26; cgSpike(x + Math.cos(a) * 6, z + Math.sin(a) * 6, y, CGR, 3.4, 260 + i * 30); }
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(.5, .8, 9, 10, 1, true), new THREE.MeshBasicMaterial({ color: CGR, transparent: true, opacity: .5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    p.position.set(x, y + 4.5, z); x9Run(p, .7, k => { p.scale.set(1 - k * .7, 1, 1 - k * .7); p.material.opacity = .5 * (1 - k); }); try { sk10Takeoff(); } catch (e) { } } }
+function cgSpin(C) { const out = cgOut(), y = (typeof fxPY === 'function' ? fxPY() : 0), N = 8;
+  const ring = (col, dirn, r1, len) => { for (let i = 0; i < N; i++) { const a0 = i / N * 6.283, g = cgBlade(C.px, y + 1.1, C.pz, 1, 0, col, len, .2);
+    x9Run(g, .9, k => { const a = a0 + dirn * k * 7, r = .8 + (r1 - .8) * Math.sin(k * Math.PI); g.position.set(C.px + Math.cos(a) * r, y + 1.1, C.pz + Math.sin(a) * r); g.rotation.y = Math.atan2(-dirn * Math.sin(a), dirn * Math.cos(a)); g.traverse(q => { if (q.material) q.material.opacity = .95 * (1 - k * k); });
+      if (!g.userData.f && k > .45) { g.userData.f = 1; try { fxStreak(g.position.x, g.position.y, g.position.z, Math.cos(a) * 3, 1, Math.sin(a) * 3, col, .3, .04); } catch (e) { } } }); } };
+  ring(CGC, 1, 6, .8); fxRing(C.px, C.pz, .5, 6.2, .5, CGC, .85, y + .1);
+  if (out) { skL(140, () => ring(CGR, -1, 8, .7)); fxRing(C.px, C.pz, .5, 8.4, .6, CGR, .85, y + .12); try { sk10Takeoff(); } catch (e) { } } }
+for (const id of CG_IDS) { const k = 'cg_' + id, th = CG_THEME[id], T = SKT[k]; if (!T) continue;
+  T.snd = cgSkSnd;
+  T.full = C => { const f = th === 'vol' ? cgVolley : th === 'sla' ? cgSlash : th === 'qk' ? cgQuake : cgSpin; f(C); }; }
 /* 至尊 (r6) frame: a turning gold-white light border + soft glow, different from every other grade (owner 18 Dec) */
 (function () { const st = document.createElement('style'); st.textContent =
   '@property --r6a{syntax:"<angle>";inherits:false;initial-value:0deg}@keyframes r6spin{to{--r6a:360deg}}' +
@@ -49845,4 +49927,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797574772').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797575085').catch(()=>{});</script></body></html>
