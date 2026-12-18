@@ -48650,10 +48650,43 @@ GIC.plate = (c, a) => gicP('M7 4.5l5 2 5-2 2.5 4-2 2V20H6.5v-9.5l-2-2z', c) + gi
 /* legs 'plate' kind is a different drawing from the body 'plate': keep it under its own key */
 GIC.platel = (c, a) => gicP('M6.5 4h11l1.2 17H13l-1-9-1 9H5.3z', c) + gicP('M7 7h4v6H7zM13 7h4v6h-4z', GIC_D) + gicP('M7.8 8h2.4v1.8H7.8zM13.8 8h2.4v1.8h-2.4z', a);
 /* icon for a piece: inner SVG markup for a 24x24 box, or null when the kind is unknown (caller then uses the plain slot path) */
-function gIconSvg(it, slot, qc) {
+function gIconSvg2(it, slot, qc) {
   try { if (!it) return null; const s = (it[3] | 0) % GS_LOOK.length, si = GSLOT.indexOf(slot || gSlot(it)); if (si < 0) return null;
     let k = GS_LOOK[s].k[si]; if (si === 3 && k === 'plate') k = 'platel'; if (k === 'fur') k = ['fur', 'fur', 'furg', 'furl', 'furb'][si] || 'fur'; const f = GIC[k]; if (!f) return null;
     return f(qc, GIC_ACC(it)); } catch (e) { return null; } }
+/* ============ 装备图标 3D (owner 18 Dec: 图标不要 2D，要 3D 卡通的，配得上这个游戏) ============
+   gIconSvg(it, slot, qc) now returns an <image> of the piece itself: the same 3D gear (gsLook) on a neutral grey mannequin, rendered once per
+   set / slot / quality with the shop's icon renderer (TH), camera framed on the piece (pack from behind), cached as a data URL.
+   Falls back to the flat 2D drawing (gIconSvg2) when the renderer is not available. */
+const GI3 = { url: {}, h: null };
+function gi3Render(it, slot) {
+  if (!thumbInit() || !TH.sc) return '';
+  if (!GI3.h) GI3.h = makeHuman({ skin: 0xc9ccd2, shirt: 0x8c929c, pants: 0x6c727c });
+  const h = GI3.h, si = GSLOT.indexOf(slot), item = [si, it[1], 1, it[3] | 0, 7, 0, 0, 0];
+  const root = new THREE.Group(); root.add(h.g); TH.sc.add(root); root.rotation.set(0, slot === 'pack' ? Math.PI + .5 : -.55, 0);
+  h.armL.rotation.set(0, 0, 0); h.armR.rotation.set(0, 0, 0); h.legL.rotation.set(0, 0, 0); h.legR.rotation.set(0, 0, 0);
+  const g = {}; g[slot] = item; outfitOn(h, g);
+  root.updateMatrixWorld(true);
+  const bb = new THREE.Box3(), tmp = new THREE.Box3(); let n = 0;
+  for (const m of (h._outfit || [])) { m.updateMatrixWorld(true); tmp.setFromObject(m); if (isFinite(tmp.min.x)) { bb.union(tmp); n++; } }
+  let url = '';
+  if (n) {
+    const ctr = new THREE.Vector3(), sz = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(sz);
+    const W = 96; TH.R.setSize(W, W, false); TH.cam.aspect = 1; const tf = Math.tan(TH.cam.fov * Math.PI / 360), rad = Math.max(sz.x, sz.y, sz.z * .8) * .5 * 1.45;
+    TH.cam.position.set(ctr.x, ctr.y + rad * .12, ctr.z + rad / tf + sz.z * .5); TH.cam.lookAt(ctr.x, ctr.y, ctr.z); TH.cam.updateProjectionMatrix();
+    TH.R.render(TH.sc, TH.cam); url = TH.R.domElement.toDataURL('image/png');
+  }
+  outfitOn(h, {}); TH.sc.remove(root); root.remove(h.g);
+  return url;
+}
+function gIconSvg(it, slot, qc) {
+  try {
+    if (!it) return null; slot = slot || gSlot(it); const key = ((it[3] | 0) % GSET.length) + '|' + slot + '|' + it[1];
+    if (GI3.url[key] == null) GI3.url[key] = gi3Render(it, slot);
+    if (GI3.url[key]) return '<image href="' + GI3.url[key] + '" x="0" y="0" width="24" height="24"/>';
+  } catch (e) { }
+  return gIconSvg2(it, slot, qc);
+}
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -49756,4 +49789,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797574131').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797574298').catch(()=>{});</script></body></html>
