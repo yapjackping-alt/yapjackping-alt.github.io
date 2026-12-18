@@ -9937,7 +9937,10 @@ if (PAY_VERIFY_URL) {
 S.gv = { g: [], f: 0 };
 const GV_FR = [1, 1, 2, 6, 30, 120, 400], GV_COST = { 2: 5, 3: 15, 4: 60, 5: 200 }, GV_MAX = 400;
 function vaultPut(it) { S.gv.g.push(it); if (S.gv.g.length > GV_MAX) { const x = S.gv.g.shift(); S.gv.f += GV_FR[x[1]]; } }
-let gvSel = 0, gvQ = 5;
+let gvSel = 0, gvQ = 5, gvSet = -1;
+/* gvSet -1 = random (cost x1), 10-14 = a chosen ordinary set (x1.5), 0-9 = a chosen regional set (x3) */
+const gvMul = () => gvSet < 0 ? 1 : gvSet >= 10 ? 1.5 : 3, gvCost = q => Math.ceil(GV_COST[q] * gvMul());
+const gsetName0 = id => (typeof GSN_REG !== 'undefined' && (id < 10 ? GSN_REG[id] : GSN_ORD[id - 10])) || GSET[id][0];
 function renderVault() {
   const box = $('vaultList'); if (!box) return; box.innerHTML = ''; const G = S.gv.g;
   const top = pel2('div', 'gvtop', '<div class="gvfr">' + svgIcon('crystal') + '<b>' + S.gv.f + '</b><span>' + T2('碎片 · 和配件库共用', 'Shards · shared with attachments') + '</span></div><div class="gvn">' + T2('库里 ' + G.length + ' 件 · 背包 ' + S.ginv.length + ' / ' + gcap(), G.length + ' in vault · bag ' + S.ginv.length + ' / ' + gcap()) + '</div>');
@@ -9945,9 +9948,13 @@ function renderVault() {
   // exchange: pick a slot and a quality
   const ex = pel2('div', 'gvex'); ex.appendChild(pel2('h3', '', T2('碎片兑换（大保底）', 'Shard exchange (big pity)')));
   const sl = pel2('div', 'gvslots'); GSLOT.forEach((k, i) => { const b = pel2('button', 'gvs' + (gvSel === i ? ' on' : ''), icHtml('gsl:' + gvQ + ':' + k) + '<small>' + GSLOT_N[k] + '</small>'); b.addEventListener('click', () => { gvSel = i; renderVault(); }); sl.appendChild(b); }); ex.appendChild(sl);
-  const qs = pel2('div', 'gvqs'); [2, 3, 4, 5].forEach(q => { const b = pel2('button', 'gvq' + (gvQ === q ? ' on' : ''), '<b style="color:' + GQ[q].c + '">' + GQ[q].n + '</b><small>' + GV_COST[q] + ' ' + T2('碎片', 'shards') + '</small>'); b.addEventListener('click', () => { gvQ = q; renderVault(); }); qs.appendChild(b); }); ex.appendChild(qs);
-  const go = pel2('button', 'go', T2('兑换 ', 'Get ') + GQ[gvQ].n + GSLOT_N[GSLOT[gvSel]] + ' · ' + GV_COST[gvQ] + ' ' + T2('碎片', 'shards')); go.disabled = S.gv.f < GV_COST[gvQ];
-  go.addEventListener('click', () => { if (S.gv.f < GV_COST[gvQ]) return; S.gv.f -= GV_COST[gvQ]; let it = null; for (let i = 0; i < 60 && (!it || it[0] !== gvSel); i++) it = makeGear(lvTier(), S.level, gvQ, 0, 4); it[0] = gvSel; vaultPut(it);
+  const ss = pel2('div', 'gvqs'); ss.style.flexWrap = 'wrap';
+  [-1, ...Array.from({ length: GSET.length }, (_, i) => i)].forEach(id => { const nm = id < 0 ? T2('随机', 'Random') : gsetName0(id), b = pel2('button', 'gvq' + (gvSet === id ? ' on' : ''), '<b>' + nm + '</b><small>×' + (id < 0 ? 1 : id >= 10 ? 1.5 : 3) + '</small>'); b.addEventListener('click', () => { gvSet = id; renderVault(); }); ss.appendChild(b); }); ex.appendChild(ss);
+  const qs = pel2('div', 'gvqs'); [2, 3, 4, 5].forEach(q => { const b = pel2('button', 'gvq' + (gvQ === q ? ' on' : ''), '<b style="color:' + GQ[q].c + '">' + GQ[q].n + '</b><small>' + gvCost(q) + ' ' + T2('碎片', 'shards') + '</small>'); b.addEventListener('click', () => { gvQ = q; renderVault(); }); qs.appendChild(b); }); ex.appendChild(qs);
+  const go = pel2('button', 'go', T2('兑换 ', 'Get ') + GQ[gvQ].n + (gvSet >= 0 ? gsetName0(gvSet) : '') + GSLOT_N[GSLOT[gvSel]] + ' · ' + gvCost(gvQ) + ' ' + T2('碎片', 'shards')); go.disabled = S.gv.f < gvCost(gvQ);
+  go.addEventListener('click', () => { const c = gvCost(gvQ); if (S.gv.f < c) return; S.gv.f -= c; let it = null; for (let i = 0; i < 60 && (!it || it[0] !== gvSel); i++) it = makeGear(lvTier(), S.level, gvQ, 0, 4); it[0] = gvSel;
+    if (gvSet >= 0) { it[3] = gvSet; it[2] = clamp(S.level + (gvSet < 10 ? Math.floor(Math.random() * 7) - 3 : 0), 1, 100); }
+    vaultPut(it);
     banner(T2('兑换成功', 'Exchanged'), GQ[gvQ].n + T2('装备「', ' gear "') + gName(it) + T2('」已放进装备库', '" is in the vault'), 3); try { sfx.build(); } catch (e) { } saveGame(); renderVault(); });
   ex.appendChild(go); box.appendChild(ex);
   // the pieces
@@ -48283,6 +48290,9 @@ function gsLook(h, it, out) {
     }
   }
 }
+
+/* 不朽 pieces are always a REGIONAL set (an ordinary family never becomes immortal); level stays 100, never breaks */
+gImmortal = (o => function (it) { const r = o.apply(this, arguments); try { if (r && r[1] === 6 && r[3] >= GS_REG) r[3] = clamp(Math.ceil((S.level | 0) / 10), 1, 10) - 1; } catch (e) { } return r; })(gImmortal);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -49385,4 +49395,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797572330').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797572839').catch(()=>{});</script></body></html>
