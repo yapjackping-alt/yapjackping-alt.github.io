@@ -6513,13 +6513,12 @@ function gStats(it, raw) {
   if (raw !== 'base') afxStats(it, o);
   return o;
 }
-const gName = it => GSET[it[3] % GSET.length][0] + GSLOT_N[gSlot(it)] + (it[7] > 0 ? ' +' + it[7] : '');
+const gName = it => (typeof gsetName === 'function' && gsetName(it)) || GSET[it[3] % GSET.length][0] + GSLOT_N[gSlot(it)] + (it[7] > 0 ? ' +' + it[7] : '');
 const gScore = it => { const o = gStats(it, true); return Math.round((o.hp || 0) + (o.def || 0) * 900 + (o.dmg || 0) * 700 + (o.crit || 0) * 900 + (o.spd || 0) * 800 + (o.sta || 0) * 1.5 + (o.coin || 0) * 200 + (o.critDmg || 0) * 400 + (o.melee || 0) * 500 + (o.gun || 0) * 500 + (o.rate || 0) * 700 + (o.reload || 0) * 300 + (o.regen || 0) * 40 + (o.xp || 0) * 200 + (it[8] >= 0 ? 25 * TRAIT_QP[it[1]] : 0)); };
 // totals from what is worn (cached until the outfit changes)
 var _gTot = null;
 function gearStat(k) {
-  if (!_gTot) { _gTot = {}; for (const s of GSLOT) { const it = S.gear && S.gear[s]; if (!it) continue; const o = gStats(it); for (const kk in o) _gTot[kk] = (_gTot[kk] || 0) + o[kk]; if (it[8] >= 0 && gDur(it) > 0) _gTot['t' + it[8]] = (_gTot['t' + it[8]] || 0) + TRAIT_QP[it[1]]; } const sc = {}; for (const s of GSLOT) { const it = S.gear && S.gear[s]; if (it && gDur(it) > 0) sc[it[3]] = (sc[it[3]] || 0) + 1; } const best = Math.max(0, ...Object.values(sc)); _gTot.setN = best;
-    if (best >= 4) { _gTot.dmg = (_gTot.dmg || 0) + .08; _gTot.def = (_gTot.def || 0) + .04; } if (best >= 6) { _gTot.hp = (_gTot.hp || 0) + 60; _gTot.crit = (_gTot.crit || 0) + .04; }
+  if (!_gTot) { _gTot = {}; for (const s of GSLOT) { const it = S.gear && S.gear[s]; if (!it) continue; const o = gStats(it); for (const kk in o) _gTot[kk] = (_gTot[kk] || 0) + o[kk]; if (it[8] >= 0 && gDur(it) > 0) _gTot['t' + it[8]] = (_gTot['t' + it[8]] || 0) + TRAIT_QP[it[1]]; } gsApply(_gTot);
     for (const kk in GCAP) if (_gTot[kk] > GCAP[kk]) _gTot[kk] = GCAP[kk]; }
   return _gTot[k] || 0;
 }
@@ -6532,16 +6531,17 @@ function rollQuality(tier, bonus) {
   const t = clamp(tier, 1, 10) - 1 + (bonus || 0), w = GQ_W.map((v, k) => v * Math.exp(k * t * .12) * (k === 0 ? Math.exp(-.25 * t) : k === 1 ? Math.exp(-.08 * t) : 1));
   let r = Math.random() * w.reduce((a, b) => a + b, 0); for (let k = 0; k < w.length; k++) { r -= w[k]; if (r <= 0) return k; } return 0;
 }
-function makeGear(tier, lv, minQ, bonus) {
+function makeGear(tier, lv, minQ, bonus, drop) {
   const q = Math.max(minQ || 0, rollQuality(tier, bonus));
-  return gFix([Math.floor(Math.random() * GSLOT.length), q, clamp(lv | 0, 1, 100), clamp(tier, 1, 10) - 1, Math.floor(Math.random() * 2147483647), 100, 0]);
+  let set = clamp(tier, 1, 10) - 1; if (drop) { const r = gsRoll(tier, lv, drop === 2); set = r[0]; lv = r[1]; }
+  return gFix([Math.floor(Math.random() * GSLOT.length), q, clamp(lv | 0, 1, 100), set, Math.floor(Math.random() * 2147483647), 100, 0]);
 }
 const GDROP = { walker: .009, runner: .011, brute: .04 };
 function gearDropFor(z) {
   const tier = tierAt(z.pos.x, z.pos.z), lv = z.lv || 1;
-  if (z.boss) { const n = Math.random() < .35 ? 2 : 1; for (let i = 0; i < n; i++) dropGear(gImmortal(makeGear(tier, lv, 2, 1.5)), z.pos.x, z.pos.z); return; }
+  if (z.boss) { const n = Math.random() < .35 ? 2 : 1; for (let i = 0; i < n; i++) dropGear(gImmortal(makeGear(tier, lv, 2, 1.5, 2)), z.pos.x, z.pos.z); return; }
   const ch = (GDROP[z.type] || .02) * (typeof dm === 'function' ? dm('gdrop', 1) : 1) * (z.elite ? 15 : 1) * (1 + .04 * (tier - 1)) * rareMul();
-  if (Math.random() < ch) dropGear(gImmortal(makeGear(tier, lv, z.elite ? 1 : 0, z.elite ? .8 : 0)), z.pos.x, z.pos.z);
+  if (Math.random() < ch) dropGear(gImmortal(makeGear(tier, lv, z.elite ? 1 : 0, z.elite ? .8 : 0, 1)), z.pos.x, z.pos.z);
 }
 // 不朽: only from monsters, a hundred times rarer than 神话 (one 神话 drop in a hundred turns into it)
 function gImmortal(it) { if (it[1] === 5 && Math.random() < .01) { it[1] = 6; it[2] = 100; it[5] = 100; it[6] = 0; it.length = 8; it[7] = it[7] | 0; afxGen(it); try { banner('不朽装备！', '掉落了「' + gName(it) + '」，永不损坏', 4); } catch (e) { } } return it; }
@@ -6581,6 +6581,7 @@ function outfitOn(h, gear) {
   if (h._outfit) for (const m of h._outfit) if (m.parent) m.parent.remove(m);
   const out = h._outfit = [], add = (w, ht, d, col, x, y, z, parent) => { out.push(box(w, ht, d, col, x, y, z, parent)); };
   const look = s => { const it = gear && gear[s]; if (!it) return null; const st = GSET[it[3] % GSET.length], q = GQ[it[1]]; return { m: mat(st[1]), t: it[1] >= 4 ? new THREE.MeshBasicMaterial({ color: q.h }) : mat(it[1] >= 2 ? q.h : st[2]) }; };
+  if (typeof gsLook === 'function') { try { for (const s of GSLOT) { const it = gear && gear[s]; if (it) gsLook(h, it, out); } return; } catch (e) { console.warn('gsLook', e); for (const m of out) if (m.parent) m.parent.remove(m); out.length = 0; } }
   let L;
   if ((L = look('helm'))) { add(.54, .3, .54, L.m, 0, h.hip + 1.36, 0, h.body); add(.56, .06, .56, L.t, 0, h.hip + 1.22, 0, h.body); add(.4, .1, .12, L.t, 0, h.hip + 1.18, .26, h.body); }
   if ((L = look('armor'))) { add(.72, .62, .46, L.m, 0, h.hip + .5, 0, h.body); add(.74, .08, .48, L.t, 0, h.hip + .78, 0, h.body); add(.3, .22, .06, L.t, 0, h.hip + .5, .24, h.body); }
@@ -6987,7 +6988,7 @@ function gearDetail(box) {
     const durHtml = it => { if (it[1] === 6) return '<span class="gdtx" style="color:#16e0a8">不朽：永不损坏 · 等级永远最高 · 所有词条都能洗练</span>'; const d = gDur(it), left = GREP_MAX - gRep(it); return '<div class="gdur"><i style="width:' + d + '%;background:' + (d > 50 ? '#8fe05a' : d > 20 ? '#ffd24a' : '#ff5a4a') + '"></i></div><span class="gdtx">耐久 ' + Math.ceil(d) + '%' + (d <= 0 ? ' · 已损坏' : '') + ' · ' + (left > 0 ? '还能修理 ' + left + ' 次' : '不能再修，坏了就报废') + '</span>'; };
     d.innerHTML = '<div class="nm" style="font-size:18px;font-weight:900">' + g[1] + '</div>' + (cur ? card(cur, ' · 穿着中') : '<p class="dd">这个部位还没有装备。打丧尸会掉落，越深的区域越容易出好品质，首领必掉。</p>');
     if (cur) { const u = document.createElement('button'); u.className = 'sbtn ghostb'; u.textContent = '脱下'; u.addEventListener('click', () => { unequipGear(slot); renderBag(); }); d.appendChild(u); d.appendChild(enhBtn(cur)); { const n = document.createElement('div'); n.className = 'snote nsrc intro'; n.textContent = '强化石获取：' + ((ITEMS.estone && ITEMS.estone.src) || ''); d.appendChild(n); } rerollBtns(cur).forEach(b => d.appendChild(b)); }
-    { const sn = gearStat('setN') || 0; const n = document.createElement('div'); n.className = 'snote intro'; n.textContent = '套装：穿同一地区的装备 4 件 → 伤害 +8%、减伤 +4%；6 件 → 再加生命 +60、暴击 +4%。现在最多 ' + sn + ' 件同套' + (sn >= 6 ? '（6 件套生效）' : sn >= 4 ? '（4 件套生效）' : '') + '。'; d.appendChild(n); }
+    { const n = document.createElement('div'); n.className = 'snote intro'; n.style.whiteSpace = 'pre-line'; n.textContent = gsNote(); d.appendChild(n); }
     const mine = S.ginv.map((it, i) => [it, i]).filter(([it]) => gSlot(it) === slot).sort((a, b) => gScore(b[0]) - gScore(a[0]));
     const h3 = document.createElement('div'); h3.className = 'snote'; h3.textContent = mine.length ? '背包里的' + g[1] + '（' + mine.length + ' 件）：' : '背包里没有别的' + g[1] + '。'; d.appendChild(h3);
     for (const [it, i] of mine) { const w = document.createElement('div'); const diff = gScore(it) - (cur ? gScore(cur) : 0);
@@ -25441,7 +25442,7 @@ function g3Render(box, slot, name) {
   if (mine.length && !G3PICK) { const svg = (GEAR.find(g => g[0] === slot) || [])[2] || '';
     h += '<div class="g3grid">' + mine.map(([it, i]) => { const Q = GQ[it[1]], df = gScore(it) - (cur ? gScore(cur) : 0);
       return '<button class="g3t' + (i === G3.cmp ? ' on' : '') + '" data-i="' + i + '" style="--qc:' + Q.c + '"><svg viewBox="0 0 24 24" fill="' + Q.c + '" aria-hidden="true"><path d="' + svg + '"/></svg><b>' + Q.n + '</b><small>Lv.' + it[2] + (it[7] ? ' +' + it[7] : '') + '</small><em class="' + (df > 0 ? 'gup' : df < 0 ? 'gdn' : '') + '">' + (df > 0 ? '▲' + df : df < 0 ? '▼' + (-df) : '=') + '</em></button>'; }).join('') + '</div>'; }
-  { const sn = gearStat('setN') || 0; h += '<div class="snote intro">套装：同一地区 4 件 → 伤害 +8%、减伤 +4%；6 件 → 再加生命 +60、暴击 +4%。现在最多 ' + sn + ' 件同套' + (sn >= 6 ? '（6 件套生效）' : sn >= 4 ? '（4 件套生效）' : '') + '。</div>'; }
+  { h += '<div class="snote intro" style="white-space:pre-line">' + gsNote() + '</div>'; }
   const low = S.ginv.filter(it => it[1] <= 1).length;
   d.innerHTML = h;
   if (low) { const b = document.createElement('button'); b.className = 'sbtn ghostb'; b.textContent = '一键分解所有普通和特级装备（' + low + ' 件）';
@@ -48033,6 +48034,255 @@ BOSSM['雪原猎手'] = { k: 1.65, sc: 2.9, build() {
   K.legs4({ foot: 'claw', sc: 1.2, greave: M.gold, flame: ['rgba(150,215,255,1)', 'rgba(255,255,255,1)'], fy: 1.2, hy: 1.22 });
   K.motes(18, () => [(Math.random() - .5) * 1.3, .3 + Math.random() * 1.5, .9 - Math.random() * 2.2], [0xffffff, 0xaee6ff]);
   return K.finish(H, [.6, .2]); } };
+/* ============ GEAR SETS 2.0 (owner 18 Dec: 每个区都有自己的装备，装备对应玩家等级掉落但上下浮动，要做属性套装效果，样子也要不一样) ============
+   Two families share the same 6 slots and the same qualities (普通 … 神话, 不朽):
+   · 区域套装 (set id 0-9, one per land): drops follow YOUR level (land = ceil(level/10), 15% a land lower / 15% a land higher,
+     item level = your level ± 3). 2 / 4 / 6 pieces give stats, 6 pieces also give one effect of its own (GSEF below).
+   · 普通装备 (set id 10-14: 皮衣 兽皮 铁甲 工装 军用): drop by the land you fight in (level = the monster's level).
+     2 / 4 / 6 pieces give plain stats only, no special effect.
+   Old pieces keep their id (0-9 were the regional looks, so they simply become the regional sets).
+   Every set has its own look (shapes, not only colours) built from boxes / cones / cylinders in `gsLook`. */
+const GS_REG = 10;                       // ids below this are regional sets
+const GSN_REG = ['灰港拾荒者', '枯木林猎人', '流沙行者', '腐沼防毒', '寒霜极地', '铁锈防暴', '赤岩岩甲', '熔火耐热', '暗影之袭', '余烬之心'];
+const GSN_ORD = ['皮衣', '兽皮', '铁甲', '工装', '军用'];
+const GSN_SLOT = [
+  ['皮帽', '皮夹克', '皮手套', '皮裤', '皮靴', '皮背包'], ['兽皮帽', '兽皮甲', '兽皮手套', '兽皮裙', '兽皮靴', '毛皮背篓'],
+  ['铁盔', '铁甲', '铁护手', '铁护腿', '铁战靴', '铁背甲'], ['安全帽', '工装背带服', '工作手套', '工装裤', '工作靴', '工具背包'],
+  ['作战头盔', '防弹背心', '战术手套', '战术裤', '作战靴', '战术背包']];
+GSET.push(['皮衣', 0x6b4a2e, 0x3a2818], ['兽皮', 0x8a6a48, 0xd8c8a0], ['铁甲', 0x7a828c, 0x3a3e46], ['工装', 0xc08a2a, 0x2f4f6f], ['军用', 0x4a5a3a, 0x2a2a24]);
+// accent (glow) colour and parts per set
+const GS_LOOK = [
+  { a: 0xffc94a, k: ['cap', 'vest', 'wrap', 'cargo', 'tall', 'ruck'] },
+  { a: 0x9bd16f, k: ['antler', 'hide', 'wrap', 'skirt', 'wrap', 'quiver'] },
+  { a: 0xffd27a, k: ['turban', 'robe', 'wrap', 'skirt', 'wrap', 'cloth'] },
+  { a: 0x9dff6a, k: ['mask', 'hazmat', 'gauntlet', 'cargo', 'tall', 'tanks'] },
+  { a: 0x9fe8ff, k: ['fur', 'parka', 'fur', 'fur', 'fur', 'sled'] },
+  { a: 0x4fb0ff, k: ['riot', 'riotp', 'gauntlet', 'plate', 'greave', 'shield'] },
+  { a: 0xff9a4a, k: ['rock', 'rockp', 'gauntlet', 'rockl', 'greave', 'slab'] },
+  { a: 0xff6a1a, k: ['forge', 'forgep', 'gauntlet', 'plate', 'flame', 'furnace'] },
+  { a: 0xb98aff, k: ['shadow', 'shadowp', 'claw', 'skirt', 'spike', 'cloak'] },
+  { a: 0xff7a2a, k: ['ember', 'emberp', 'claw', 'rockl', 'flame', 'fins'] },
+  { a: 0, k: ['cap', 'jacket', 'wrap', 'cargo', 'tall', 'ruck'] }, { a: 0, k: ['fur', 'hide', 'fur', 'skirt', 'fur', 'sled'] },
+  { a: 0, k: ['iron', 'plate', 'gauntlet', 'plate', 'greave', 'shield'] }, { a: 0, k: ['hard', 'overall', 'wrap', 'cargo', 'tall', 'ruck'] },
+  { a: 0, k: ['tac', 'tacv', 'wrap', 'cargo', 'greave', 'ruck'] }];
+
+function gsetName(it) {
+  const s = it[3] | 0, sl = GSLOT.indexOf(gSlot(it)), enh = it[7] > 0 ? ' +' + it[7] : '';
+  if (s >= GS_REG && GSN_SLOT[s - GS_REG]) return GSN_SLOT[s - GS_REG][sl] + enh;
+  return null;
+}
+const gsSetName = s => s < GS_REG ? GSN_REG[s] + '套装' : GSN_ORD[s - GS_REG] + '套装';
+
+/* ---- set bonuses: cumulative 2 / 4 / 6 pieces ---- */
+const GSB = [
+  /* 0 灰港拾荒者 */ [{ coin: .10 }, { sta: 25, gather: .12, hp: 40 }, { coin: .12, hp: 60, sta: 15 }],
+  /* 1 枯木林猎人 */ [{ crit: .03 }, { critDmg: .15, dmg: .03 }, { crit: .03, dmg: .04 }],
+  /* 2 流沙行者   */ [{ spd: .03 }, { def: .03, sta: 20 }, { spd: .03, def: .03 }],
+  /* 3 腐沼防毒   */ [{ hp: 50 }, { def: .03, hp: 50 }, { hp: 80, def: .03 }],
+  /* 4 寒霜极地   */ [{ def: .03 }, { hp: 80, def: .02 }, { hp: 80, def: .03 }],
+  /* 5 铁锈防暴   */ [{ def: .02 }, { def: .03, hp: 60 }, { def: .03, hp: 80 }],
+  /* 6 赤岩岩甲   */ [{ def: .03 }, { hp: 100 }, { hp: 100, def: .02 }],
+  /* 7 熔火耐热   */ [{ dmg: .03 }, { dmg: .03, hp: 60 }, { dmg: .03, hp: 80 }],
+  /* 8 暗影之袭   */ [{ crit: .03 }, { dodge: .04, critDmg: .15 }, { crit: .03, dodge: .03, critDmg: .15 }],
+  /* 9 余烬之心   */ [{ dmg: .04 }, { dmg: .04, hp: 100, crit: .03 }, { dmg: .04, crit: .03, hp: 100 }],
+  /* 10 皮衣 */ [{ spd: .02 }, { crit: .03, sta: 15 }, { spd: .03, crit: .03, dodge: .02 }],
+  /* 11 兽皮 */ [{ hp: 40 }, { def: .03 }, { hp: 120, def: .03 }],
+  /* 12 铁甲 */ [{ def: .02 }, { def: .03, hp: 60 }, { def: .04, hp: 100 }],
+  /* 13 工装 */ [{ coin: .10 }, { sta: 20, gather: .10 }, { coin: .15, gather: .10, heal: .10 }],
+  /* 14 军用 */ [{ dmg: .02 }, { dmg: .03, crit: .02 }, { dmg: .04, crit: .03, critDmg: .10 }]];
+// the one effect each regional set gets at 6 pieces (text shown in the gear window)
+const GSEF = [
+  '「拾荒」击杀有 20% 额外掉落余烬币', '「猎杀」攻击生命高于 90% 的怪物，伤害 +30%', '「沙盾」每 15 秒自动挡下一次攻击',
+  '「毒雾」命中的怪物中毒 3 秒（每秒约 15% 武器伤害）', '「霜甲」打你的怪物被减速 2 秒；生命低于 35% 时无敌 1.5 秒（60 秒一次）',
+  '「反震」受到的伤害 35% 反弹给攻击者', '「岩肤」生命低于 50% 时，受到的伤害 -12%', '「熔火」3.5 米内的怪物每 0.5 秒受到 12% 武器伤害的灼烧',
+  '「暗袭」暴击有 12% 概率追加一次 60% 伤害的暗击', '「余烬」击杀叠加 +3% 伤害（最多 10 层，8 秒内没击杀才会掉）'];
+function gsCounts() { const sc = {}; for (const s of GSLOT) { const it = S.gear && S.gear[s]; if (it && gDur(it) > 0) sc[it[3] | 0] = (sc[it[3] | 0] || 0) + 1; } return sc; }
+// called from gearStat (l_gear.js) with the totals object
+function gsApply(T) {
+  const sc = gsCounts(); let best = 0;
+  for (const id in sc) { const n = sc[id]; if (n > best) best = n; T['gs' + id] = n; const B = GSB[id]; if (!B) continue;
+    for (let tier = 0; tier < 3; tier++) if (n >= [2, 4, 6][tier]) for (const k in B[tier]) T[k] = (T[k] || 0) + B[tier][k]; }
+  T.setN = best;
+}
+const gsN = id => gearStat('gs' + id);
+const gsOff = () => { try { return typeof pvpIn === 'function' && pvpIn(); } catch (e) { return false; } };
+function gsNote() {
+  const sc = gsCounts(), ids = Object.keys(sc).filter(i => sc[i] >= 1).sort((a, b) => sc[b] - sc[a]);
+  let h = '套装：同一套 2 / 4 / 6 件各有加成；区域套装 6 件还有一个自己的特殊效果。';
+  if (!ids.length) return h + '你还没穿成套的装备。';
+  for (const id of ids.slice(0, 2)) { const n = sc[id], B = GSB[id]; if (!B) continue;
+    h += '\n【' + gsSetName(+id) + ' ' + n + '/6】'; const nm = { hp: '生命', def: '减伤', dmg: '伤害', crit: '暴击率', critDmg: '暴击伤害', spd: '移速', sta: '体力', coin: '余烬币', gather: '采集', heal: '医疗包', dodge: '闪避' };
+    [2, 4, 6].forEach((c, t) => { h += '\n' + (n >= c ? '✔ ' : '· ') + c + ' 件：' + Object.keys(B[t]).map(k => nm[k] + ' +' + (B[t][k] < 1 ? Math.round(B[t][k] * 100) + '%' : B[t][k])).join('、'); });
+    if (+id < GS_REG) h += '\n' + (n >= 6 ? '✔ ' : '· ') + '6 件特效：' + GSEF[id]; }
+  return h;
+}
+
+/* ---- drops ---- */
+const GSO_RANGE = [[1, 3], [2, 5], [3, 8], [1, 6], [6, 10]];      // lands where each ordinary set is common
+const GS_P_REG = .4, GS_P_REG_BOSS = .7;                             // chance that a monster drop is a regional set
+function gsRoll(tier, lv, boss) {
+  if (Math.random() < (boss ? GS_P_REG_BOSS : GS_P_REG)) {
+    const pl = Math.max(1, S.level | 0), r = Math.random(), land = clamp(Math.ceil(pl / 10) + (r < .15 ? -1 : r > .85 ? 1 : 0), 1, 10);
+    return [land - 1, clamp(pl + Math.floor(Math.random() * 7) - 3, 1, 100)];
+  }
+  const w = GSO_RANGE.map(([a, b]) => tier >= a && tier <= b ? 1 : .1), tot = w.reduce((a, b) => a + b, 0); let r = Math.random() * tot, i = 0;
+  for (; i < w.length - 1; i++) { r -= w[i]; if (r <= 0) break; }
+  return [GS_REG + i, lv];
+}
+
+/* ---- effects at 6 pieces (regional sets) ---- */
+const GSX = { cd: {}, em: { n: 0, t: 0 }, ft: 0, nt: 0 };
+killZombie = (o => function (z) {
+  const had = z && !z.dead && !z.animal; const r = o.apply(this, arguments);
+  try { if (had && !gsOff() && !S.dead) {
+    if (gsN(0) >= 6 && Math.random() < .2) { const c = Math.round(6 + (z.lv || 1) * 1.5); S.coin += c; if (S.t > GSX.ft) { GSX.ft = S.t + 3; feed('+' + c + ' 余烬币（拾荒）', '#ffc94a'); } }
+    if (gsN(9) >= 6) { GSX.em.n = Math.min(10, GSX.em.n + 1); GSX.em.t = S.t + 8; }
+  } } catch (e) { } return r; })(killZombie);
+dmgRoll = (o => function (z, base) {
+  const r = o.apply(this, arguments);
+  try { if (r && z && !gsOff()) {
+    if (gsN(1) >= 6 && z.hp > z.max * .9) r.d *= 1.3;
+    if (gsN(9) >= 6 && GSX.em.n > 0 && S.t < GSX.em.t) r.d *= 1 + .03 * GSX.em.n;
+    if (gsN(3) >= 6 && !z.dead) { z.g2pT = Math.max(z.g2pT || 0, 3); z.g2pD = Math.max(z.g2pD || 0, weaponDmg() * .15); }
+    if (gsN(8) >= 6 && r.crit && !z.dead && Math.random() < .12) { const d2 = r.d * .6; setTimeout(() => { try { if (!z.dead) { hurtZombie(z, d2, 0, 0); burst(z.pos.x, 1.2 * (z.sc || 1), z.pos.z, 0xb98aff, 6, 4); } } catch (e) { } }, 140); }
+  } } catch (e) { } return r; })(dmgRoll);
+takeDamage = (o => function (n, src) {
+  try { if (!S.dead && !(S.invT > 0) && n > 0 && !gsOff()) {
+    if (gsN(2) >= 6 && S.t >= (GSX.cd.sand || 0)) { GSX.cd.sand = S.t + 15; burst(player.pos.x, 1.3, player.pos.z, 0xe0c080, 12, 4); feed('沙盾挡下了一次攻击', '#ffd27a'); return; }
+    if (gsN(4) >= 6) { if (src && typeof src === 'object' && 'slowT' in src) src.slowT = Math.max(src.slowT || 0, 2);
+      if (S.hp - n < S.maxHp * .35 && S.t >= (GSX.cd.frost || 0)) { GSX.cd.frost = S.t + 60; S.invT = 1.5; burst(player.pos.x, 1.3, player.pos.z, 0x9fe8ff, 16, 5); banner('霜甲', '无敌 1.5 秒', 1.4); return; } }
+    if (gsN(5) >= 6 && src && typeof src === 'object' && typeof src.hp === 'number' && src.pos && !src.dead) { try { hurtZombie(src, n * .35, 0, 0); } catch (e) { } }
+    if (gsN(6) >= 6 && S.hp < S.maxHp * .5) { arguments[0] = n * .88; }
+  } } catch (e) { }
+  return o.apply(this, arguments); })(takeDamage);
+petsTick = (o => function (dt) {
+  const r = o(dt);
+  try { if (S.started && !S.paused && !S.dead && !gsOff()) {
+    if (GSX.em.n > 0 && S.t >= GSX.em.t) GSX.em.n = 0;
+    GSX.nt += dt;
+    if (GSX.nt >= .5) { const t = GSX.nt; GSX.nt = 0;
+      if (gsN(7) >= 6) { const d = weaponDmg() * .12; for (const z of zombies) { if (z.dead || z.animal || z.mirror) continue; if (Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) < 3.5 + (z.sc || 1) * .4) { hurtZombie(z, d, 0, 0); if (Math.random() < .3) burst(z.pos.x, .6, z.pos.z, 0xff6a1a, 2, 2); } } } }
+  } } catch (e) { } return r; })(petsTick);
+
+/* ---- looks ---- */
+const GSM = {}, GSG = {};
+const gsMat = (c, glow) => { const k = (glow ? 'g' : 'l') + c; return GSM[k] || (GSM[k] = glow ? new THREE.MeshBasicMaterial({ color: c }) : mat(c)); };
+const gsDark = c => { const r = ((c >> 16) & 255) * .6 | 0, g = ((c >> 8) & 255) * .6 | 0, b = (c & 255) * .6 | 0; return (r << 16) | (g << 8) | b; };
+function gsGeo(kind, d) {
+  const k = kind + d.join('_'); if (GSG[k]) return GSG[k];
+  return GSG[k] = kind === 'b' ? new THREE.BoxGeometry(d[0], d[1], d[2]) : kind === 'c' ? new THREE.ConeGeometry(d[0], d[1], d[2] || 5) : kind === 'y' ? new THREE.CylinderGeometry(d[0], d[1], d[2], d[3] || 6) : new THREE.OctahedronGeometry(1);
+}
+// look for one gear piece; `out` collects the meshes so outfitOn can remove them later
+function gsLook(h, it, out) {
+  const st = GSET[it[3] % GSET.length], LK = GS_LOOK[it[3] % GS_LOOK.length], q = GQ[it[1]], s = gSlot(it), kind = LK.k[GSLOT.indexOf(s)], hip = h.hip;
+  const C = { m: gsMat(st[1]), t: gsMat(st[2]), d: gsMat(gsDark(st[1])), a: gsMat(LK.a || st[2], !!LK.a), q: it[1] >= 4 ? gsMat(q.h, true) : gsMat(it[1] >= 2 ? q.h : st[2]), g: gsMat(0x1a1d24) };
+  // P(kind, dims, material key, x, y, z, parent, rx, ry, rz)
+  const P = (k, d, m, x, y, z, par, rx, ry, rz) => { const g = new THREE.Mesh(gsGeo(k, d), C[m]); g.position.set(x, y, z); if (rx) g.rotation.x = rx; if (ry) g.rotation.y = ry; if (rz) g.rotation.z = rz; par.add(g); out.push(g); return g; };
+  const B = (w, ht, d, m, x, y, z, par, rx, ry, rz) => P('b', [w, ht, d], m, x, y, z, par, rx, ry, rz);
+  const arms = [[h.armL, -1], [h.armR, 1]], legs = [[h.legL, -1], [h.legR, 1]], bd = h.body, Hc = hip + 1.05, hasA = !!LK.a;
+  if (s === 'helm') {
+    switch (kind) {
+      case 'cap': B(.5, .14, .5, 'm', 0, Hc + .24, 0, bd); B(.5, .04, .22, 't', 0, Hc + .18, .33, bd); B(.52, .05, .52, 'q', 0, Hc + .16, 0, bd); break;
+      case 'antler': B(.52, .1, .52, 'm', 0, Hc + .24, 0, bd); B(.52, .4, .08, 'm', 0, Hc, -.24, bd); B(.08, .4, .46, 'm', -.24, Hc, 0, bd); B(.08, .4, .46, 'm', .24, Hc, 0, bd); B(.54, .05, .54, 'q', 0, Hc + .19, 0, bd);
+        for (const x of [-1, 1]) { P('c', [.05, .4, 4], 't', x * .16, Hc + .46, 0, bd, 0, 0, -x * .25); P('c', [.035, .2, 4], 't', x * .27, Hc + .5, 0, bd, 0, 0, -x * .9); } break;
+      case 'turban': for (let i = 0; i < 3; i++) B(.56 - i * .04, .1, .56 - i * .04, i === 1 ? 't' : 'm', 0, Hc + .18 + i * .09, 0, bd, 0, i * .35, 0); B(.2, .5, .06, 'm', .05, Hc - .05, -.3, bd, 0, 0, .1); B(.5, .12, .06, 'd', 0, Hc - .1, .26, bd); B(.54, .04, .54, 'q', 0, Hc + .14, 0, bd); break;
+      case 'mask': B(.54, .26, .54, 'm', 0, Hc + .2, 0, bd); B(.4, .26, .1, 'd', 0, Hc - .08, .27, bd); B(.13, .1, .05, 'a', -.12, Hc + .02, .33, bd); B(.13, .1, .05, 'a', .12, Hc + .02, .33, bd); P('y', [.07, .07, .2, 6], 'g', 0, Hc - .14, .37, bd, Math.PI / 2); B(.56, .04, .56, 'q', 0, Hc + .1, 0, bd); break;
+      case 'fur': B(.62, .22, .62, 't', 0, Hc + .24, 0, bd); B(.56, .12, .56, 'm', 0, Hc + .36, 0, bd); B(.1, .28, .22, 't', -.34, Hc - .04, 0, bd); B(.1, .28, .22, 't', .34, Hc - .04, 0, bd); B(.6, .05, .6, 'q', 0, Hc + .13, 0, bd); break;
+      case 'riot': B(.56, .34, .56, 'm', 0, Hc + .16, 0, bd); B(.5, .17, .07, 'g', 0, Hc + .02, .3, bd); B(.52, .05, .08, 'a', 0, Hc - .08, .31, bd); B(.12, .08, .44, 't', 0, Hc + .36, 0, bd); B(.36, .12, .08, 'd', 0, Hc - .2, .28, bd); B(.58, .04, .58, 'q', 0, Hc + .0, 0, bd); break;
+      case 'rock': B(.58, .2, .58, 'm', 0, Hc + .22, 0, bd); B(.5, .3, .5, 'd', 0, Hc + .02, 0, bd); for (const [x, z] of [[-.16, -.1], [.12, .12], [0, -.2]]) P('c', [.09, .3, 4], 't', x, Hc + .42, z, bd, 0, x * 3, 0); B(.14, .2, .5, 't', -.32, Hc + .08, 0, bd, 0, 0, .3); B(.14, .2, .5, 't', .32, Hc + .08, 0, bd, 0, 0, -.3); B(.56, .04, .56, 'q', 0, Hc + .12, 0, bd); break;
+      case 'forge': B(.56, .3, .56, 'm', 0, Hc + .18, 0, bd); B(.46, .07, .06, 'a', 0, Hc + .05, .29, bd); P('y', [.05, .05, .3, 6], 't', -.3, Hc + .22, -.1, bd); P('y', [.05, .05, .3, 6], 't', .3, Hc + .22, -.1, bd); B(.14, .06, .14, 'a', 0, Hc + .36, 0, bd); B(.58, .04, .58, 'q', 0, Hc + .02, 0, bd); break;
+      case 'shadow': B(.54, .12, .54, 'm', 0, Hc + .24, 0, bd); B(.54, .46, .1, 'm', 0, Hc, -.26, bd); B(.08, .46, .5, 'd', -.26, Hc, 0, bd); B(.08, .46, .5, 'd', .26, Hc, 0, bd); P('c', [.2, .5, 4], 'd', 0, Hc + .4, -.2, bd, -.7); B(.1, .05, .04, 'a', -.1, Hc + .06, .22, bd); B(.1, .05, .04, 'a', .1, Hc + .06, .22, bd); B(.55, .04, .55, 'q', 0, Hc + .19, 0, bd); break;
+      case 'ember': B(.56, .28, .56, 'm', 0, Hc + .18, 0, bd); for (let i = -2; i <= 2; i++) P('c', [.06, .3 + (2 - Math.abs(i)) * .09, 4], 'a', i * .12, Hc + .4, 0, bd, 0, 0, -i * .12); B(.4, .06, .05, 'a', 0, Hc + .04, .29, bd); B(.58, .04, .58, 'q', 0, Hc + .04, 0, bd); break;
+      case 'tac': B(.56, .3, .56, 'm', 0, Hc + .18, 0, bd); B(.5, .08, .5, 'd', 0, Hc + .36, 0, bd); P('y', [.05, .05, .22, 6], 'g', .12, Hc + .22, .34, bd, Math.PI / 2); B(.56, .05, .56, 'q', 0, Hc + .03, 0, bd); B(.06, .24, .06, 't', -.28, Hc - .12, .1, bd); break;
+      case 'iron': B(.56, .4, .56, 'm', 0, Hc + .12, 0, bd); B(.4, .05, .05, 'g', 0, Hc + .06, .29, bd); B(.12, .1, .5, 't', 0, Hc + .36, 0, bd); B(.58, .04, .58, 'q', 0, Hc - .06, 0, bd); break;
+      case 'hard': B(.58, .14, .58, 'm', 0, Hc + .26, 0, bd); B(.14, .06, .5, 't', 0, Hc + .34, 0, bd); B(.56, .05, .22, 'm', 0, Hc + .2, .34, bd); B(.12, .1, .06, 'q', 0, Hc + .26, .3, bd); break;
+      default: B(.54, .3, .54, 'm', 0, Hc + .2, 0, bd); B(.56, .06, .56, 'q', 0, Hc + .1, 0, bd);
+    }
+  } else if (s === 'armor') {
+    const Y = hip + .46;
+    const chest = (w, ht, d) => B(w, ht, d, 'm', 0, Y, 0, bd), band = () => B(.74, .06, .48, 'q', 0, hip + .76, 0, bd), belt = () => { B(.68, .1, .42, 't', 0, hip + .12, 0, bd); B(.14, .1, .06, 'a', 0, hip + .12, .22, bd); };
+    switch (kind) {
+      case 'vest': chest(.7, .58, .44); B(.1, .66, .46, 't', -.16, Y + .02, 0, bd, 0, 0, .2); B(.1, .66, .46, 't', .16, Y + .02, 0, bd, 0, 0, -.2); for (const x of [-.22, 0, .22]) B(.16, .16, .1, 'd', x, hip + .26, .26, bd); band(); belt(); break;
+      case 'jacket': chest(.7, .6, .46); B(.6, .1, .5, 'd', 0, hip + .82, 0, bd); B(.04, .6, .05, 't', 0, Y, .24, bd); B(.14, .12, .06, 'd', -.2, hip + .34, .24, bd); B(.14, .12, .06, 'd', .2, hip + .34, .24, bd); B(.74, .1, .5, 'm', 0, hip + .1, 0, bd); band(); break;
+      case 'hide': chest(.7, .56, .44); B(.9, .16, .56, 't', 0, hip + .82, 0, bd); B(.76, .1, .46, 'd', 0, hip + .14, 0, bd); for (const x of [-.22, 0, .22]) B(.12, .24, .05, 't', x, hip - .02, .22, bd); B(.12, .3, .05, 'a', .2, hip + .5, .24, bd, 0, 0, .3); band(); break;
+      case 'robe': chest(.68, .56, .44); B(.5, .56, .06, 'm', 0, hip - .02, .22, bd); B(.5, .56, .06, 'm', 0, hip - .02, -.22, bd); B(.12, .72, .5, 't', .12, Y + .04, 0, bd, 0, 0, -.5); B(.72, .12, .48, 'a', 0, hip + .08, 0, bd); band(); break;
+      case 'hazmat': chest(.72, .6, .48); B(.5, .5, .06, 'd', 0, Y - .02, .26, bd); B(.12, .1, .1, 'a', -.2, hip + .74, .26, bd); P('y', [.04, .04, .5, 5], 'g', .18, hip + .6, .28, bd, .3, 0, .6); B(.14, .14, .08, 'a', .2, hip + .3, .27, bd); band(); belt(); break;
+      case 'parka': chest(.8, .68, .56); B(.58, .16, .52, 't', 0, hip + .86, 0, bd); B(.84, .12, .6, 't', 0, hip + .1, 0, bd); B(.06, .5, .04, 'a', 0, Y, .29, bd); band(); break;
+      case 'riotp': chest(.76, .64, .5); for (let i = 0; i < 3; i++) B(.5, .1, .06, 'd', 0, hip + .2 + i * .14, .27, bd); B(.3, .24, .06, 't', 0, hip + .62, .27, bd); B(.78, .1, .52, 'g', 0, hip + .1, 0, bd); B(.12, .06, .06, 'a', 0, hip + .76, .28, bd); band(); break;
+      case 'rockp': chest(.7, .5, .46); B(.8, .24, .5, 'd', 0, hip + .62, 0, bd, 0, 0, .06); B(.5, .22, .5, 't', 0, hip + .24, 0, bd, 0, 0, -.08); B(.26, .24, .06, 'a', 0, hip + .46, .26, bd); band(); break;
+      case 'forgep': chest(.74, .6, .48); B(.22, .22, .06, 'a', 0, hip + .5, .27, bd); B(.6, .5, .08, 'd', 0, hip - .0, .24, bd); P('y', [.07, .07, .3, 6], 't', -.3, hip + .96, -.08, bd); P('y', [.07, .07, .3, 6], 't', .3, hip + .96, -.08, bd); band(); belt(); break;
+      case 'shadowp': chest(.62, .56, .4); B(.7, .9, .05, 'm', 0, hip + .2, -.26, bd); for (const y of [.3, .46, .62]) B(.3, .03, .05, 'a', 0, hip + y, .21, bd); B(.04, .5, .05, 'a', 0, Y, .21, bd); B(.66, .06, .44, 'q', 0, hip + .76, 0, bd); break;
+      case 'emberp': chest(.7, .56, .44); for (let i = 0; i < 4; i++) B(.5, .045, .06, 'a', 0, hip + .26 + i * .13, .26, bd); B(.12, .46, .06, 'a', 0, Y, .26, bd); B(.76, .1, .5, 'd', 0, hip + .1, 0, bd); band(); break;
+      case 'plate': chest(.76, .62, .5); B(.5, .3, .06, 't', 0, hip + .56, .27, bd); B(.12, .56, .06, 'd', 0, hip + .42, .27, bd); B(.78, .1, .52, 'g', 0, hip + .1, 0, bd); band(); break;
+      case 'overall': chest(.7, .56, .44); B(.14, .74, .46, 't', -.2, Y + .04, 0, bd); B(.14, .74, .46, 't', .2, Y + .04, 0, bd); B(.46, .2, .08, 'd', 0, hip + .36, .26, bd); B(.7, .04, .46, 'a', 0, hip + .24, 0, bd); B(.72, .06, .46, 'q', 0, hip + .78, 0, bd); break;
+      case 'tacv': chest(.74, .6, .48); for (const x of [-.22, 0, .22]) B(.17, .2, .1, 'd', x, hip + .3, .28, bd); B(.5, .14, .06, 't', 0, hip + .6, .27, bd); band(); belt(); break;
+      default: chest(.72, .6, .46); band();
+    }
+    // pauldrons / sleeve details on the arms
+    const SH = { rockp: 'rock', riotp: 'plate', plate: 'plate', emberp: 'spike', shadowp: 'one', hide: 'fur', parka: 'fur', forgep: 'plate', tacv: 'pad', hazmat: 'pad', jacket: 'cuff', vest: 'cuff', robe: 'cuff', overall: 'cuff' }[kind];
+    for (const [arm, sg] of arms) {
+      if (SH === 'rock') { B(.36, .16, .4, 'd', sg * .06, .06, 0, arm, 0, 0, sg * .2); P('c', [.07, .26, 4], 't', sg * .1, .24, 0, arm, 0, 0, sg * .3); B(.22, .28, .22, 'm', 0, -.2, 0, arm); }
+      else if (SH === 'plate') { B(.36, .14, .4, 'm', sg * .05, .08, 0, arm); B(.38, .04, .42, 'a', sg * .05, .0, 0, arm); B(.24, .3, .24, 'd', 0, -.2, 0, arm); }
+      else if (SH === 'spike') { B(.32, .12, .36, 'm', sg * .05, .08, 0, arm); for (const z of [-.1, .1]) P('c', [.05, .3, 4], 'a', sg * .12, .2, z, arm, 0, 0, sg * .5); B(.24, .26, .24, 'm', 0, -.2, 0, arm); }
+      else if (SH === 'one') { if (sg > 0) { B(.38, .14, .4, 'm', .06, .08, 0, arm); P('c', [.06, .34, 4], 'a', .14, .24, 0, arm, 0, 0, -.5); } else B(.24, .3, .24, 'm', 0, -.2, 0, arm); }
+      else if (SH === 'fur') { B(.4, .16, .44, 't', sg * .04, .08, 0, arm); B(.25, .3, .25, 'm', 0, -.2, 0, arm); }
+      else if (SH === 'pad') { B(.3, .1, .34, 'd', sg * .04, .08, 0, arm); B(.24, .3, .24, 'm', 0, -.2, 0, arm); }
+      else { B(.24, .3, .24, 'm', 0, -.2, 0, arm); B(.25, .05, .25, 't', 0, -.06, 0, arm); }
+      B(.255, .05, .255, 'q', 0, -.4, 0, arm);
+    }
+  } else if (s === 'gloves') {
+    for (const [arm, sg] of arms) {
+      B(.25, .22, .25, 'm', 0, -.76, 0, arm); B(.26, .05, .26, 'q', 0, -.64, 0, arm);
+      switch (kind) {
+        case 'wrap': B(.26, .05, .26, 't', 0, -.72, 0, arm); B(.26, .05, .26, 't', 0, -.8, 0, arm); break;
+        case 'fur': B(.32, .16, .32, 't', 0, -.66, 0, arm); break;
+        case 'gauntlet': B(.3, .34, .3, 'm', 0, -.52, 0, arm); B(.32, .06, .32, 't', 0, -.36, 0, arm); B(.14, .1, .06, 'a', 0, -.74, .15, arm); break;
+        case 'claw': for (const x of [-.07, 0, .07]) P('c', [.025, .2, 4], 'a', x, -.9, .1, arm, 1.9); B(.27, .06, .27, 'd', 0, -.68, 0, arm); break;
+        default: B(.27, .06, .27, 't', 0, -.7, 0, arm);
+      }
+    }
+  } else if (s === 'pants') {
+    for (const [leg, sg] of legs) {
+      B(.29, .78, .31, 'm', 0, -.42, 0, leg); B(.3, .07, .32, 'q', 0, -.1, 0, leg);
+      switch (kind) {
+        case 'cargo': B(.1, .22, .26, 'd', sg * .16, -.4, 0, leg); B(.3, .06, .32, 't', 0, -.58, 0, leg); break;
+        case 'skirt': B(.34, .46, .06, 'd', 0, -.36, .19, leg); B(.34, .46, .06, 'd', 0, -.36, -.19, leg); B(.3, .05, .08, 't', 0, -.6, .2, leg); break;
+        case 'fur': B(.34, .16, .34, 't', 0, -.1, 0, leg); B(.34, .12, .34, 't', 0, -.7, 0, leg); break;
+        case 'plate': B(.31, .34, .33, 't', 0, -.3, .01, leg); B(.3, .16, .34, 'd', 0, -.62, .01, leg); B(.12, .06, .06, 'a', 0, -.62, .18, leg); break;
+        case 'rockl': B(.32, .3, .34, 'd', 0, -.28, 0, leg); B(.3, .18, .34, 't', 0, -.62, .01, leg); P('c', [.05, .16, 4], 'a', 0, -.62, .22, leg, 1.57); break;
+        default: B(.3, .06, .32, 't', 0, -.58, 0, leg);
+      }
+    }
+  } else if (s === 'boots') {
+    for (const [leg, sg] of legs) {
+      B(.3, .3, .42, 'm', 0, -.86, .05, leg); B(.32, .06, .44, 'd', 0, -1.0, .05, leg); B(.31, .05, .43, 'q', 0, -.72, .05, leg);
+      switch (kind) {
+        case 'tall': B(.29, .42, .29, 'm', 0, -.58, 0, leg); B(.3, .06, .3, 't', 0, -.38, 0, leg); break;
+        case 'wrap': B(.3, .05, .3, 't', 0, -.6, 0, leg); B(.3, .05, .3, 't', 0, -.5, 0, leg); break;
+        case 'fur': B(.36, .16, .36, 't', 0, -.68, 0, leg); break;
+        case 'greave': B(.29, .5, .1, 'd', 0, -.52, .16, leg); B(.3, .1, .12, 't', 0, -.34, .16, leg); break;
+        case 'spike': P('c', [.045, .22, 4], 'a', 0, -.88, .3, leg, 1.57); B(.3, .4, .3, 'd', 0, -.62, 0, leg); P('c', [.04, .16, 4], 'a', 0, -.54, -.18, leg, -1.2); break;
+        case 'flame': B(.34, .08, .46, 'a', 0, -1.02, .05, leg); B(.29, .4, .29, 'd', 0, -.6, 0, leg); B(.3, .05, .3, 'a', 0, -.4, 0, leg); break;
+        default: B(.3, .06, .3, 't', 0, -.6, 0, leg);
+      }
+    }
+  } else if (s === 'pack') {
+    const Z = -.32, Y = hip + .45;
+    switch (kind) {
+      case 'ruck': B(.58, .76, .28, 'm', 0, Y, Z, bd); B(.46, .26, .1, 't', 0, hip + .26, Z - .17, bd); P('y', [.1, .1, .6, 6], 'd', 0, hip + .88, Z, bd, 0, 0, Math.PI / 2); B(.6, .05, .3, 'q', 0, hip + .62, Z, bd); break;
+      case 'quiver': P('y', [.1, .1, .7, 6], 't', -.12, Y + .06, Z, bd, 0, 0, .35); for (let i = 0; i < 4; i++) B(.03, .24, .03, 'a', -.2 + i * .035, Y + .5 + i * .01, Z, bd, 0, 0, .35); B(.5, .5, .24, 'm', .06, Y - .05, Z, bd); break;
+      case 'cloth': B(.56, .66, .26, 'm', 0, Y, Z, bd); B(.7, .12, .3, 't', 0, hip + .86, Z, bd); P('y', [.1, .12, .3, 6], 'a', .26, hip + .3, Z - .05, bd); B(.04, .6, .04, 'd', .22, Y, Z + .15, bd); break;
+      case 'tanks': for (const x of [-.14, .14]) { P('y', [.11, .11, .72, 8], 'g', x, Y, Z - .02, bd); P('y', [.05, .05, .1, 6], 'a', x, Y + .42, Z - .02, bd); } B(.5, .1, .1, 't', 0, Y + .15, Z + .02, bd); B(.52, .05, .28, 'q', 0, hip + .62, Z, bd); break;
+      case 'sled': B(.62, .74, .3, 't', 0, Y, Z, bd); B(.5, .5, .1, 'm', 0, Y, Z - .18, bd); B(.66, .06, .32, 'q', 0, hip + .62, Z, bd); B(.36, .1, .1, 'a', 0, hip + .86, Z, bd); break;
+      case 'shield': B(.7, .8, .1, 'm', 0, Y + .02, Z - .02, bd); B(.5, .6, .06, 't', 0, Y + .02, Z - .08, bd); B(.12, .12, .06, 'a', 0, Y + .02, Z - .12, bd); B(.72, .05, .12, 'q', 0, hip + .62, Z - .02, bd); break;
+      case 'slab': B(.62, .5, .3, 'd', 0, Y, Z, bd, 0, 0, .06); B(.4, .42, .3, 't', .06, Y + .26, Z - .04, bd, 0, 0, -.1); P('c', [.08, .34, 4], 't', -.2, hip + .98, Z, bd); P('c', [.07, .28, 4], 't', .18, hip + 1.0, Z, bd); B(.12, .06, .06, 'a', 0, Y, Z - .16, bd); break;
+      case 'furnace': B(.58, .7, .3, 'm', 0, Y, Z, bd); P('y', [.07, .07, .5, 6], 't', -.18, hip + 1.0, Z, bd); P('y', [.07, .07, .4, 6], 't', .18, hip + .95, Z, bd); B(.3, .16, .06, 'a', 0, Y - .06, Z - .17, bd); B(.6, .05, .32, 'q', 0, hip + .62, Z, bd); break;
+      case 'cloak': B(.72, 1.0, .05, 'm', 0, hip + .3, Z - .04, bd, .08); B(.72, .05, .06, 'a', 0, hip - .2, Z - .1, bd, .08); B(.5, .3, .12, 'd', 0, hip + .78, Z + .02, bd); B(.6, .05, .1, 'q', 0, hip + .66, Z, bd); break;
+      case 'fins': B(.5, .66, .26, 'd', 0, Y, Z, bd); for (const sg of [-1, 1]) { P('c', [.08, .8, 4], 'a', sg * .26, hip + .9, Z - .06, bd, 0, 0, -sg * .5); P('c', [.06, .55, 4], 't', sg * .38, hip + .7, Z - .06, bd, 0, 0, -sg * .9); } B(.12, .12, .06, 'a', 0, Y, Z - .16, bd); break;
+      default: B(.58, .74, .28, 'm', 0, Y, Z, bd); B(.6, .05, .3, 'q', 0, hip + .62, Z, bd);
+    }
+  }
+}
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -49135,4 +49385,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797565125').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797568249').catch(()=>{});</script></body></html>
