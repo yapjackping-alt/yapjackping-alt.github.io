@@ -9685,7 +9685,7 @@ S.story = { c: 0, s: 0, p: 0, seen: -1 };
 const chN = i => i ? T2('第 ' + i + ' 章', 'Ch.' + i) : T2('序章', 'Prologue');
 const stCh = () => STORY[S.story.c], stStep = () => { const C = stCh(); return C && C.steps[S.story.s]; };
 const stDone = () => S.story.c >= STORY.length;
-const stLocked = () => { const C = stCh(); return C && S.level < C.lv; };
+const stLocked = () => { const C = stCh(); return C && (S.level < C.lv || (typeof znBlock === 'function' && znBlock())); };
 const stHere = () => S.isl ? 0 : tierAt(player.pos.x, player.pos.z);
 // queue of talks waiting for a calm moment
 const STQ = [];
@@ -9746,7 +9746,7 @@ function stTrk() {
   if (stDone()) { e.innerHTML = '<b>' + T2('主线', 'Story') + ' · ' + T2('已完成', 'Complete') + '</b>'; e.classList.add('done'); return; }
   const C = stCh(), st = stStep();
   const head = '<b>' + chN(S.story.c) + ' · ' + C.t + '</b>';
-  if (stLocked()) { e.innerHTML = head + '<span>' + T2('Lv.' + C.lv + ' 开启', 'Opens at Lv.' + C.lv) + '</span>'; return; }
+  if (stLocked()) { e.innerHTML = head + '<span>' + (S.level >= C.lv && typeof znLockTxt === 'function' && znLockTxt() ? znLockTxt() : T2('Lv.' + C.lv + ' 开启', 'Opens at Lv.' + C.lv)) + '</span>'; return; }
   e.innerHTML = head + '<span>▸ ' + st.d + (st.n > 1 ? ' <em>' + Math.floor(S.story.p) + '/' + st.n + '</em>' : '') + '</span>';
 }
 function renderStory() {
@@ -18718,7 +18718,7 @@ stTrk = (o => function () {
   o();
   try { const e = $('storyTrk'); if (!e || stDone()) return; const C = stCh(), st = stStep();
     if (stLocked()) { const left = Math.max(0, xpNeed(S.level) - S.xp), lvs = C.lv - S.level;
-      e.innerHTML = '<b>' + chN(S.story.c) + ' · ' + C.t + '</b><span>' + T2('Lv.' + C.lv + ' 开启（还差 ' + lvs + ' 级）', 'Opens at Lv.' + C.lv + ' (' + lvs + ' to go)') + '</span>' +
+      e.innerHTML = '<b>' + chN(S.story.c) + ' · ' + C.t + '</b><span>' + (lvs <= 0 && typeof znLockTxt === 'function' && znLockTxt() ? znLockTxt() : T2('Lv.' + C.lv + ' 开启（还差 ' + lvs + ' 级）', 'Opens at Lv.' + C.lv + ' (' + lvs + ' to go)')) + '</span>' +
         (st2CommLine() || '<span class="stcomm">▸ ' + T2('现在：在「' + st2Region() + '」打丧尸、开箱子升级，做每日任务', 'Now: fight and open crates in the ' + st2Region() + ', do your daily tasks') + '</span>') +
         '<span class="stxp">' + T2('下一级还差 ', 'Next level: ') + left + ' XP</span>'; return; }
     if (st && st.k === 'lv') { const sp = e.querySelector('span'); if (sp) sp.innerHTML = '▸ ' + st.d + ' <em>' + T2('还差 ', '') + Math.max(0, xpNeed(S.level) - S.xp) + ' XP</em>'; }
@@ -33785,7 +33785,7 @@ stTrk = (o => function () { o();
   try { const e = $('storyTrk'); if (!e || !e.querySelector) return;
     if (!stDone() && stLocked()) {
       const C = stCh(), lvs = Math.max(0, C.lv - S.level), b = e.querySelector(':scope > b');
-      if (b && !b.querySelector('small')) b.insertAdjacentHTML('beforeend', ' <small class="otlv">Lv.' + C.lv + ' 开启 · 还差 ' + lvs + ' 级</small>');
+      if (b && !b.querySelector('small')) b.insertAdjacentHTML('beforeend', ' <small class="otlv">' + (lvs <= 0 && typeof znLockTxt === 'function' && znLockTxt() ? znLockTxt() : 'Lv.' + C.lv + ' 开启 · 还差 ' + lvs + ' 级') + '</small>');
       [...e.querySelectorAll(':scope > span')].forEach(sp => { if (!sp.classList.contains('stcomm')) sp.remove(); });
       const cm = e.querySelector(':scope > .stcomm'); const T = S.tut && S.tut.c && typeof TUT !== 'undefined' && TUT[S.tut.c];
       if (cm) { if (T) cm.innerHTML = '✦ 老陈：' + T.d; cm.classList.add('stmain'); }
@@ -35173,6 +35173,85 @@ dPick = (o => function (x, z, kind, col) { o.apply(this, arguments); try {
   const m = cluModel(k, 2.1); m.position.y = 1.0; g.add(m); p.it = m;
   for (const ch of g.children) if (ch.isSprite) ch.scale.set(1.0, 1.0, 1);
 } catch (e) { } })(dPick);
+/* ===== 区域进度 (owner 18 Dec: 一个区不用一小时就做完，太简单，要多样、很多东西可以玩) =====
+   Every land t (chapter t = land t) has a progress sheet of ~12 different things to do; the next chapter only opens when the level is
+   reached AND this land's progress is ≥ ZN_GATE (80%). Objectives use systems that already exist (villages, waystones, fixed places,
+   place bosses, lair bosses, wonders, kills / crates / cabinets in the land, village quests, the land's material). Rewards are paid when an
+   objective completes (coins + XP), a bigger one at 100%. S.zn = {v: visited villages, pl: visited places, q: village quests done, s: cabinets
+   searched, d: {t: {id: 1}} paid objectives, f: {t: 1} paid 100%, g: last chapter whose gate is passed}. */
+const ZN_GATE = .8;
+function znFix() { if (!S.zn) S.zn = { v: {}, pl: {}, q: {}, s: {}, d: {}, f: {}, g: 0 }; for (const k of ['v', 'pl', 'q', 's', 'd', 'f']) S.zn[k] = S.zn[k] || {}; return S.zn; }
+const znW = {};
+function znInfo(t) {
+  if (znW[t]) return znW[t]; const I = { vils: [], stones: [], places: [], pb: [], lairs: [], wnd: [] };
+  try { I.vils = vil3All().filter(v => v.t === t); } catch (e) { }
+  try { I.stones = teleAll().filter(x => x.t === t && x.id !== 'tp_1'); } catch (e) { }
+  try { I.places = P2_LIST.filter(L => L.t === t); I.pb = I.places.filter(L => L.P); } catch (e) { }
+  try { I.lairs = [...lairsAll().values()].filter(l => tierAt(l.x, l.z) === t); } catch (e) { }
+  try { I.wnd = WND.filter(w => w.t === t); } catch (e) { }
+  if (I.vils.length || I.places.length) znW[t] = I; return I; }
+const znLn = t => (typeof BIOMES !== 'undefined' && BIOMES[t - 1]) ? BIOMES[t - 1].n : '';
+function znObjs(t) {
+  const Z = znFix(), I = znInfo(t), R = (typeof rchS === 'function') ? rchS(t) : { n: [0, 0, 0, 0, 0, 0] }, L = znLn(t), O = [];
+  const cnt = (arr, f) => arr.reduce((a, x) => a + (f(x) ? 1 : 0), 0), add = (id, w, txt, goal, now) => O.push({ id, w, txt, goal, now: Math.min(goal, Math.max(0, now | 0)) });
+  const c = S.story ? S.story.c : 0, C = STORY[t];
+  add('main', 5, T2('完成「' + L + '」主线', 'Finish the ' + L + ' story'), 100, c > t || (t === 1 && c >= 2) ? 100 : c === t && C ? Math.round(100 * S.story.s / Math.max(1, C.steps.length)) : 0);
+  I.vils.forEach((v, i) => add('v' + i, 1, T2('拜访「' + v.name + '」', 'Visit ' + v.name), 1, Z.v[v.id] ? 1 : 0));
+  if (I.stones.length) { const g = Math.min(I.stones.length, 4); add('st', 2, T2('点亮 ' + g + ' 座传送石碑', 'Light ' + g + ' waystones'), g, cnt(I.stones, x => S.tele && S.tele[x.id])); }
+  if (I.places.length) { const g = Math.min(I.places.length, 3); add('pl', 3, T2('探访 ' + g + ' 处名胜 / 建筑', 'Explore ' + g + ' notable places'), g, cnt(I.places, x => Z.pl[x.id])); }
+  if (I.pb.length) { const g = Math.min(I.pb.length, 2); add('pb', 3, T2('击败 ' + g + ' 个地方首领', 'Defeat ' + g + ' place bosses'), g, cnt(I.pb, x => S.lairCd && S.lairCd['P' + x.id] != null)); }
+  if (I.lairs.length) { const g = Math.min(I.lairs.length, 2); add('lr', 4, T2('击败 ' + g + ' 个巢穴首领', 'Defeat ' + g + ' lair bosses'), g, cnt(I.lairs, l => S.lairCd && S.lairCd[l.id] != null)); }
+  if (I.wnd.length) add('wn', 2, T2('游览奇观「' + I.wnd[0].n + '」', 'Visit ' + I.wnd[0].n), 1, S.wndSeen && S.wndSeen[I.wnd[0].id] ? 1 : 0);
+  const gk = 30 + 15 * t, gc = 5 + t, gs = 4 + t, gm = 6 + 2 * t, gq = 3;
+  add('kl', 3, T2('在「' + L + '」击败 ' + gk + ' 只丧尸', 'Defeat ' + gk + ' zombies here'), gk, R.n[1]);
+  add('cr', 2, T2('在「' + L + '」打开 ' + gc + ' 个箱子', 'Open ' + gc + ' crates here'), gc, R.n[2]);
+  add('sr', 2, T2('在「' + L + '」搜刮 ' + gs + ' 个柜子', 'Search ' + gs + ' cabinets here'), gs, Z.s[t] || 0);
+  try { const k = 'zs' + t; add('mt', 2, T2('收集 ' + gm + ' 个「' + (ITEMS[k] ? ITEMS[k].n : '地区材料') + '」', 'Gather ' + gm + ' ' + (ITEMS[k] ? ITEMS[k].n : 'regional material')), gm, S.inv && S.inv[k] || 0); } catch (e) { }
+  add('vq', 3, T2('完成 ' + gq + ' 个村庄任务', 'Finish ' + gq + ' village quests'), gq, Z.q[t] || 0);
+  return O; }
+const znPctOf = O => { let a = 0, b = 0; for (const o of O) { a += o.w * o.now / o.goal; b += o.w; } return b ? a / b : 0; };
+const znPc = {};
+function znPct(t) { if (znPc[t] != null) return znPc[t]; try { znPc[t] = znPctOf(znObjs(t)); } catch (e) { znPc[t] = 0; } return znPc[t]; }
+function znPay(t) {
+  const Z = znFix(), D = Z.d[t] = Z.d[t] || {}; let changed = false;
+  for (const o of znObjs(t)) { if (o.now < o.goal || D[o.id]) continue; D[o.id] = 1; changed = true;
+    if (o.id === 'main') continue; const coin = 40 * t * o.w, xp = stXp(10 * t - 5, .012 * o.w); try { gain('coin', coin); addXp(xp); } catch (e) { }
+    try { feed(T2('区域进度：', 'Region progress: ') + o.txt + ' ✓  +' + coin + T2(' 余烬币', ' coins'), '#ffd27a'); } catch (e) { } }
+  const p = znPctOf(znObjs(t)); znPc[t] = p;
+  if (p >= .999 && !Z.f[t]) { Z.f[t] = 1; changed = true; try { gain('coin', 300 * t); gain('estone', 2 + Math.floor(t / 3)); gain('zs' + t, 6); addXp(stXp(10 * t, .08)); banner(T2('「' + znLn(t) + '」全部完成', znLn(t) + ' complete'), T2('额外奖励：余烬币 ' + 300 * t + ' · 强化石 · 区域材料', 'Bonus reward paid'), 3.5); } catch (e) { } }
+  if (changed) { try { saveGame(); renderZnIf(); } catch (e) { } } }
+const znMaxT = () => Math.max(1, Math.min(10, (S.story ? S.story.c : 1) + 1));
+function znBlock() { try { const c = S.story.c; if (c < 2 || c > 10 || stDone()) return false; const Z = znFix(); if (Z.g === c) return false;
+    if (znPct(c - 1) >= ZN_GATE) { Z.g = c; return false; } return true; } catch (e) { return false; } }
+function znLockTxt() { try { const c = S.story.c; if (!znBlock()) return ''; const p = Math.floor(znPct(c - 1) * 100);
+    return T2('「' + znLn(c - 1) + '」区域进度 ' + p + '% / ' + Math.round(ZN_GATE * 100) + '%，做完才能去下一区（任务书 → 区域进度）', znLn(c - 1) + ' progress ' + p + '% / ' + Math.round(ZN_GATE * 100) + '% to go on'); } catch (e) { return ''; } }
+// slow polling: position-based visits + refresh of the cached progress + payments
+setInterval(() => { try { if (!S.started || S.dead || !S.story) return; const Z = znFix(), t0 = S.isl || S.dun ? 0 : tierAt(player.pos.x, player.pos.z);
+    if (t0 >= 1 && t0 <= 10) { const I = znInfo(t0); for (const v of I.vils) if (!Z.v[v.id] && Math.hypot(v.x - player.pos.x, v.z - player.pos.z) < (v.R || 30) + 12) Z.v[v.id] = 1;
+      for (const L of I.places) if (!Z.pl[L.id] && Math.hypot(L.x - player.pos.x, L.z - player.pos.z) < (L.R || 30) + 8) Z.pl[L.id] = 1; }
+    for (let t = 1; t <= znMaxT(); t++) znPay(t); } catch (e) { } }, 2500);
+questTick = (o => function (k, n, ctx) { o.apply(this, arguments); try { if (k === 'search') { const t = ctx && ctx.tier != null ? ctx.tier : (S.isl || S.dun ? 0 : tierAt(player.pos.x, player.pos.z)); if (t >= 1 && t <= 10 && !S.dun) { const Z = znFix(); Z.s[t] = (Z.s[t] || 0) + (n || 1); } } } catch (e) { } })(questTick);
+vqFinish = (o => function (q) { const r = o.apply(this, arguments); try { let vid = null; if (q && q.npc && NPCS[q.npc]) vid = NPCS[q.npc].vil; if (!vid && q && /^b:/.test(q.id)) vid = q.id.split(':')[1]; const v = vid && vil3ById(vid); if (v) { const Z = znFix(); Z.q[v.t] = (Z.q[v.t] || 0) + 1; } } catch (e) { } return r; })(vqFinish);
+shopSave = (o => function () { const r = o.apply(this, arguments); try { r.zn = znFix(); } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o.apply(this, arguments); try { const g = d && d.sh && d.sh.zn; S.zn = null; znFix(); if (g && typeof g === 'object') { for (const k of ['v', 'pl', 'q', 's', 'd', 'f']) if (g[k] && typeof g[k] === 'object') S.zn[k] = g[k]; S.zn.g = +g.g || 0; }
+    else { const c = S.story ? S.story.c : 0; if (c >= 2) { S.zn.g = c; for (let t = 1; t < c; t++) { S.zn.f[t] = 1; S.zn.d[t] = { main: 1 }; } } }
+    if (S.story && (S.story.s > 0 || S.story.seen === S.story.c)) S.zn.g = Math.max(S.zn.g, S.story.c);
+    for (const k in znPc) delete znPc[k]; } catch (e) { } })(shopLoad);
+/* ---- the task-book tab 区域进度 ---- */
+function znCard(t, open) {
+  const O = znObjs(t), p = Math.floor(znPctOf(O) * 100), card = document.createElement('div'); card.className = 'stcard' + (p >= 100 ? ' done' : open ? ' cur' : '');
+  let h = '<div class="sth"><b>' + znLn(t) + '</b><span>' + p + '%' + (znFix().f[t] ? ' ✓' : '') + '</span></div><div class="znbar"><i style="width:' + p + '%"></i><u style="left:' + Math.round(ZN_GATE * 100) + '%"></u></div>';
+  if (open) h += O.map(o => { const ok = o.now >= o.goal; return '<div class="sts' + (ok ? ' ok' : '') + '">' + (ok ? '✓' : '·') + ' ' + o.txt + (o.goal > 1 && o.id !== 'main' ? ' <em>' + o.now + '/' + o.goal + '</em>' : o.id === 'main' ? ' <em>' + o.now + '%</em>' : '') + '</div>'; }).join('');
+  card.innerHTML = h; return card; }
+function renderZnIf() { try { if (ST2.book === 'zn' && $('story') && $('story').classList.contains('show')) renderStory(); } catch (e) { } }
+renderStory = (o => function () { const zn = ST2.book === 'zn'; if (zn) ST2.book = 'story'; let r; try { r = o.apply(this, arguments); } finally { if (zn) ST2.book = 'zn'; }
+  try { const tabs = $('stTabs'), box = $('storyList');
+    if (tabs) { let b = tabs.querySelector('.zntk'); if (!b) { b = document.createElement('button'); b.className = 'sbtn zntk'; b.addEventListener('click', () => { ST2.book = 'zn'; renderStory(); }); tabs.insertBefore(b, tabs.children[1] || null); }
+      b.textContent = T2('区域进度', 'Regions'); tabs.querySelectorAll('.sbtn').forEach(x => { if (x === b) x.classList.toggle('on', zn); else if (zn) x.classList.remove('on'); }); }
+    if (zn && box) { box.innerHTML = ''; const top = znMaxT(), cur = Math.max(1, Math.min(10, S.story.c)); const note = document.createElement('div'); note.className = 'snote intro'; note.textContent = T2('每个区有一张进度表，做到 80% 才能前往下一区（还要等级够）。进度条上的竖线就是 80%。', 'Every land has a progress sheet; 80% is needed to move on (plus the level).'); box.appendChild(note);
+      for (let t = top; t >= 1; t--) box.appendChild(znCard(t, t === cur || t === cur - 1 || t === top)); } } catch (e) { console.warn('zn book', e); }
+  return r; })(renderStory);
+try { document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '.znbar{position:relative;height:8px;margin:6px 0 8px;border-radius:5px;background:rgba(255,255,255,.1);overflow:visible}.znbar i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#d9a24a,#ffd27a)}.znbar u{position:absolute;top:-3px;width:2px;height:14px;background:#9fe8ff;text-decoration:none}' })); } catch (e) { }
 /* ============ 第一篇收尾（owner 8 Dec）: chapter 2 now opens with the novel's Part 1 ending ============
    阿都伯 (the 19:40 loudspeaker) -> 老钱's ship arrives (Lv.12 cutscene, z_shipcine) -> clear 圣心医院 ->
    老陈 tells the 小乌号 / rope story on the radio (steps with only a line) -> 椰林村 嘉嘉 counts to eight.
@@ -45431,7 +45510,7 @@ function stbRender() {
     const H = document.createElement('div'); H.className = 'sb6hero'; H.style.setProperty('--lc', lc);
     let h = '<div class="sb6hn">' + chN(cc) + (land ? '<span class="sb6chip">' + stbPin + land + '</span>' : '') + '<span class="sb6chip">Lv.' + C.lv + '+</span></div>' +
       '<div class="sb6ht">' + C.t + '</div>';
-    if (lock) { h += '<div class="sb6lk"><b>' + T2('Lv.' + C.lv + ' 开启', 'Opens at Lv.' + C.lv) + '</b><span>' + T2('还差 ' + (C.lv - S.level) + ' 级 · 先做委托、区域挑战或今日目标升级', (C.lv - S.level) + ' more levels · level up with commissions, region challenges or daily goals') + '</span></div>'; }
+    if (lock) { h += (C.lv <= S.level && typeof znLockTxt === 'function' && znLockTxt()) ? '<div class="sb6lk"><b>' + T2('区域进度不足', 'Region progress too low') + '</b><span>' + znLockTxt() + '</span></div>' : '<div class="sb6lk"><b>' + T2('Lv.' + C.lv + ' 开启', 'Opens at Lv.' + C.lv) + '</b><span>' + T2('还差 ' + (C.lv - S.level) + ' 级 · 先做委托、区域挑战或今日目标升级', (C.lv - S.level) + ' more levels · level up with commissions, region challenges or daily goals') + '</span></div>'; }
     else {
       const k = C.steps.length, s = S.story.s; h += '<div class="sb6seg">' + C.steps.map((x, j) => '<i class="' + (j < s ? 'ok' : j === s ? 'now' : '') + '"></i>').join('') + '</div><div class="sb6sc">' + T2('第 ' + (s + 1) + ' / ' + k + ' 步', 'Step ' + (s + 1) + ' / ' + k) + '</div>';
       if (st) { const n = st.n || 0, p = Math.min(n, Math.floor(S.story.p || 0)), who = stbWho(st), wh = stbWhere(st);
@@ -45463,7 +45542,7 @@ function stbRender() {
   const D = document.createElement('div'); D.className = 'sb6det' + (done ? ' ok' : cur ? ' cur' : ' fu'); D.style.setProperty('--lc', STB_LC[i] || '#c8a26a');
   const land = stbLand(C);
   let h = '<div class="sb6dh"><div><small>' + chN(i) + (land ? ' · ' + land : '') + '</small><b>' + C.t + '</b></div><span class="sb6st">' +
-    (done ? T2('已完成', 'Done') : cur ? (stLocked() ? T2('等级不足', 'Level too low') : T2('进行中', 'In progress')) : lock ? 'Lv.' + C.lv + T2(' 开启', '') : T2('未开始', 'Not started')) + '</span></div>';
+    (done ? T2('已完成', 'Done') : cur ? (stLocked() ? (S.level >= C.lv ? T2('区域进度不足', 'Region progress too low') : T2('等级不足', 'Level too low')) : T2('进行中', 'In progress')) : lock ? 'Lv.' + C.lv + T2(' 开启', '') : T2('未开始', 'Not started')) + '</span></div>';
   if (!future && C.intro && C.intro[0]) { const L = C.intro[0]; h += '<blockquote class="sb6q"><b>' + L[0] + '</b>' + L[1] + '</blockquote>'; }
   /* 出场人物：已经走到的对话步骤 */
   if (!future) { const ppl = []; C.steps.forEach((s, j) => { const w = stbWho(s); if (w && ppl.indexOf(w) < 0 && (done || j <= S.story.s)) ppl.push(w); });
@@ -50564,4 +50643,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797594339').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797594756').catch(()=>{});</script></body></html>
