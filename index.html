@@ -49916,6 +49916,76 @@ function gIconSvg(it, slot, qc) {
   } catch (e) { }
   return gIconSvg2(it, slot, qc);
 }
+/* ============ REAL ANIMAL VOICES (owner 20 Dec: 宠物和野生动物要真实的叫声) ============
+   Recorded clips from freesound.org, all CC0 (list + links at the top of assets/anim_snd.js.txt, copied next to
+   index.html as anim_snd.js). Loaded lazily the first time an animal calls; until the clips are decoded, or for a
+   kind with no clip (rabbit, crab, scorpion), the older synthesized voices play as before.
+   This is the OUTERMOST animalVoice wrapper: kind + mood → a clip, pitched by the pet's stage (幼年 higher,
+   王者 / 神兽 deeper; 神兽 adds a second, lower layer), loudness and pan from the distance, far = muffled. */
+const ASND = { st: 0, b: {}, p: {}, last: 0 };
+/* per animal: mood → [clip prefix, how many variants, gain, base rate] ; mood: attack (also an unset call) / hurt / idle / whine */
+const AS_MAP = (() => {
+  const dog = { attack: [['dog_bark', 2, 1], ['dog_growl', 2, .9]], hurt: [['dog_yelp', 2, 1]], whine: [['dog_whine', 2, .9]], idle: [['dog_bark', 2, .7, .95]] };
+  const wolf = { attack: [['wolf_growl', 2, 1]], hurt: [['dog_yelp', 2, .9, .85]], idle: [['wolf_howl', 1, .75], ['wolf_growl', 2, .6, 1.05]], whine: [['dog_whine', 2, .8, .85]] };
+  return {
+    dog, mom: Object.assign({}, dog, { attack: [['dog_bark', 2, 1, .85]] }),
+    pup: { attack: [['pup_yip', 2, 1]], hurt: [['pup_yip', 2, 1, 1.1]], whine: [['pup_yip2', 0, .9], ['dog_whine', 2, .8, 1.35]], idle: [['pup_yip', 2, .8]] },
+    boar: { attack: [['pig_squeal', 2, .9]], hurt: [['pig_squeal', 2, 1]], idle: [['pig_grunt', 3, .9]] },
+    wolf, swolf: wolf,
+    bear: { attack: [['bear_roar', 2, 1]], hurt: [['bear_roar', 2, .9, 1.12]], idle: [['bear_roar', 2, .55, 1.08]] },
+    deer: { attack: [['deer_alarm', 2, 1]], hurt: [['deer_alarm', 2, 1]], idle: [['deer_call', 1, .8]] },
+    rdeer: { attack: [['rdeer_grunt', 1, 1]], hurt: [['rdeer_grunt', 1, 1, 1.15]], idle: [['rdeer_grunt', 1, .8]] },
+    horse: { attack: [['horse_neigh', 2, 1]], hurt: [['horse_neigh', 2, 1, 1.06]], idle: [['horse_snort', 2, .85], ['horse_snort', 2, .85], ['horse_neigh', 2, .7]] },
+    goat: { attack: [['goat_bleat', 3, 1]], hurt: [['goat_bleat', 3, 1, 1.1]], idle: [['goat_bleat', 3, .8]] },
+    camel: { attack: [['camel_groan', 1, 1, 1.08]], hurt: [['camel_groan', 1, 1, 1.15]], idle: [['camel_groan', 1, .8]] },
+    cat: { attack: [['cat_hiss', 2, .9]], hurt: [['cat_hiss1', 0, 1]], idle: [['cat_meow', 3, .85]], whine: [['cat_meow', 3, .85, 1.08]] },
+    sleop: { attack: [['bigcat_growl', 2, 1]], hurt: [['bigcat_growl', 2, 1, 1.15]], idle: [['bigcat_growl', 2, .6, 1.1]] },
+    crow: { attack: [['crow_caw', 3, 1]], hurt: [['crow_caw', 3, 1, 1.12]], idle: [['crow_caw', 3, .8]] },
+    gull: { attack: [['gull_call', 3, 1]], hurt: [['gull_call', 3, 1, 1.1]], idle: [['gull_call', 3, .8]] },
+    vult: { attack: [['raptor_scream', 2, 1, .85]], hurt: [['raptor_scream', 2, 1, .95]], idle: [['raptor_scream', 2, .75, .85]] },
+    frog: { attack: [['frog_croak', 3, 1]], hurt: [['frog_croak', 3, 1, 1.15]], idle: [['frog_croak', 3, .85]] },
+    rat: { attack: [['rat_squeak', 3, .9]], hurt: [['rat_squeak', 3, 1, 1.1]], idle: [['rat_squeak', 3, .7]] },
+    bat: { attack: [['bat_squeak', 2, .9]], hurt: [['bat_squeak', 2, 1, 1.1]], idle: [['bat_squeak', 2, .7]] },
+    snake: { attack: [['snake_hiss', 1, .9]], hurt: [['snake_hiss', 1, .9, 1.15]], idle: [['snake_hiss', 1, .6]] },
+    salam: { attack: [['snake_hiss', 1, .85, .8]], hurt: [['snake_hiss', 1, .9, .9]], idle: [['snake_hiss', 1, .55, .8]] },
+    croc: { attack: [['croc_hiss', 2, 1]], hurt: [['croc_hiss', 2, 1, 1.1]], idle: [['croc_hiss', 2, .7]] },
+    mutant: { attack: [['monster_growl', 3, 1]], hurt: [['monster_growl', 3, 1, 1.12]], idle: [['monster_growl', 3, .6]] },
+  };
+})();
+function asLoad() { if (ASND.st || !AC) return; ASND.st = 1;
+  const go = () => { const D = window.ANIM_SND; if (!D) { ASND.st = 3; return; } let n = 0;
+    for (const k in D) { n++; try { const bin = atob(D[k]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+      const fin = () => { if (--n === 0) ASND.st = 2; };
+      const pr = AC.decodeAudioData(a.buffer, buf => { ASND.b[k] = buf; fin(); }, fin); if (pr && pr.catch) pr.catch(() => { }); } catch (e) { n--; } }
+    if (n <= 0) ASND.st = 2;
+    try { delete window.ANIM_SND; } catch (e) { window.ANIM_SND = null; } };
+  if (window.ANIM_SND) return go();
+  try { const sc = document.createElement('script'); sc.src = 'anim_snd.js'; sc.onload = go; sc.onerror = () => { ASND.st = 3; }; document.head.appendChild(sc); } catch (e) { ASND.st = 3; } }
+/* the clip key for one pick: prefix + variant index ('pup_yip2' style entries with n 0 are a fixed key) */
+function asKey(e) { if (!e[1]) return ASND.b[e[0]] ? e[0] : null;
+  let L = ASND.p[e[0]]; if (!L) { L = ASND.p[e[0]] = Object.keys(ASND.b).filter(k => k.length === e[0].length + 1 && k.startsWith(e[0]) && /\d$/.test(k)).sort().slice(0, e[1]); }
+  return L.length ? L[(Math.random() * L.length) | 0] : null; }
+function asPlay(k, vol, rate, pan, v, delay) { const B = ASND.b[k]; if (!B) return 0;
+  const t = AC.currentTime + (delay || 0), s = AC.createBufferSource(); s.buffer = B; s.playbackRate.value = rate;
+  const g = AC.createGain(); g.gain.value = vol; const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400 + 12000 * v * v;
+  s.connect(lp); lp.connect(g); g.connect(out(pan)); s.start(t); return B.duration / rate; }
+function asVoice(a, kind) {
+  if (!AC || !a || !a.pos) return false; if (ASND.st === 0) asLoad(); if (ASND.st !== 2) return false;
+  const pup = a.animal === 'pup' || a.pet === 'pup', key = pup ? 'pup' : (a.pet && !a.animal ? 'dog' : a.animal), M = AS_MAP[key]; if (!M) return false;
+  const mood = kind === 'hurt' ? 'hurt' : kind === 'whine' ? (M.whine ? 'whine' : 'idle') : kind === 'idle' ? 'idle' : 'attack';
+  const L = M[mood] || M.attack, e = L[(Math.random() * L.length) | 0], k = asKey(e); if (!k) return false;
+  const [v, pan] = earOf(a.pos.x, a.pos.z, 36); if (v < .05) return true;
+  const now = performance.now(); if (now - ASND.last < 90) return true; if (a._asE && now < a._asE) return true; ASND.last = now;
+  const stg = a.pet && !pup ? Math.max(0, Math.min(3, a.stg == null ? 1 : a.stg)) : 1,
+    P = typeof PV2_PITCH !== 'undefined' ? PV2_PITCH[stg] : 1, VV = typeof PV2_VOL !== 'undefined' ? PV2_VOL[stg] : 1;
+  const rate = (e[3] || 1) * P * (.94 + Math.random() * .12), vol = .62 * v * v * (e[2] || 1) * VV * (mood === 'idle' ? .85 : 1);
+  const dur = asPlay(k, vol, rate, pan, v);
+  if (stg === 3) asPlay(k, vol * .45, rate * .7, pan, v, .06);
+  a._asE = now + Math.min(dur, 2.5) * 1000 * .7; return true;
+}
+animalVoice = (o => function (a, kind) { try { if (asVoice(a, kind)) return; } catch (e) { } return o.apply(this, arguments); })(animalVoice);
+/* start decoding a little after the game starts so the first bark is already real */
+const _asT = setInterval(() => { try { if (ASND.st) return clearInterval(_asT); if (typeof AC !== 'undefined' && AC) asLoad(); } catch (e) { } }, 5000);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -51018,4 +51088,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797702494').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797704217').catch(()=>{});</script></body></html>
