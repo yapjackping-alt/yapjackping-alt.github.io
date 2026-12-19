@@ -22705,6 +22705,48 @@ petsTick = (o => function (dt) { const r = o(dt);
   try { FLAT2.t -= dt; if (FLAT2.t <= 0) { FLAT2.t = 1; if (S.started && S.isl) { for (const b of builds) if (b.g && b.hp > 0 && f2Lean(b)) f2Shear(b); f2Rebuild(); } else if (FLAT2.meshes.length) { FLAT2.sig = ''; f2Clear(); } } } catch (e) { console.warn('fit2', e); }
   return r; })(petsTick);
 applySave = (o => function (d) { FLAT2.sig = ''; try { f2Clear(); } catch (e) { } return o.apply(this, arguments); })(applySave);
+
+/* ---------- farm plots fit the terrain (owner 19 Dec: 农田也贴合地形) ----------
+   A plot on a slope becomes a raised bed: its soil sits level at the HIGH side of the ground under it, and a wooden frame
+   with earth runs down to the lowest corner, so no corner floats and the crops stay upright. Built plots and the six
+   fixed island plots (FARM_ISL) both. */
+function fmCorners(x, z) { const h = []; for (const [a, c] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1], [0, 0]]) h.push(terH(x + a, z + c)); return h; }
+baseGy = (o => function (x, z, type, lv) {
+  if (type === 'farm' && !(lv | 0) && TER.any) { try { return Math.max(...fmCorners(x, z)) - .02; } catch (e) { } }
+  return o(x, z, type, lv);
+})(baseGy);
+const FMK = { wood: mat(0x6a4a30), soil: mat(0x4a3424) };
+function fmSkirt(g, top, cs) {
+  const lo = Math.min(...cs), h = top - lo; const key = h.toFixed(2);
+  if (g.userData.fmK === key) return; g.userData.fmK = key;
+  if (g.userData.fmS) { g.remove(g.userData.fmS); g.userData.fmS.traverse(m => m.geometry && m.geometry.dispose()); g.userData.fmS = null; }
+  if (h < .08) return;
+  const s = new THREE.Group();
+  const e = new THREE.Mesh(new THREE.BoxGeometry(2.2, h + .02, 2.2), FMK.soil); e.position.y = -h / 2; s.add(e);
+  for (const k of [-1, 1]) {
+    const a = new THREE.Mesh(new THREE.BoxGeometry(2.3, h + .02, .1), FMK.wood); a.position.set(0, -h / 2, k * 1.12); s.add(a);
+    const c = new THREE.Mesh(new THREE.BoxGeometry(.1, h + .02, 2.3), FMK.wood); c.position.set(k * 1.12, -h / 2, 0); s.add(c);
+  }
+  // corner posts
+  for (const [a, c] of [[-1.12, -1.12], [1.12, -1.12], [-1.12, 1.12], [1.12, 1.12]]) { const p = new THREE.Mesh(new THREE.BoxGeometry(.16, h + .2, .16), FMK.wood); p.position.set(a, -h / 2 + .08, c); s.add(p); }
+  s.traverse(m => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; } });
+  g.add(s); g.userData.fmS = s;
+}
+function fmFitAll() {
+  if (!S.isl || S.dun || !TER.any) return;
+  for (const b of builds) {
+    if (b.type !== 'farm' || b.hp <= 0 || (b.lv | 0) || !b.g || (MV && MV.o === b)) continue;
+    const cs = fmCorners(b.x, b.z), g = Math.max(...cs) - .02;
+    if (Math.abs(g - (b.gy || 0)) > .03) { b.gy = g; b._top = null; b.g.position.y = bY(b); }
+    fmSkirt(b.g, b.g.position.y, cs);
+  }
+  if (typeof FARM_ISL !== 'undefined') for (const P of FARM_ISL) {
+    if (!P.g) continue; const cs = fmCorners(P.x, P.z), y = Math.max(...cs) - .02;
+    P.g.position.y = y; fmSkirt(P.g, y, cs);
+  }
+}
+let _fmT = 0;
+petsTick = (o => function (dt) { const r = o(dt); _fmT -= dt; if (TER.down) _fmT = Math.min(_fmT, .1); if (_fmT <= 0) { _fmT = TER.down ? .1 : 1; try { fmFitAll(); } catch (e) { window._fmErr = String(e); } } return r; })(petsTick);
 /* ============ paint (owner: "wallpaper: all black, all white, grey — like paint") ============
    A 油漆 tool next to 移动 / 拆除 in the build menu: pick a colour, then tap any built piece (wall, floor, roof, furniture…)
    and it takes that colour; 去掉油漆 gives the piece its own colours back. Free. The paint keeps the light/dark of the
@@ -50976,4 +51018,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797660216').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797660876').catch(()=>{});</script></body></html>
