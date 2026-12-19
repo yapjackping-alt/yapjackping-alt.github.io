@@ -45905,7 +45905,7 @@ function insNoise() { if (INSA.nb) return INSA.nb; const n = AC.sampleRate * 2, 
 function insTone(f, type, t, peak, a, d, f1, dst) { const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + a + d * .6); insEnv(g.gain, t, peak, a, d); o.connect(g); g.connect(dst); o.start(t); o.stop(t + a + d + .05); }
 function insNz(t, peak, a, d, ft, f, q, dst, f1) { const s = AC.createBufferSource(); s.buffer = insNoise(); const fl = AC.createBiquadFilter(); fl.type = ft; fl.frequency.setValueAtTime(f, t); if (f1) fl.frequency.exponentialRampToValueAtTime(f1, t + a + d); fl.Q.value = q || .7; const g = AC.createGain(); insEnv(g.gain, t, peak, a, d); s.connect(fl); fl.connect(g); g.connect(dst); s.start(t, Math.random()); s.stop(t + a + d + .05); }
 const hz = m => 440 * Math.pow(2, (m - 69) / 12);
-function piano(m, vel) { if (insSmp('p', m, 48, 84, .9 * (vel || 1))) return; const t = AC.currentTime, f = hz(m), dec = Math.max(.7, 2.6 - (m - 48) * .035), D = insOut(.22 * (vel || 1));
+function piano(m, vel) { if (insSmp('p', m, 21, 108, .9 * (vel || 1))) return; const t = AC.currentTime, f = hz(m), dec = Math.max(.7, 2.6 - (m - 48) * .035), D = insOut(.22 * (vel || 1));
   const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(9000, f * 9), t); lp.frequency.exponentialRampToValueAtTime(Math.max(400, f * 2), t + dec); lp.connect(D);
   [[1, 1], [2, .42], [3, .2], [4, .1], [5, .05]].forEach(([k, a], i) => insTone(f * k * (1 + (i ? .0009 * i : 0)), i ? 'sine' : 'triangle', t, a, .004, dec / (1 + i * .45), 0, lp));
   insTone(f * 1.003, 'sine', t, .35, .004, dec * .8, 0, lp); insNz(t, .25, .001, .03, 'bandpass', Math.min(6000, f * 6), 1.2, D); }
@@ -45982,11 +45982,14 @@ function insClose() { INSP.open = false; INSP.b = null; const P = document.getEl
 function insPaint() { const P = document.getElementById('instrP'), b = INSP.b; if (!P || !b) return; const k = b.type;
   let h = '<div class="ih"><b>' + INS_N[k] + '</b><span>' + T2('手指点一下就会响，可以同时按几个', 'Tap to play, several at once') + '</span><button class="ix" aria-label="关闭">✕</button></div><div class="ib"></div>';
   P.innerHTML = h; P.querySelector('.ix').addEventListener('click', insClose); const B = P.querySelector('.ib');
-  if (k === 'piano') { const land = innerWidth > innerHeight, start = 48, nW = land ? 22 : 15, W = [0, 2, 4, 5, 7, 9, 11]; let html = '<div class="pk">', wi = 0; const keys = [];
+  if (k === 'piano') { const land = innerWidth > innerHeight, nW = land ? 22 : 15, W = [0, 2, 4, 5, 7, 9, 11];
+    /* 88 keys A0–C8 (owner 20 Dec: 钢琴是不是不完整): the keyboard shows 2-3 octaves at a time, ‹ › move it one octave */
+    const span = land ? 37 : 27, start = INSP.po = Math.max(24, Math.min(land ? 72 : 84, Math.round((INSP.po || 48) / 12) * 12)), nm = m => ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][m % 12] + (Math.floor(m / 12) - 1);
+    let html = '<div class="po"><i class="pob" data-po="-12">‹ ' + T2('低八度', 'Lower') + '</i><span>' + nm(start) + ' – ' + nm(Math.min(108, start + span - 1)) + '　' + T2('全键盘 A0–C8', 'Full A0–C8') + '</span><i class="pob" data-po="12">' + T2('高八度', 'Higher') + ' ›</i></div><div class="pk">', wi = 0; const keys = [];
     for (let m = start; wi < nW; m++) { const isW = W.includes(m % 12); if (isW) { keys.push(['w', m, wi]); wi++; } else keys.push(['b', m, wi]); }
     for (const [t, m, i] of keys) { if (t === 'w') html += '<i class="w" data-m="' + m + '" style="left:' + (i / nW * 100) + '%;width:' + (100 / nW) + '%">' + (m % 12 === 0 ? '<s>C' + (m / 12 - 1) + '</s>' : '') + '</i>'; }
     for (const [t, m, i] of keys) { if (t === 'b' && i < nW) html += '<i class="bk" data-m="' + m + '" style="left:' + ((i - .32) / nW * 100) + '%;width:' + (.64 / nW * 100) + '%"></i>'; }
-    B.innerHTML = html + '</div>'; }
+    B.innerHTML = html + '</div>'; B.querySelectorAll('.pob').forEach(c => c.addEventListener('pointerdown', e => { e.stopPropagation(); INSP.po = (INSP.po || 48) + (+c.dataset.po); insPaint(); })); }
   else if (k === 'drums' || k === 'cdrum') { const pads = k === 'drums' ? [['crash', '吊镲', '#c9a24a'], ['tomh', '高嗵鼓', '#c84a3a'], ['toml', '低嗵鼓', '#a83a2a'], ['ride', '叮叮镲', '#b8943a'], ['hhc', '踩镲', '#d8b85a'], ['snare', '军鼓', '#e0e0e0'], ['kick', '底鼓', '#7a2a24'], ['hho', '开镲', '#e8c870']]
       : [['luo', '大锣', '#d8a640'], ['tang', '鼓心', '#b3202a'], ['xiaoluo', '小锣', '#e8c060'], ['bo', '钹', '#c9a24a'], ['bian', '鼓边', '#8a2018'], ['roll', '滚奏', '#d84a30']];
     B.innerHTML = '<div class="pads n' + pads.length + '">' + pads.map(([id, n, c], i) => '<i class="pd" data-d="' + id + '" style="--pc:' + c + '"><b>' + n + '</b><small>' + (i + 1) + '</small></i>').join('') + '</div>'; }
@@ -46018,6 +46021,7 @@ function insMove(id, x, y) { if (!INSPT.has(id)) return; const el = insHitEl(doc
     '#instrP{position:fixed;left:calc(var(--sl,0px) + 8px);right:calc(var(--sr,0px) + 8px);bottom:calc(var(--sb,0px) + 8px);z-index:60;flex-direction:column;gap:6px;padding:8px 10px 10px;border-radius:16px;background:rgba(18,12,10,.86);border:1px solid rgba(255,214,140,.35);box-shadow:0 8px 30px rgba(0,0,0,.5);touch-action:none;user-select:none;-webkit-user-select:none}' +
     '#instrP .ih{display:flex;align-items:center;gap:10px}#instrP .ih b{color:#ffd88a;font-size:16px}#instrP .ih span{flex:1;color:#b8a890;font-size:11px}#instrP .ix{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font-size:16px}' +
     '#instrP .ib{position:relative}' +
+    '#instrP .po{display:flex;align-items:center;gap:8px}#instrP .po span{flex:1;text-align:center;color:#d8c8a8;font-size:11px}#instrP .pob{padding:5px 12px;border-radius:12px;font-style:normal;font-size:12px;color:#ffe8c0;background:rgba(255,255,255,.08);border:1px solid rgba(255,214,140,.3)}' +
     '#instrP .pk{position:relative;height:150px}#instrP .pk i{position:absolute;top:0;display:block;box-sizing:border-box}' +
     '#instrP .pk .w{height:100%;background:linear-gradient(#fff,#f1ece2 85%,#d8d0c0);border:1px solid #6a5a4a;border-radius:0 0 6px 6px}#instrP .pk .w s{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-size:9px;color:#8a7a6a;text-decoration:none}' +
     '#instrP .pk .bk{height:60%;z-index:2;background:linear-gradient(#3a3330,#111 80%);border:1px solid #000;border-radius:0 0 4px 4px}' +
@@ -46031,7 +46035,7 @@ function insMove(id, x, y) { if (!INSPT.has(id)) return; const el = insHitEl(doc
     '#instrP .gs{display:block;height:16px;position:relative}#instrP .gs::after{content:"";position:absolute;left:0;right:0;top:50%;height:var(--gw);transform:translateY(-50%);background:linear-gradient(#fff6d8,#b8a070);box-shadow:0 1px 2px #000}' +
     '#instrP .gs.hit::after{animation:gsHit .4s ease-out}@keyframes gsHit{0%,60%{transform:translateY(-50%) scaleY(2.6);background:#ffe08a}100%{transform:translateY(-50%)}}#instrP .gtip{color:#9a8a70;font-size:10px;text-align:center}' +
     '@media (orientation:landscape) and (max-height:500px){#instrP{left:calc(var(--sl,0px) + 70px);right:calc(var(--sr,0px) + 70px)}#instrP .pk{height:118px}#instrP .pd{height:52px}#instrP .gst{height:104px}#instrP .gs{height:12px}}' +
-    'body.instrOn #act,body.instrOn #stickzone,body.instrOn #stickidle,body.instrOn #stickbase,body.instrOn #stickknob,body.instrOn #bChat,body.instrOn .btn2:not(#bInstr){visibility:hidden!important}';
+    'body.instrOn #rgHint{display:none!important}body.instrOn #act,body.instrOn #stickzone,body.instrOn #stickidle,body.instrOn #stickbase,body.instrOn #stickknob,body.instrOn #bChat,body.instrOn .btn2:not(#bInstr){visibility:hidden!important}';
   document.head.appendChild(st);
   try { if (typeof KE_LIST !== 'undefined' && Array.isArray(KE_LIST) && !KE_LIST.includes('bInstr')) KE_LIST.push('bInstr'); } catch (e) { }
 } catch (e) { console.warn('instr ui', e); } })();
@@ -46040,10 +46044,11 @@ function insMove(id, x, y) { if (!INSPT.has(id)) return; const el = insHitEl(doc
 const INS_PK = { a: 48, w: 49, s: 50, e: 51, d: 52, f: 53, t: 54, g: 55, y: 56, h: 57, u: 58, j: 59, k: 60, o: 61, l: 62, p: 63, ';': 64, "'": 65 };
 window.addEventListener('keydown', e => { if (!INSP.open || e.repeat) return; const k = (e.key || '').toLowerCase(), t = INSP.b && INSP.b.type;
   if (k === 'escape') { insClose(); e.stopImmediatePropagation(); e.preventDefault(); return; }
-  if (t === 'piano' && INS_PK[k] != null) { piano(INS_PK[k] + 12); insStrike(); const el = document.querySelector('#instrP [data-m="' + (INS_PK[k] + 12) + '"]'); if (el) { el.classList.add('dn'); setTimeout(() => el.classList.remove('dn'), 160); } }
+  if (t === 'piano' && INS_PK[k] != null) { const m = INS_PK[k] + (INSP.po || 48) - 36; piano(m); insStrike(); const el = document.querySelector('#instrP [data-m="' + m + '"]'); if (el) { el.classList.add('dn'); setTimeout(() => el.classList.remove('dn'), 160); } }
   else if ((t === 'drums' || t === 'cdrum') && /^[1-8]$/.test(k)) { const el = document.querySelectorAll('#instrP .pd')[+k - 1]; if (el) insFire(el); }
   else if (t === 'guitar' && /^[1-8]$/.test(k)) { const el = document.querySelectorAll('#instrP .gc')[+k - 1]; if (el) insFire(el); }
   else if (t === 'guitar' && k === ' ') gtrStrum(false);
+  else if (t === 'piano' && (k === 'z' || k === 'x')) { INSP.po = (INSP.po || 48) + (k === 'z' ? -12 : 12); insPaint(); }
   else return;
   e.stopImmediatePropagation(); e.preventDefault(); }, true);
 
@@ -46066,6 +46071,179 @@ try { skinFxTick = (o => function (dt) { o(dt); try { if (!INSP.open || !INSP.b 
 /* ---------- 按钮指南 ---------- */
 try { const g = GUIDE.find(x => x[1] && x[1].some && x[1].some(y => y[0] === 'bBuild')) || GUIDE[GUIDE.length - 1];
   if (g && !g[1].some(y => y[0] === 'bInstr')) g[1].push(['bInstr', '演奏乐器', '走到海岛上的钢琴、架子鼓、吉他架或中国鼓旁边，点「演奏」就能弹。可以几根手指一起按，吉他先点和弦再划过琴弦（电脑：钢琴用 A-L 和 W-P，鼓用数字键）']); } catch (e) { }
+/* ============ 中国乐器 (owner 20 Dec: 添加新的乐器，比如中国乐器笛等等) ============
+   Four new playable furniture pieces next to 钢琴 / 架子鼓 / 吉他 / 中国鼓 (z_instr.js):
+     笛箫架 dizi  — 笛子 (bright) and 箫 (low, breathy) on one rack, a chip switches between them
+     二胡   erhu  — bowed, notes glide into each other when the finger slides
+     古筝   zheng — 21 strings side by side, tap or sweep across them
+     琵琶   pipa  — plucked, a 轮指 switch turns each tap into a fast tremolo
+   All on the Chinese pentatonic scale (宫商角徵羽 = 1 2 3 5 6), labelled in 简谱.
+   Real samples rendered from FluidR3_GM.sf2 (MIT): flute 73 → 笛, shakuhachi 77 → 箫, violin 40 → 二胡,
+   koto 107 → 古筝, shamisen 106 → 琵琶; file assets/ins_cn.js.txt → copied as ins_cn.js (loaded on first use).
+   Notes ride on the existing pointer system: every key / string carries data-m, and `piano` is wrapped so a
+   data-m press on one of these instruments plays the right sound. Sustained voices (笛 箫 二胡) are monophonic:
+   a new note fades the old one, lifting every finger fades it out. */
+const CN_PENT = [0, 2, 4, 7, 9], CN_JP = { 0: '1', 2: '2', 4: '3', 7: '5', 9: '6' };
+const CN_I = {
+  dizi: { n: T2('笛箫架', 'Dizi & xiao'), smp: 'zd', lo: 60, hi: 96, from: 67, to: 91, sus: 1, vol: .8 },
+  xiao: { smp: 'zx', lo: 60, hi: 96, from: 60, to: 84, sus: 1, vol: .9 },
+  erhu: { n: T2('二胡', 'Erhu'), smp: 'zr', lo: 55, hi: 91, from: 62, to: 86, sus: 1, vol: .75, glide: 1 },
+  zheng: { n: T2('古筝', 'Guzheng'), smp: 'zz', lo: 48, hi: 84, from: 48, to: 86, vol: .85 },
+  pipa: { n: T2('琵琶', 'Pipa'), smp: 'zp', lo: 48, hi: 84, from: 55, to: 86, vol: .8 }
+};
+const CN = { st: 0, xiao: false, lun: false, cur: null, last: 0 };
+function cnNotes(from, to) { const r = []; for (let m = from; m <= to; m++) if (CN_PENT.includes(((m % 12) + 12) % 12)) r.push(m); return r; }
+/* 简谱 label: digit + dots above (high) / below (low), middle = octave of C5 (72) for winds, C4 (60) for strings */
+function cnLabel(m, mid) { const d = CN_JP[m % 12], o = Math.floor((m - mid) / 12); return { d, o }; }
+function cnType() { const b = INSP.b; return b && CN_I[b.type] ? b.type : null; }
+
+/* ---------- samples ---------- */
+function cnLoad() { if (CN.st || !AC) return; CN.st = 1;
+  const go = () => { const D = window.INS_CN; if (!D) { CN.st = 3; return; } let n = 0;
+    for (const k in D) { n++; try { const bin = atob(D[k]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+      const fin = () => { if (--n === 0) CN.st = 2; }; const pr = AC.decodeAudioData(a.buffer, buf => { INSS.b[k] = buf; fin(); }, fin); if (pr && pr.catch) pr.catch(() => { }); } catch (e) { n--; } }
+    if (n <= 0) CN.st = 2; try { delete window.INS_CN; } catch (e) { window.INS_CN = null; } };
+  if (window.INS_CN) return go();
+  try { const sc = document.createElement('script'); sc.src = 'ins_cn.js'; sc.onload = go; sc.onerror = () => { CN.st = 3; }; document.head.appendChild(sc); } catch (e) { CN.st = 3; } }
+function cnSmpKey(I, m) { const n = Math.max(I.lo, Math.min(I.hi, I.lo + 3 * Math.round((m - I.lo) / 3))); return [I.smp + n, Math.pow(2, (m - n) / 12)]; }
+function cnStop(v, fade) { if (!v) return; try { const t = AC.currentTime; v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(Math.max(.0001, v.g.gain.value), t); v.g.gain.exponentialRampToValueAtTime(.0001, t + fade); v.s.stop(t + fade + .05); } catch (e) { } }
+/* synth fallback while the samples load (or if the file is missing) */
+function cnSynth(tp, m, vel) { const t = AC.currentTime, f = hz(m), D = insOut(.18 * vel);
+  if (tp === 'zheng' || tp === 'pipa') { insTone(f, 'triangle', t, .7, .004, tp === 'pipa' ? .7 : 1.6, 0, D); insTone(f * 2, 'sine', t, .25, .004, .5, 0, D); return null; }
+  const o = AC.createOscillator(), g = AC.createGain(); o.type = tp === 'erhu' ? 'sawtooth' : 'sine'; o.frequency.value = f;
+  const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = tp === 'erhu' ? 2200 : 3000;
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.5, t + .06); g.gain.setTargetAtTime(.35, t + .1, .3);
+  o.connect(lp); lp.connect(g); g.connect(D); o.start(t); o.stop(t + 2.2); return { s: o, g }; }
+function cnPlay(tp, m, vel, slide) { audioInit(); if (!AC) return; if (CN.st === 0) cnLoad(); vel = vel || 1;
+  let I = CN_I[tp]; if (tp === 'dizi' && CN.xiao) I = CN_I.xiao;
+  const sus = !!I.sus;
+  if (sus && CN.cur) cnStop(CN.cur, slide ? .12 : .07);
+  const [k, rate] = cnSmpKey(I, m); let v = null;
+  if (CN.st === 2 && INSS.b[k]) { const t = AC.currentTime, s = AC.createBufferSource(); s.buffer = INSS.b[k];
+    /* 二胡: a slide from the previous note bends into the new pitch */
+    if (I.glide && slide && CN.lastM != null && Math.abs(CN.lastM - m) <= 7) { const r0 = rate * Math.pow(2, (CN.lastM - m) / 12); s.playbackRate.setValueAtTime(r0, t); s.playbackRate.exponentialRampToValueAtTime(rate, t + .09); }
+    else s.playbackRate.value = rate;
+    const g = AC.createGain(); g.gain.value = I.vol * vel; s.connect(g); g.connect(out()); s.start(t); v = { s, g }; }
+  else v = cnSynth(tp, m, vel);
+  if (sus) CN.cur = v; CN.lastM = m; insStrike();
+  if (tp === 'pipa' && CN.lun && !slide) for (let i = 1; i <= 6; i++) setTimeout(() => { try { const [k2, r2] = cnSmpKey(I, m); if (CN.st === 2 && INSS.b[k2]) insPlay(k2, I.vol * vel * (.75 - i * .05), r2); } catch (e) { } }, i * 62);
+}
+/* every data-m press goes through piano(): send it to the Chinese instrument when one is open */
+try { piano = (o => function (m, vel) { const tp = cnType(); if (tp) return cnPlay(tp, m, vel || 1, (vel || 1) < 1); return o.apply(this, arguments); })(piano); } catch (e) { }
+/* lifting every finger ends a sustained note */
+(() => { try { const end = () => { setTimeout(() => { if (cnType() && !INSPT.size && CN.cur) { cnStop(CN.cur, .28); CN.cur = null; } }, 0); };
+  window.addEventListener('touchend', end, true); window.addEventListener('touchcancel', end, true); window.addEventListener('mouseup', end, true); } catch (e) { } })();
+
+/* ---------- panels ---------- */
+function cnKeys(tp, from, to, mid) { const L = cnNotes(from, to);
+  return '<div class="cnk">' + L.map(m => { const { d, o } = cnLabel(m, mid); return '<i class="ck" data-m="' + m + '"><b>' + (o > 0 ? '<u>' + '•'.repeat(o) + '</u>' : '') + d + (o < 0 ? '<u class=lo>' + '•'.repeat(-o) + '</u>' : '') + '</b></i>'; }).join('') + '</div>'; }
+insPaint = (o => function () { const tp = cnType(); if (!tp) return o.apply(this, arguments); cnLoad();
+  const P = document.getElementById('instrP'); if (!P) return; const I = CN_I[tp];
+  const tip = { dizi: T2('按住吹奏，松手停；滑过去连音', 'Hold to blow, slide for legato'), erhu: T2('按住拉弦，手指滑动音会滑过去', 'Hold to bow, slide to glide'), zheng: T2('点一根弦，或手指横扫刮奏', 'Tap a string or sweep across'), pipa: T2('点弦弹拨；开「轮指」会快速连弹', 'Tap to pluck; 轮指 = tremolo') }[tp];
+  P.innerHTML = '<div class="ih"><b>' + I.n + '</b><span>' + tip + '</span><button class="ix" aria-label="关闭">✕</button></div><div class="ib"></div>';
+  P.querySelector('.ix').addEventListener('click', insClose); const B = P.querySelector('.ib'); let h = '';
+  if (tp === 'dizi') { h = '<div class="cnc"><i class="cnt' + (CN.xiao ? '' : ' on') + '" data-x="0">' + T2('笛子', 'Dizi') + '</i><i class="cnt' + (CN.xiao ? ' on' : '') + '" data-x="1">' + T2('箫', 'Xiao') + '</i></div>';
+    h += CN.xiao ? cnKeys(tp, 60, 84, 60) : cnKeys(tp, 67, 91, 72); }
+  else if (tp === 'erhu') h = cnKeys(tp, 62, 86, 72);
+  else if (tp === 'pipa') h = '<div class="cnc"><i class="cnt' + (CN.lun ? ' on' : '') + '" data-l="1">' + T2('轮指', 'Tremolo') + '</i></div>' + cnKeys(tp, 55, 86, 60);
+  else { const L = cnNotes(45, 93); h = '<div class="znb">' + L.map((m, i) => '<i class="zs" data-m="' + m + '" style="--zw:' + (2.6 - i * .08).toFixed(2) + 'px"><b>' + cnLabel(m, 60).d + '</b></i>').join('') + '</div>'; }
+  B.innerHTML = h;
+  B.querySelectorAll('.cnt').forEach(c => c.addEventListener('pointerdown', e => { e.stopPropagation(); if (c.dataset.x != null) { if (CN.cur) { cnStop(CN.cur, .05); CN.cur = null; } CN.xiao = c.dataset.x === '1'; } else CN.lun = !CN.lun; insPaint(); }));
+})(insPaint);
+/* key / string light-up: insFire already toggles .dn on data-m; strings get a vibrate class too */
+try { insFire = (o => function (el, vel) { o.apply(this, arguments); try { if (el && el.classList && el.classList.contains('zs')) { el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); } } catch (e) { } })(insFire); } catch (e) { }
+
+/* ---------- build pieces + models ---------- */
+const CN_BT = {
+  dizi: [T2('笛箫架', 'Dizi rack'), { wood: 6, metal: 1 }, .55, .3, T2('木架上一支竹笛、一支洞箫 · 走近点「演奏」', 'A bamboo flute and a xiao on a rack · walk up and tap 演奏')],
+  erhu: [T2('二胡', 'Erhu'), { wood: 6, metal: 2 }, .4, .35, T2('一把二胡靠在琴凳边 · 走近点「演奏」', 'An erhu by its stool · walk up and tap 演奏')],
+  zheng: [T2('古筝', 'Guzheng'), { wood: 10, metal: 3 }, .85, .32, T2('二十一弦古筝放在琴架上 · 走近点「演奏」', 'A 21-string guzheng on its stand · walk up and tap 演奏')],
+  pipa: [T2('琵琶', 'Pipa'), { wood: 7, metal: 2 }, .4, .3, T2('一面琵琶立在琴架上 · 走近点「演奏」', 'A pipa on its stand · walk up and tap 演奏')]
+};
+try { const fu = B5_TABS.find(t => t[0] === 'fu')[2];
+  for (const k in CN_BT) { const [n, cost, hw, hd, d] = CN_BT[k]; BT[k] = { name: n, cat: 'fu', k: 'free', cost, hp: 80, hw, hd, ob: [[0, 0, hw * .9, hd * .9]], desc: d };
+    INS_K[k] = k; INS_N[k] = CN_I[k].n; if (!fu.includes(k)) fu.push(k);
+    if (!BPX[k]) { BPX[k] = [2, n]; BT[k].bp = 1; if (!BP[k]) BP[k] = { n, d: '', cv: 0 }; (BPPOOL[2] = BPPOOL[2] || []).push(bpPrize(k)); } } } catch (e) { console.warn('cn bt', e); }
+function cnMesh(type) { const g = new THREE.Group(), M = (c, e) => new THREE.MeshLambertMaterial({ color: c, emissive: e || 0 });
+  const wood = M(0x5a2e18), wood2 = M(0x8a4a24), lac = M(0x2a1410), bam = M(0xc9a85a), ring = M(0x6a4a20), red = M(0xb3202a), gold = M(0xd8a640, 0x2a1a00), skin = M(0xd8c8a0), silk = M(0xe8e0c8);
+  const box = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); g.add(o); return o; };
+  const cyl = (r1, r2, h, m, n) => new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, n || 10), m);
+  const tassel = (x, y, z) => { const k = new THREE.Mesh(new THREE.SphereGeometry(.025, 6, 5), red); k.position.set(x, y, z); g.add(k); const t = cyl(.006, .03, .16, red, 6); t.position.set(x, y - .1, z); g.add(t); };
+  if (type === 'dizi') {
+    /* low rack: two carved posts, two cross bars holding the flutes */
+    for (const x of [-.42, .42]) { box(.06, .7, .2, wood, x, .35, 0); box(.12, .04, .26, wood2, x, .02, 0); box(.1, .05, .1, lac, x, .72, 0); }
+    for (const y of [.58, .38]) box(.9, .03, .04, wood2, 0, y, -.05);
+    const flute = (y, L, r, cols) => { const f = cyl(r, r, L, bam, 10); f.rotation.z = Math.PI / 2; f.position.set(0, y, .02); g.add(f);
+      for (let i = 0; i < cols; i++) { const n = cyl(r * 1.08, r * 1.08, .012, ring, 10); n.rotation.z = Math.PI / 2; n.position.set(-L / 2 + .06 + i * (L - .12) / (cols - 1), y, .02); g.add(n); }
+      for (let i = 0; i < 6; i++) box(.018, .004, .018, lac, -.05 + i * .055, y + r, .02); };
+    flute(.62, .66, .016, 5); flute(.42, .8, .022, 7); tassel(.38, .58, .03); tassel(.45, .38, .03);
+  } else if (type === 'erhu') {
+    /* stool + the erhu standing on it */
+    box(.36, .04, .3, wood2, -.14, .42, 0); for (const [x, z] of [[-.28, -.11], [0, -.11], [-.28, .11], [0, .11]]) box(.035, .42, .035, wood, x, .21, z);
+    const E = new THREE.Group(); E.position.set(.18, 0, 0); E.rotation.z = -.06; g.add(E);
+    const body = cyl(.075, .075, .14, lac, 6); body.rotation.x = Math.PI / 2; body.position.set(0, .3, 0); E.add(body);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(.07, 6), skin); face.position.set(0, .3, .071); E.add(face);
+    const neck = cyl(.012, .015, 1.0, lac, 8); neck.position.set(0, .78, -.04); E.add(neck);
+    const foot = cyl(.01, .012, .24, lac, 6); foot.position.set(0, .12, -.04); E.add(foot);
+    for (const y of [1.16, 1.06]) { const p = cyl(.009, .009, .12, wood2, 6); p.rotation.z = Math.PI / 2; p.position.set(-.03, y, -.04); E.add(p); }
+    const scroll = cyl(.018, .012, .1, gold, 8); scroll.position.set(0, 1.3, -.05); scroll.rotation.x = -.3; E.add(scroll);
+    for (const x of [-.008, .008]) { const s = cyl(.0018, .0018, .95, silk, 3); s.position.set(x, .75, .0); E.add(s); }
+    const bow = cyl(.006, .006, .78, wood2, 5); bow.rotation.z = 1.2; bow.position.set(-.02, .55, .09); E.add(bow);
+    const hair = cyl(.003, .003, .74, silk, 3); hair.rotation.z = 1.2; hair.position.set(-.01, .53, .095); E.add(hair);
+    const tas = new THREE.Mesh(new THREE.SphereGeometry(.02, 6, 5), red); tas.position.set(0, .98, .02); E.add(tas);
+  } else if (type === 'zheng') {
+    /* two trestle stands + the long arched sound box */
+    for (const x of [-.6, .6]) { box(.06, .56, .06, wood, x, .28, -.18); box(.06, .56, .06, wood, x, .28, .18); box(.1, .04, .5, wood2, x, .58, 0); }
+    const Z = new THREE.Group(); Z.position.set(0, .64, 0); Z.rotation.z = .05; g.add(Z);
+    const arch = new THREE.Mesh(new THREE.CylinderGeometry(.5, .5, 1.62, 16, 1, false, -.55, 1.1), wood2); arch.rotation.z = Math.PI / 2; arch.rotation.y = Math.PI / 2; arch.scale.set(1, 1, .18); arch.position.y = -.38; Z.add(arch);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.62, .05, .56), lac); top.position.y = -.02; Z.add(top);
+    for (const x of [-.8, .8]) { const e = new THREE.Mesh(new THREE.BoxGeometry(.06, .1, .58), red); e.position.set(x, .02, 0); Z.add(e); const gl = new THREE.Mesh(new THREE.BoxGeometry(.065, .02, .6), gold); gl.position.set(x, .08, 0); Z.add(gl); }
+    for (let i = 0; i < 21; i++) { const z = -.23 + i * .023, s = new THREE.Mesh(new THREE.BoxGeometry(1.52, .003, .003), silk); s.position.set(0, .07, z); Z.add(s);
+      const br = new THREE.Mesh(new THREE.ConeGeometry(.012, .05, 3), skin); br.position.set(-.1 + Math.sin(i * .5) * .22 + i * .012, .045, z); Z.add(br); }
+    tassel(.84, .55, .3);
+  } else {
+    /* pipa on a small stand: pear body (squashed sphere), short neck bent back, frets, gold rosettes */
+    box(.5, .04, .28, wood2, 0, .02, 0); box(.05, .5, .05, wood, 0, .27, -.1); box(.3, .04, .05, wood, 0, .5, -.1);
+    const P = new THREE.Group(); P.position.set(0, .55, .02); P.rotation.x = -.18; g.add(P);
+    const bd = new THREE.Mesh(new THREE.SphereGeometry(.2, 14, 10), wood2); bd.scale.set(1, 1.35, .32); P.add(bd);
+    const fc = new THREE.Mesh(new THREE.SphereGeometry(.198, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), M(0xd8b070)); fc.rotation.x = Math.PI / 2; fc.scale.set(1, .32, 1.35); fc.position.z = .005; P.add(fc);
+    const nk = new THREE.Mesh(new THREE.BoxGeometry(.06, .34, .04), lac); nk.position.set(0, .42, .02); P.add(nk);
+    const hd = new THREE.Mesh(new THREE.BoxGeometry(.06, .12, .04), lac); hd.position.set(0, .63, -.01); hd.rotation.x = -.5; P.add(hd);
+    for (let i = 0; i < 6; i++) { const f = new THREE.Mesh(new THREE.BoxGeometry(.07, .012, .02), skin); f.position.set(0, .28 + i * .045, .05); P.add(f); }
+    for (let i = 0; i < 4; i++) { const p = cyl(.006, .006, .11, wood, 5); p.rotation.z = Math.PI / 2; p.position.set(0, .6 + (i % 2) * .04 - (i > 1 ? .07 : 0), -.01); P.add(p); }
+    for (const x of [-.02, -.007, .007, .02]) { const s = new THREE.Mesh(new THREE.BoxGeometry(.0025, .6, .0025), silk); s.position.set(x, .2, .07); P.add(s); }
+    for (const x of [-.09, .09]) { const r = new THREE.Mesh(new THREE.CircleGeometry(.03, 10), gold); r.position.set(x, .1, .068); P.add(r); }
+    const br = new THREE.Mesh(new THREE.BoxGeometry(.09, .02, .02), lac); br.position.set(0, -.15, .07); P.add(br);
+    tassel(.15, .4, .1);
+  }
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g; }
+try { buildMesh = (o => function (type) { return CN_BT[type] ? cnMesh(type) : o(type); })(buildMesh); } catch (e) { }
+
+/* ---------- pose: hold the instrument ---------- */
+try { skinFxTick = (o => function (dt) { o(dt); try { const tp = cnType(); if (!tp || !INSP.open || typeof pm === 'undefined' || !pm || !pm.armL) return;
+  const k = INSP.hit / .22, s = Math.sin(k * Math.PI), t = performance.now() / 1000;
+  if (tp === 'dizi') { pm.armL.rotation.set(-1.45, 0, .9); pm.armR.rotation.set(-1.35, 0, .55); if (pm.head) pm.head.rotation.y = -.25; }
+  else if (tp === 'erhu') { pm.armL.rotation.set(-.9, 0, .25); pm.armR.rotation.set(-.6 - (CN.cur ? Math.sin(t * 2.4) * .35 : 0), 0, -.55); }
+  else if (tp === 'zheng') { pm.armL.rotation.set(-1.0 - (INSP.side ? s * .2 : 0), 0, .3); pm.armR.rotation.set(-1.0 - (INSP.side ? 0 : s * .2), 0, -.3); }
+  else { pm.armL.rotation.set(-1.2, 0, .35); pm.armR.rotation.set(-.8 - s * .25, 0, -.25); } } catch (e) { } })(skinFxTick); } catch (e) { }
+
+/* ---------- CSS ---------- */
+(() => { try { if (!document.head) return; const st = document.createElement('style'); st.textContent =
+  '#instrP .cnc{display:flex;gap:6px}#instrP .cnt{padding:6px 14px;border-radius:14px;font-style:normal;color:#ffe8c0;background:rgba(255,255,255,.07);border:1px solid rgba(255,214,140,.3);font-size:13px}#instrP .cnt.on{background:linear-gradient(#c8302a,#8a1a14);color:#fff;border-color:#ffb08a}' +
+  '#instrP .cnk{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;margin-top:6px}' +
+  '#instrP .ck{height:58px;border-radius:50%;font-style:normal;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 38%,#e8d08a,#b8943a 60%,#6a4a18);border:2px solid rgba(255,240,200,.35);box-shadow:inset 0 -5px 8px rgba(0,0,0,.35)}' +
+  '#instrP .ck b{position:relative;color:#3a1a08;font-size:20px;font-family:serif}#instrP .ck u{position:absolute;left:0;right:0;top:-9px;text-align:center;text-decoration:none;font-size:10px;letter-spacing:-1px}#instrP .ck u.lo{top:auto;bottom:-10px}' +
+  '#instrP .ck.dn{background:radial-gradient(circle at 50% 38%,#fff2c0,#ffcf5a 60%,#c8861a);transform:scale(.94)}' +
+  '#instrP.k-dizi .ck,#instrP.k-erhu .ck{background:radial-gradient(circle at 50% 38%,#e8c890,#a8702a 60%,#5a3410)}' +
+  '#instrP .znb{display:flex;height:150px;border-radius:10px;padding:0 6px;background:linear-gradient(#5a2e18,#8a4a24 40%,#5a2e18)}' +
+  '#instrP .zs{flex:1;position:relative;font-style:normal}#instrP .zs::after{content:"";position:absolute;top:6px;bottom:18px;left:50%;width:var(--zw);transform:translateX(-50%);background:linear-gradient(90deg,#b8a070,#fff6d8,#b8a070);box-shadow:1px 0 2px #000}' +
+  '#instrP .zs b{position:absolute;bottom:2px;left:0;right:0;text-align:center;color:#f0d8a0;font-size:9px;font-family:serif}' +
+  '#instrP .zs.hit::after{animation:zsHit .45s ease-out}@keyframes zsHit{0%,55%{transform:translateX(-50%) scaleX(3);background:#ffe08a}100%{transform:translateX(-50%)}}' +
+  '@media (orientation:landscape) and (max-height:500px){#instrP .ck{height:46px}#instrP .znb{height:112px}#instrP .cnk{grid-template-columns:repeat(auto-fill,minmax(40px,1fr))}}';
+  document.head.appendChild(st); } catch (e) { } })();
+/* 按钮指南 text */
+try { for (const g of GUIDE) for (const y of (g[1] || [])) if (y[0] === 'bInstr') y[2] = '走到海岛上的钢琴、架子鼓、吉他、中国鼓、笛箫架、二胡、古筝或琵琶旁边，点「演奏」就能弹。中国乐器用简谱五声音阶，笛子/二胡按住才响（电脑：钢琴用 A-L 和 W-P，鼓用数字键）'; } catch (e) { }
 /* ============ 壁灯 + 冰灯 2.0 (owner 14 Dec: 去设计壁灯和冰灯) ============
    Two new wall lamps (k 'free', flat — place them against a wall like the 挂画):
      wlamp  铜壁灯  — scrolled brass back plate, curled arm, a hanging hexagonal glass lantern with a candle flame.
@@ -49954,6 +50132,18 @@ const AS_MAP = (() => {
     mutant: { attack: [['monster_growl', 3, 1]], hurt: [['monster_growl', 3, 1, 1.12]], idle: [['monster_growl', 3, .6]] },
   };
 })();
+/* 幼年 pets have their own baby voice (owner 20 Dec: 小宠物都要有自己的声音): kitten, fawn, kid goat, chick, croc hatchling;
+   kinds with no baby recording use an adult call pitched up. Baby rate is NOT pitched again by PV2_PITCH. */
+const AS_BABY = {
+  cat: [['b_kitten', 3, 1]], sleop: [['b_kitten', 3, 1, .82]], deer: [['b_fawn', 2, 1]], rdeer: [['b_fawn', 2, 1, .86]],
+  goat: [['b_goat', 2, 1]], camel: [['b_goat', 2, .9, .72]], horse: [['horse_neigh', 2, .75, 1.5]], crow: [['b_chick', 1, .9]], vult: [['b_chick', 1, .9, .85]],
+  croc: [['b_croc', 2, 1]], salam: [['b_croc', 2, .85, 1.25]], wolf: [['pup_yip', 2, .9, .88], ['dog_whine', 2, .8, 1.3]], swolf: [['pup_yip', 2, .9, .82], ['dog_whine', 2, .8, 1.2]],
+  bat: [['bat_squeak', 2, .8, 1.3]], rat: [['rat_squeak', 3, .8, 1.25]], mutant: [['monster_growl', 3, .5, 1.7]] };
+/* not too noisy (owner 20 Dec: 会不会太吵): a shared budget — idle calls only when fewer than 2 voices in the last 4 s,
+   attack calls fewer than 4 in 2 s, hurt cries fewer than 5 in 2 s */
+const AS_LIM = { idle: [2, 4000], whine: [2, 4000], attack: [4, 2000], hurt: [5, 2000] };
+function asBusy(mood, now) { const L = AS_LIM[mood] || AS_LIM.attack, h = ASND.h || (ASND.h = []); while (h.length && now - h[0] > 4000) h.shift();
+  let n = 0; for (const t of h) if (now - t < L[1]) n++; return n >= L[0]; }
 function asLoad() { if (ASND.st || !AC) return; ASND.st = 1;
   const go = () => { const D = window.ANIM_SND; if (!D) { ASND.st = 3; return; } let n = 0;
     for (const k in D) { n++; try { const bin = atob(D[k]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
@@ -49975,12 +50165,13 @@ function asVoice(a, kind) {
   if (!AC || !a || !a.pos) return false; if (ASND.st === 0) asLoad(); if (ASND.st !== 2) return false;
   const pup = a.animal === 'pup' || a.pet === 'pup', key = pup ? 'pup' : (a.pet && !a.animal ? 'dog' : a.animal), M = AS_MAP[key]; if (!M) return false;
   const mood = kind === 'hurt' ? 'hurt' : kind === 'whine' ? (M.whine ? 'whine' : 'idle') : kind === 'idle' ? 'idle' : 'attack';
-  const L = M[mood] || M.attack, e = L[(Math.random() * L.length) | 0], k = asKey(e); if (!k) return false;
+  const baby = a.pet && !pup && a.stg === 0 && AS_BABY[key];
+  const L = baby ? AS_BABY[key] : (M[mood] || M.attack), e = L[(Math.random() * L.length) | 0], k = asKey(e); if (!k) return false;
   const [v, pan] = earOf(a.pos.x, a.pos.z, 36); if (v < .05) return true;
-  const now = performance.now(); if (now - ASND.last < 90) return true; if (a._asE && now < a._asE) return true; ASND.last = now;
+  const now = performance.now(); if (now - ASND.last < 90) return true; if (a._asE && now < a._asE) return true; if (asBusy(mood, now)) return true; ASND.last = now; ASND.h.push(now);
   const stg = a.pet && !pup ? Math.max(0, Math.min(3, a.stg == null ? 1 : a.stg)) : 1,
-    P = typeof PV2_PITCH !== 'undefined' ? PV2_PITCH[stg] : 1, VV = typeof PV2_VOL !== 'undefined' ? PV2_VOL[stg] : 1;
-  const rate = (e[3] || 1) * P * (.94 + Math.random() * .12), vol = .62 * v * v * (e[2] || 1) * VV * (mood === 'idle' ? .85 : 1);
+    P = baby ? 1 : typeof PV2_PITCH !== 'undefined' ? PV2_PITCH[stg] : 1, VV = typeof PV2_VOL !== 'undefined' ? PV2_VOL[stg] : 1;
+  const rate = (e[3] || 1) * P * (.94 + Math.random() * .12), vol = .62 * v * v * (e[2] || 1) * VV * (mood === 'idle' ? .85 : 1) * (baby ? (mood === 'hurt' ? 1 : .85) : 1);
   const dur = asPlay(k, vol, rate, pan, v);
   if (stg === 3) asPlay(k, vol * .45, rate * .7, pan, v, .06);
   a._asE = now + Math.min(dur, 2.5) * 1000 * .7; return true;
@@ -51090,4 +51281,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797709160').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797710030').catch(()=>{});</script></body></html>
