@@ -2299,22 +2299,30 @@ function waterSurface(ch, x0, z0) {
   for (let k = 0, n = 0; k < 14 && n < 6; k++) { const x = x0 + R() * CH, z = z0 + R() * CH, w = waterAt(x, z); if (w < .5) continue; n++;
     const r = Math.min(3, .8 + w), y = bedY(w) * .45 + WATER_Y * .55; for (let f = 0, nf = 1 + Math.floor(R() * (w > 1.6 ? 4 : 2.5)); f < nf; f++) ch.meshes.push(makeFish(scene, x, z, r, y, false)); }
 }
-function genChunk(cx, cz) {
+/* 卡顿优化 (owner 21 Dec, 待办第3名): a chunk is built STEP BY STEP over several frames while you travel.
+   genChunkG is a generator: the same code in the same order (same random stream = same world), it only pauses (yield)
+   when this frame's time budget GCK is used up. genChunk() still builds a whole chunk at once (teleports, tests). */
+const GCK = { on: false, end: 0, ms: 4 };
+const gcNow = () => (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+const gcOver = () => GCK.on && gcNow() > GCK.end;
+const CHK_PRE = [], CHK_POST = [];   /* (cx, cz) before / after a chunk is built, before onChunkLoad (z_biome2 uses them) */
+function genChunk(cx, cz) { CHK_PRE.forEach(f => f(cx, cz)); const on = GCK.on; GCK.on = false; try { const it = genChunkG(cx, cz); while (!it.next().done); } finally { GCK.on = on; } CHK_POST.forEach(f => f(cx, cz)); }
+function* genChunkG(cx, cz) {
   const R = mulberry32(hash2(cx, cz)), rr = (a, b) => a + R() * (b - a), rp = arr => arr[Math.floor(R() * arr.length)];
   const x0 = cx * CH, z0 = cz * CH;
   const L = new Batch(), W = new Batch(), B = biomeAt(x0 + CH / 2, z0 + CH / 2);
   // biome floor: a coloured slab per chunk plus a few patches, so region borders read on the ground
-  groundGrid(L, x0, z0);
+  groundGrid(L, x0, z0); if (gcOver()) yield;
   for (let i = 0; i < 7; i++) { const px = x0 + rr(4, CH - 4), pz = z0 + rr(4, CH - 4); if (waterAt(px, pz) > -1.2) continue; const pw = rr(4, 12), pd = rr(4, 12), pb = biomeAt(px + rr(-12, 12), pz + rr(-12, 12)), pr = rr(0, 3); if (pb === BIOMES[2] || pb === BIOMES[4] || biomeAt(px, pz) === BIOMES[2] || biomeAt(px, pz) === BIOMES[4]) continue; L.box(px, .02 + i * .005, pz, pw, .01, pd, pb.g2, 0, pr, 0); }   /* owner 14 Dec: no flat patches over the desert / snow ground (z_biome2 draws its own detail); same random calls as before */   /* owner 22 Nov: overlapping patches at one height flickered */
   const ch = { cx, cz, obs: [], flames: [], meshes: [], vills: [] };
-  waterSurface(ch, x0, z0);
+  waterSurface(ch, x0, z0); if (gcOver()) yield;
   const local = [];
   const free = (x, z, hw, hd, m) => !local.some(o => Math.abs(x - o.x) < hw + o.hw + m && Math.abs(z - o.z) < hd + o.hd + m);
   const mark = (x, z, hw, hd) => local.push({ x, z, hw, hd });
   try { if (typeof lmChunkMark === 'function') lmChunkMark(x0, z0, mark); } catch (e) { }
   // roads: the segments that cross this chunk, clipped to it; asphalt gets lane marks and sidewalks
   // roads: every straight piece whose middle is in this chunk (pieces overlap a little so bends have no gaps)
-  for (const sg of chunkPieces(cx, cz)) {
+  for (const sg of chunkPieces(cx, cz)) { if (gcOver()) yield;
     const mx = (sg.ax + sg.bx) / 2, mz = (sg.az + sg.bz) / 2; if (mx < x0 || mx >= x0 + CH || mz < z0 || mz >= z0 + CH) continue;
     const dx = sg.bx - sg.ax, dz = sg.bz - sg.az, len = Math.hypot(dx, dz) || .01, ry = Math.atan2(dx, dz), y0 = .03 + sg.road.y, col = sg.R.c;
     const wd = waterAt(mx, mz), brg = wd > -.25 ? pieceBr(sg) : null;
@@ -2347,17 +2355,18 @@ function genChunk(cx, cz) {
     mark(N.x, N.z, RRING + r.w / 2 + 2, RRING + r.w / 2 + 2);
     const rr2 = RRING - r.w / 2 - .3; for (let s2 = 0; s2 < 16; s2++) { const a2 = s2 / 16 * Math.PI * 2; L.box(N.x + Math.cos(a2) * rr2, .13, N.z + Math.sin(a2) * rr2, .5, .26, rr2 * .42, 0x8a8478, 0, -a2, 0); }
     L.box(N.x, .05, N.z, rr2 * 1.5, .06, rr2 * 1.5, B.g2, 0, .4, 0); L.box(N.x, 1.6, N.z, .5, 3.2, .5, 0x4a3a2e); L.box(N.x + .7, 2.8, N.z, 1.6, .25, .25, 0x4a3a2e, 0, 0, .5); ch.obs.push(addCircle(N.x, N.z, rr2 * .8)); } }
-  villageChunk(ch, cx, cz, L, W, mark);
+  if (gcOver()) yield; villageChunk(ch, cx, cz, L, W, mark); if (gcOver()) yield;
   const lair = lairAt(cx, cz);
   if (lair) { mark(lair.x, lair.z, 17, 17); const lm = makeLair(lair.x, lair.z, lair.rb); lm.meshes.forEach(m => ch.meshes.push(m)); lm.obs.forEach(o => ch.obs.push(o)); }
   // buildings: real-world types for this biome, set back from the road with the door facing it; every one can be entered
   const dens = .5 + .5 * Math.sin(cx * 1.7 + cz * 2.3 + Math.sin(cx * .6 - cz * .9) * 2);
   const _town = townAt(x0 + CH / 2, z0 + CH / 2), nb = Math.round((1.2 + dens * 2.6 + R() * 1.2) * B.bld * (_town ? 2.2 : .45));   /* towns are full of buildings, the wild has few */
   ch.houses = [];
-  for (let n = 0, tries = 0; n < nb && tries < 50; tries++) if (placeHouse(ch, L, W, B, x0, z0, R, rr, rp, free, mark, n)) n++;
+  if (gcOver()) yield;
+  for (let n = 0, tries = 0; n < nb && tries < 50; tries++) { if (gcOver()) yield; if (placeHouse(ch, L, W, B, x0, z0, R, rr, rp, free, mark, n)) n++; }
   // biome props: trees, cacti, rocks, crystals... (axes chop the wooden ones, picks break the stone ones)
   const nt = Math.floor(rr(B.nt[0], B.nt[1] + 1));
-  for (let n = 0, tries = 0; n < nt && tries < 40; tries++) {
+  for (let n = 0, tries = 0; n < nt && tries < 40; tries++) { if (gcOver()) yield;
     const x = x0 + rr(2, CH - 2), z = z0 + rr(2, CH - 2);
     if (nearSpecial(x, z, 16) || roadDist(x, z) < 1.5 || !free(x, z, .6, .6, 1.2)) continue;
     mark(x, z, .6, .6); n++;
@@ -2368,8 +2377,9 @@ function genChunk(cx, cz) {
       else if (r.g === 'wood') { const o = addCircle(x, z, r.r, { g: r.g }); o.tv = { ch, a: a0, b: L.p.length, wa: w0, wb: W.p.length, id: tid }; ch.obs.push(o); }
       else ch.obs.push(addCircle(x, z, r.r, { g: r.g })); }
   }
-  if (typeof bigTrees === 'function') bigTrees(L, W, ch, cx, cz, x0, z0, free, mark);
-  if (typeof logsChunk === 'function') logsChunk(L, W, ch, cx, cz, x0, z0, free, mark);
+  if (gcOver()) yield; if (typeof bigTrees === 'function') bigTrees(L, W, ch, cx, cz, x0, z0, free, mark);
+  if (gcOver()) yield; if (typeof logsChunk === 'function') logsChunk(L, W, ch, cx, cz, x0, z0, free, mark);
+  if (gcOver()) yield;
   // stone piles: grey boulders the pickaxe breaks for 石头 / 石块 (their own random stream, so the rest of the chunk is unchanged)
   { let sd = hash2(Math.floor(x0 / CH) * 7 + 3, Math.floor(z0 / CH) * 11 + 5) || 1; const sr = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; }, sv = (a, b) => a + sr() * (b - a);
     const n = B.tall ? 1 : sr() < .7 ? 2 : 1, tint = B.snow ? 0xd8dde4 : 0x7e7c80;
@@ -2385,10 +2395,12 @@ function genChunk(cx, cz) {
         L.box(x, .35, z, 1.9, .5, 1.6, 0x9ec8e6, 0, .4, 0); }
       if (S.pk && S.pk[sid] > Date.now()) { L.p.length = L.n.length = L.c.length = a0; continue; }   /* mined out recently: still gone */
       { const o = addCircle(x, z, 1.1, { g: isIce ? 'ice' : 'stone' }); o.tv = { ch, a: a0, b: L.p.length, wa: w0, wb: W.p.length, id: sid }; ch.obs.push(o); } } }
+  if (gcOver()) yield;
   // pools (swamp water, lava)
   if (B.pool) for (let i = 0, m = Math.floor(rr(1, 3)); i < m; i++) { const x = x0 + rr(6, CH - 6), z = z0 + rr(6, CH - 6), s2 = rr(3, 7); if (roadDist(x, z) < s2 || !free(x, z, s2 / 2, s2 / 2, .5) || nearSpecial(x, z, 0)) continue; mark(x, z, s2 / 2, s2 / 2); if (B.glowPool) W.box(x, .03, z, s2, .02, s2 * rr(.6, 1), B.pool, 0, rr(0, 3), 0); else makePond(x, z, s2 * .55, { swamp: true }).forEach(m => ch.meshes.push(m)); }
   // clear forest ponds with fish
   if (B.tree === 'pine' && R() < .3) { const x = x0 + rr(9, CH - 9), z = z0 + rr(9, CH - 9), r = rr(2.6, 4.2); if (roadDist(x, z) > r + 3 && free(x, z, r, r, 1) && !nearSpecial(x, z, 18)) { mark(x, z, r, r); makePond(x, z, r).forEach(m => ch.meshes.push(m)); ch.obs.push(addCircle(x, z, r * .9, { pass: true })); } }
+  if (gcOver()) yield;
   // wrecked cars, parked or crashed along the roads that pass through
   { const sgs = segsIn(x0 + 4, z0 + 4, x0 + CH - 4, z0 + CH - 4);
     for (let n = 0, tries = 0, nc = sgs.length ? (B.tall ? 3 : R() < .7 ? 1 : 0) : 0; n < nc && tries < 20; tries++) {
@@ -2405,6 +2417,7 @@ function genChunk(cx, cz) {
       if (S.pk && S.pk[cid] > Date.now()) { L.p.length = L.n.length = L.c.length = ca0; continue; }   /* broken up recently: still gone */
       { const o = addBox(x, z, sw ? 2.1 : 1.05, sw ? 1.05 : 2.1, { g: 'metal' }); o.tv = { ch, a: ca0, b: L.p.length, wa: cw0, wb: W.p.length, id: cid, car: body }; ch.obs.push(o); }
     } }
+  if (gcOver()) yield;
   // street lamps along town streets (owner 6 Dec: 灯也要改 — there were none on the mainland); own random stream so nothing else moves
   if (typeof prOk === 'function' && prOk() && typeof townAt === 'function') { let sd = hash2(Math.floor(x0 / CH) * 13 + 7, Math.floor(z0 / CH) * 17 + 3) || 1; const lr = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; };
     for (const sg of segsIn(x0 + 2, z0 + 2, x0 + CH - 2, z0 + CH - 2)) { const dx = sg.bx - sg.ax, dz = sg.bz - sg.az, ln = Math.hypot(dx, dz); if (ln < 4) continue;
@@ -2422,7 +2435,8 @@ function genChunk(cx, cz) {
       ch.obs.push(addCircle(x, z, .5));
     }
   }
-  const ml = L.mesh(chunkMatL), mw = W.mesh(chunkMatW);
+  if (gcOver()) yield;
+  const ml = L.mesh(chunkMatL); if (gcOver()) yield; const mw = W.mesh(chunkMatW);
   if (ml) { scene.add(ml); ch.meshes.push(ml); } ch.ml = ml;
   if (mw) { scene.add(mw); ch.meshes.push(mw); } ch.mw = mw;
   chunks.set(ckey(cx, cz), ch);
@@ -2438,20 +2452,40 @@ function unloadChunk(ch) {
 let lastCx = 1e9, lastCz = 1e9, chunkPending = false;
 const onChunkLoad = [];       // callbacks (cx,cz) when a chunk appears — crates hook in here
 const onChunkUnload = [];
+/* the chunk being built step by step: { k, cx, cz, st: 'pre' | it | 'post' | 'hooks' } */
+const GCJ = { job: null, lx: 0, lz: 0, lt: 0, v: 0, fastT: 0 };
+function gcFinish() { const J = GCJ.job; if (!J) return; GCJ.job = null; const on = GCK.on; GCK.on = false;
+  try { if (J.st === 'pre') { CHK_PRE.forEach(f => f(J.cx, J.cz)); J.st = genChunkG(J.cx, J.cz); }
+    if (typeof J.st === 'object') while (!J.st.next().done); if (J.st !== 'hooks') CHK_POST.forEach(f => f(J.cx, J.cz)); onChunkLoad.forEach(f => f(J.cx, J.cz)); } finally { GCK.on = on; } }
+function gcStep() {   /* one frame's worth of building; true = the chunk is finished */
+  const J = GCJ.job; GCK.on = true; GCK.end = gcNow() + (J.ms || GCK.ms);
+  try {
+    if (J.st === 'pre') { CHK_PRE.forEach(f => f(J.cx, J.cz)); J.st = genChunkG(J.cx, J.cz); }
+    if (typeof J.st === 'object') { if (!J.st.next().done) return false; J.st = 'post'; if (gcOver()) return false; }
+    if (J.st === 'post') { CHK_POST.forEach(f => f(J.cx, J.cz)); J.st = 'hooks'; if (gcOver()) return false; }
+    onChunkLoad.forEach(f => f(J.cx, J.cz)); GCJ.job = null; return true;
+  } finally { GCK.on = false; } }
 function updateChunks(px, pz, force) {
   const cx = Math.floor(px / CH), cz = Math.floor(pz / CH);
-  if (!force && cx === lastCx && cz === lastCz && !chunkPending) return;
+  /* how fast you travel (horse, sword, 神马): while fast on a big view range, only the inner rings are built; the outer one fills in when you slow down */
+  { const t = gcNow(), dt = (t - GCJ.lt) / 1000; if (dt > .05) { const v = Math.hypot(px - GCJ.lx, pz - GCJ.lz) / dt; GCJ.v = dt < 1 && v < 400 ? GCJ.v * .6 + v * .4 : 0; GCJ.lx = px; GCJ.lz = pz; GCJ.lt = t; if (GCJ.v > 11) GCJ.fastT = t; } }
+  const genR = LOAD_R >= 3 && gcNow() - GCJ.fastT < 2500 ? LOAD_R - 1 : LOAD_R;
+  if (!force && cx === lastCx && cz === lastCz && !chunkPending && !GCJ.job) return;
   lastCx = cx; lastCz = cz;
   if (!chunks.has(ckey(cx, cz))) force = true;
+  if (force) gcFinish();   /* teleports / your own chunk missing: everything at once, as before */
+  const f0 = gcNow();
+  if (GCJ.job && !force) { gcStep(); if (GCJ.job || gcNow() - f0 > GCK.ms * .6) { chunkPending = true; return; } }   /* finished early: the next one may start this frame */
   const need = [];
-  for (let dx = -LOAD_R; dx <= LOAD_R; dx++) for (let dz = -LOAD_R; dz <= LOAD_R; dz++) if (!chunks.has(ckey(cx + dx, cz + dz))) need.push({ cx: cx + dx, cz: cz + dz, d: dx * dx + dz * dz });
+  for (let dx = -genR; dx <= genR; dx++) for (let dz = -genR; dz <= genR; dz++) if (!chunks.has(ckey(cx + dx, cz + dz))) need.push({ cx: cx + dx, cz: cz + dz, d: dx * dx + dz * dz });
   need.sort((a, b) => a.d - b.d);
   let made = 0;
-  for (const n of need) { if (!force && made >= 1) break;   /* owner 28 Nov (卡): one new chunk per frame, not two */ genChunk(n.cx, n.cz); onChunkLoad.forEach(f => f(n.cx, n.cz)); made++; }
-  chunkPending = made < need.length;
+  if (force) for (const n of need) { genChunk(n.cx, n.cz); onChunkLoad.forEach(f => f(n.cx, n.cz)); made++; }
+  else for (const n of need) { if (gcNow() - f0 > GCK.ms * .6) break; GCJ.job = { k: ckey(n.cx, n.cz), cx: n.cx, cz: n.cz, st: 'pre', ms: n.d <= 2 ? 8 : 4 }; gcStep(); if (GCJ.job) break; made++; }   /* a chunk right next to you gets a bigger slice */
+  chunkPending = made < need.length || !!GCJ.job || genR < LOAD_R;
   for (const ch of [...chunks.values()]) if (Math.max(Math.abs(ch.cx - cx), Math.abs(ch.cz - cz)) > LOAD_R + 1) { onChunkUnload.forEach(f => f(ch.cx, ch.cz)); unloadChunk(ch); }
 }
-function unloadAllChunks() { for (const ch of [...chunks.values()]) { onChunkUnload.forEach(f => f(ch.cx, ch.cz)); unloadChunk(ch); } lastCx = lastCz = 1e9; }
+function unloadAllChunks() { gcFinish(); for (const ch of [...chunks.values()]) { onChunkUnload.forEach(f => f(ch.cx, ch.cz)); unloadChunk(ch); } lastCx = lastCz = 1e9; }
 function updateWorld(px, pz) {
   if (!S.isl) updateChunks(px, pz);
   groundMesh.position.set(Math.round(px / GROUND_TILE) * GROUND_TILE, -2.6, Math.round(pz / GROUND_TILE) * GROUND_TILE);
@@ -2700,8 +2734,13 @@ function t3Mix(a, b, t) { t = Math.max(0, Math.min(1, t)); return [a[0] + (b[0] 
 function t3Col(h) { const c = prC(h); return [c.r, c.g, c.b]; }
 /* loft a tube along points; rad(t) radius, lobes {n, amp, fall} adds buttress roots near t = 0 */
 /* detail level chosen once at start-up from the saved quality (8 Dec lag pass: 中/低 use ~65% of the leaf pieces; changing quality needs a restart for the trees) */
-const T3L = (typeof gq !== 'undefined' && gq === 'high') ? 1 : .65;
+let T3L = (typeof gq !== 'undefined' && gq === 'high') ? 1 : .65;
+/* 卡顿优化 (21 Dec): 'oakL' / 'pineL' = the same trees with fewer leaf pieces, for the big tree crowds of the wonders (天坑 floor, 幽浮石林 tops) */
+const T3_LITE = .4;
+function t3Lite(mk) { const o = T3L; T3L = Math.min(o, T3_LITE); try { return mk(); } finally { T3L = o; } }
+try { PRK.oakL = v => () => t3Lite(() => PRP.oak(301 + v * 17)); PRK.pineL = v => () => t3Lite(() => PRP.pine(101 + v * 17)); } catch (e) { }
 function t3Loft(pts, rad, sides, lobes, rot) {
+  if (T3L <= T3_LITE) sides = Math.max(4, Math.round(sides * .6));   /* lite trees: rounder trunks with fewer sides */
   const n = pts.length, rings = [], up = new THREE.Vector3(0, 0, 1), alt = new THREE.Vector3(1, 0, 0);
   for (let i = 0; i < n; i++) {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], T = new THREE.Vector3().subVectors(b, a).normalize();
@@ -2778,8 +2817,8 @@ PRP.oak = function (seed, pal) {
   }
   tips.push(new THREE.Vector3(lean, H + 1.9, top.z));
   const crown = { x: crownC.x, y: crownC.y, z: crownC.z, rx: 2.9, ry: 1.9, rz: 2.9 };
-  for (const t of tips) { const n = Math.max(2, Math.round((4 + Math.floor(R() * 2)) * T3L));
-    for (let j = 0; j < n; j++) { const a = R() * 6.283, e = R() * 2 - .55, rr = .45 + R() * 1.0, s = .62 + R() * .5;
+  for (const t of tips) { const lite = T3L <= T3_LITE, n = lite ? 1 : Math.max(2, Math.round((4 + Math.floor(R() * 2)) * T3L));   /* lite: one big clump per branch tip */
+    for (let j = 0; j < n; j++) { const a = R() * 6.283, e = R() * 2 - .55, rr = (.45 + R() * 1.0) * (lite ? .5 : 1), s = (.62 + R() * .5) * (lite ? 1.45 : 1);
       parts.push(t3Clump(t.x + Math.cos(a) * rr * (1 - Math.abs(e) * .3), t.y + e * .75 + .2, t.z + Math.sin(a) * rr * (1 - Math.abs(e) * .3), s, crown, P3, R, 0)); } }
   // loose shards on the outside of the crown
   for (let i = 0, ns = Math.round(26 * T3L); i < ns; i++) { const a = R() * 6.283, e = (R() - .35) * 1.2, ca = Math.cos(e), dir = new THREE.Vector3(Math.cos(a) * ca, Math.sin(e), Math.sin(a) * ca);
@@ -46703,14 +46742,15 @@ function b2Props(ch, cx, cz) {
     else D.geo(b2T('weed'), x, y, z, rr(0, 6.28), rr(.8, 1.5), 1, rr(.8, 1.5)); }
   const m = D.mesh(chunkMatL); if (m) { scene.add(m); ch.meshes.push(m); }
 }
-genChunk = (o => function (cx, cz) {
-  BIO2.cur = null; const r = o.apply(this, arguments), C = BIO2.cur; BIO2.cur = null;
+/* runs around every chunk build (a2_world CHK_PRE / CHK_POST), also when a chunk is built over several frames */
+CHK_PRE.push(() => { BIO2.cur = null; });
+CHK_POST.push((cx, cz) => {
+  const C = BIO2.cur; BIO2.cur = null;
   const ch = chunks.get(ckey(cx, cz));
   if (C) { try { if (!ch) throw 0; const m = b2GroundMesh(C); scene.add(m); ch.meshes.push(m); ch.gm = m; }
     catch (e) { /* fall back: the ground into the chunk mesh as before is no longer possible here, so draw it plain */ try { const m = C.G.mesh(chunkMatL); if (m && ch) { scene.add(m); ch.meshes.push(m); } } catch (e2) { } } }
   if (ch) try { b2Props(ch, cx, cz); } catch (e) { }
-  return r;
-})(genChunk);
+});
 
 /* ---------- the island beach: the same sand on the island's terrain mesh ---------- */
 const SURFU = { uSurf: { value: null } };   /* filled by island/z_surf.js */
@@ -47035,10 +47075,10 @@ try { const u = TKW.u.uPit.value; WND.forEach((W, i) => { if (i < 4) u[i].set(W.
 
 /* ---- the pit mesh: columns round the circle, each the same list of rings from the centre out: floor, the inner cliff of
    the walkway, the walkway, the outer cliff, the rim out to the cut circle ---- */
-function tkBuild(W) { const R = mwfRnd(97531), N = 220, T2 = Math.PI * 2, RB = tkRB(W), cols = [], rock = [.46, .43, .38], P = tkPond(W);
+function tkBuild(W) { const R = mwfRnd(97531), N = 168, T2 = Math.PI * 2, RB = tkRB(W), cols = [], rock = [.46, .43, .38], P = tkPond(W);
   const gnat = (x, z) => { try { return TKO.hillH(x, z); } catch (e) { return 0; } }, gcol = (x, z) => { try { return groundCol(x, z); } catch (e) { return [.3, .36, .22]; } };
   const jit = (i, k) => { const h = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return h - Math.floor(h); };
-  const KF = 26, KC = 7;
+  const KF = 16, KC = 7;
   for (let i = 0; i <= N; i++) { const u = i / N, q = W.th0 - u * T2, cq = Math.cos(q), sq = Math.sin(q), Rr = tkRr(W, q), Rf = Rr - W.L, ry = tkRampY(W, i === N ? 1 : u), ii = i % N, col = [];
     const at = (r, y, c) => col.push([W.x + cq * r, y, W.z + sq * r, c]);
     for (let j = 0; j <= KF; j++) { const r = Rf * Math.sqrt(j / KF), x = W.x + cq * r, z = W.z + sq * r, y = tkFloorY(W, x, z, r, Rf), g = gcol(x, z), m = .55 + .25 * jit(ii, j);
@@ -47070,15 +47110,17 @@ function tkBuild(W) { const R = mwfRnd(97531), N = 220, T2 = Math.PI * 2, RB = t
   TKW.mat = TKW.mat || tkCutMat();
   const m = new THREE.Mesh(g, TKW.mat); m.receiveShadow = true; TKW.objs.push(m);
   /* the floor forest: big oaks and pines, ferns of bushes, mossy boulders (solid trunks) */
-  const B = new Batch(), obs = []; let n = 0;
-  for (let k = 0; k < 900 && n < 110; k++) { const a = R() * T2, rr = Math.sqrt(R()) * (W.R * .82), x = W.x + Math.cos(a) * rr, z = W.z + Math.sin(a) * rr, Rr = tkRr(W, a), Rf = Rr - W.L;
+  /* 卡顿优化 (21 Dec): seen from outside the pit the forest uses lite trees; down in the pit (close up) the full trees (built the first time you go down) */
+  const B = new Batch(), obs = [], TL = []; let n = 0;
+  for (let k = 0; k < 900 && n < 92; k++) { const a = R() * T2, rr = Math.sqrt(R()) * (W.R * .82), x = W.x + Math.cos(a) * rr, z = W.z + Math.sin(a) * rr, Rr = tkRr(W, a), Rf = Rr - W.L;
     if (rr > Rf - 4 || Math.hypot(x - P.x, z - P.z) < P.r + 3 || obs.some(o => Math.hypot(o.x - x, o.z - z) < 4.2)) continue;
-    const kind = R() < .62 ? 'oak' : 'pine', s = .9 + R() * .8, y = tkFloorY(W, x, z, rr, Rf);
-    B.geo(prT(kind, Math.floor(R() * PRV) % PRV), x, y - .15, z, R() * 6.28, s, s * (1 + R() * .3), s, kind === 'oak' ? [.7, .82, .62] : [.8, .9, .8]);
+    const kind = R() < .62 ? 'oak' : 'pine', s = 1 + R() * .85, y = tkFloorY(W, x, z, rr, Rf);
+    const tv = [kind, Math.floor(R() * PRV) % PRV, x, y - .15, z, R() * 6.28, s, s * (1 + R() * .3), s, kind === 'oak' ? [.7, .82, .62] : [.8, .9, .8]]; TL.push(tv);
+    B.geo(prT(kind + 'L', tv[1]), ...tv.slice(2));
     obs.push(addCircle(x, z, (BIGT_TR[kind] || .3) * s + .1, {})); n++; }
   for (let k = 0; k < 40; k++) { const a = R() * T2, rr = Math.sqrt(R()) * (W.R * .8), x = W.x + Math.cos(a) * rr, z = W.z + Math.sin(a) * rr, Rf = tkRr(W, a) - W.L; if (rr > Rf - 2 || Math.hypot(x - P.x, z - P.z) < P.r) continue;
-    const s = .6 + R() * 1.4, y = tkFloorY(W, x, z, rr, Rf); B.geo(prT('rgrey', Math.floor(R() * PRV) % PRV), x, y - .1, z, R() * 6.28, s, s * .7, s, [.7, .85, .62]); if (s > 1.2) obs.push(addCircle(x, z, s * .6, {})); }
-  const tm = B.mesh(chunkMatL); if (tm) { tm.castShadow = true; tm.receiveShadow = true; TKW.objs.push(tm); } TKW.obs = obs;
+    const s = .6 + R() * 1.4, y = tkFloorY(W, x, z, rr, Rf), rv = [Math.floor(R() * PRV) % PRV, x, y - .1, z, R() * 6.28, s, s * .7, s, [.7, .85, .62]]; TL.push(['rgrey', ...rv]); B.geo(prT('rgrey', rv[0]), ...rv.slice(1)); if (s > 1.2) obs.push(addCircle(x, z, s * .6, {})); }
+  const tm = B.mesh(chunkMatL); if (tm) { tm.castShadow = true; tm.receiveShadow = true; TKW.objs.push(tm); } TKW.obs = obs; TKW.lite = tm; TKW.tl = TL;
   /* the stream over the rim: a little brook on the rim, the fall, the pond on the floor */
   const q = W.wq, Rr = tkRr(W, q), Rf = Rr - W.L, uq = tkU(W, q), ry = tkRampY(W, uq), cq = Math.cos(q), sq = Math.sin(q), px = -sq, pz = cq, ox = W.x, oz = W.z;
   const rimY = Math.max(0, gnat(W.x + cq * Rr, W.z + sq * Rr)), fy = tkFloorY(W, W.x + cq * (Rf - 1), W.z + sq * (Rf - 1), Rf - 1, Rf), pondY = Math.min(-W.D - .5, fy) - .05;
@@ -47113,6 +47155,9 @@ petsTick = (o => function (dt) { o(dt);
   try { const W = WND[0], d = Math.hypot(player.pos.x - W.x, player.pos.z - W.z), on = !S.isl && !S.dun && d < 600;
     if (on && !TKW.built) { TKW.built = true; tkBuild(W); }
     if (!TKW.built) return; tkShow(on); if (!on) return; TKW.t += dt;
+    { const near = d < W.R + 25 && pm.g.position.y < -4;   /* down in the pit: full trees */
+      if (near && !TKW.full && TKW.tl) { const B = new Batch(); for (const t of TKW.tl) B.geo(prT(t[0], t[1]), ...t.slice(2)); const m = B.mesh(chunkMatL); if (m) { m.castShadow = m.receiveShadow = true; m.userData.keep = 1; scene.add(m); TKW.objs.push(m); TKW.full = m; } }
+      if (TKW.full) { TKW.full.visible = near; if (TKW.lite) TKW.lite.visible = !near; } }
     { const y = pm.g.position.y, inP = d < W.R * 1.05 && y < -2.5 && !(typeof GV !== 'undefined' && GV.on); TKW.cu.uTkOn.value = inP ? 1 : 0; if (inP) { TKW.cu.uTkP.value.set(player.pos.x, y + 1.1, player.pos.z); TKW.cu.uTkC.value.copy(camera.position); } }
     if (MWF.sm && !MWF.built) { MWF.sm.uniforms.uT.value = TKW.t; MWF.sm.uniforms.uDay.value = 1 - .55 * (DN.night || 0); }
     for (const sp of TKW.fx || []) { const b = sp.userData.b; sp.position.y = b.y + Math.sin(TKW.t * .3 + b.p) * 1.5; }
@@ -47695,7 +47740,8 @@ function fpBuild() { const W = FPW, R = mwfRnd(51217), T2 = Math.PI * 2;
     for (let i = 0; i < n; i++) { const A = P(i, rows), B = P(i + 1, rows); tri([cx, top + .5, cz], B, A, [.24, .36, .2], moss, moss); }
     tops.push([X, Z, top, p.r]);
     /* trees on top */
-    const nt = p.big ? 0 : 1 + Math.floor(R() * 4); for (let k = 0; k < nt; k++) { const q = R() * T2, d = R() * p.r * .6; try { TB.geo(prT(R() > .5 ? 'pine' : 'oak', Math.floor(R() * 5)), X + Math.cos(q) * d, top, Z + Math.sin(q) * d, R() * 3, .45 + R() * .3, .45 + R() * .3, .45 + R() * .3, [.7, .8, .7]); } catch (e) { } }
+    /* 卡顿优化 (21 Dec): lite trees and about 3 of every 5 drawn; the random numbers are still all taken so the layout stays the same */
+    const nt = p.big ? 0 : 1 + Math.floor(R() * 4), nd = Math.max(1, Math.round(nt * .6)); for (let k = 0; k < nt; k++) { const q = R() * T2, d = R() * p.r * .6, kd = R() > .5 ? 'pineL' : 'oakL', v = Math.floor(R() * 5), ry = R() * 3, sx = .45 + R() * .3, sy = .45 + R() * .3, sz = .45 + R() * .3; if (k < nd) try { TB.geo(prT(kd, v), X + Math.cos(q) * d, top, Z + Math.sin(q) * d, ry, sx, sy, sz, [.7, .8, .7]); } catch (e) { } }
     /* vines */
     for (let k = 0; k < 4 + (p.r | 0); k++) { const q = R() * T2, L = 3 + R() * p.H * .35, rr = p.r * .98; TB.box(X + Math.cos(q) * rr, top - L / 2, Z + Math.sin(q) * rr, .12, L, .12, R() > .5 ? 0x2f5a2c : 0x3d6a36, 0, q, 0); } }
   /* 登天柱 top garden + the floating slab spiral */
@@ -47717,7 +47763,7 @@ function fpBuild() { const W = FPW, R = mwfRnd(51217), T2 = Math.PI * 2;
       const c = fpStone(i, y * 2, .9); cc.push(c[0], c[1], c[2]); }
     cg.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3)); cg.computeVertexNormals(); const rm = new THREE.Mesh(cg, rockM); rm.castShadow = true; g.add(rm);
     const top = new THREE.Mesh(new THREE.CylinderGeometry(s * 1.02, s * 1.02, .6, 9), new THREE.MeshLambertMaterial({ color: 0x3a5a34, flatShading: true })); top.position.y = .2; g.add(top);
-    const tb = new Batch(); for (let i = 0; i < 2 + Math.floor(s / 4); i++) { const q = R() * T2, dd = R() * s * .6; try { tb.geo(prT(R() > .4 ? 'pine' : 'oak', Math.floor(R() * 5)), Math.cos(q) * dd, .45, Math.sin(q) * dd, R() * 3, .5, .5, .5, [.8, .8, .9]); } catch (e) { } }
+    const tb = new Batch(); for (let i = 0, ni = 2 + Math.floor(s / 4), nd = 1 + Math.floor(s / 6); i < ni; i++) { const q = R() * T2, dd = R() * s * .6, kd = R() > .4 ? 'pineL' : 'oakL', v = Math.floor(R() * 5), ry = R() * 3; if (i < nd) try { tb.geo(prT(kd, v), Math.cos(q) * dd, .45, Math.sin(q) * dd, ry, .5, .5, .5, [.8, .8, .9]); } catch (e) { } }
     for (let i = 0; i < 8; i++) { const q = R() * T2, rr = s * (.6 + R() * .35), L = 2 + R() * 6; tb.box(Math.cos(q) * rr, -L / 2, Math.sin(q) * rr, .1, L, .1, 0x3d6a36, 0, 0, 0); }
     const tbm = tb.mesh(new THREE.MeshLambertMaterial({ vertexColors: true })); if (tbm) g.add(tbm);
     for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.OctahedronGeometry(.6 + R() * .8, 0), crM); c.scale.y = 2.2; c.position.set((R() - .5) * s * .4, -s * 1.4 - R() * s * .3, (R() - .5) * s * .4); g.add(c); }
@@ -47911,15 +47957,17 @@ function msBuild() { const W = MSW, R = mwfRnd(51515), T2 = Math.PI * 2;
   const stemM = new THREE.MeshLambertMaterial({ color: 0xbab2a0, emissive: 0x6fb8b0, emissiveIntensity: .04 }); MS.mats.push(stemM); MS.stemM = stemM;
   for (const m of msList()) { const g = new THREE.Group(), X = W.x + m.x, Z = W.z + m.z, gy = hillH(X, Z); g.position.set(X, gy, Z);
     /* stem: lathe, wider foot, slight curve via the group lean */
-    const sp = []; for (let i = 0; i <= 8; i++) { const f = i / 8; sp.push(new THREE.Vector2(m.sr * (1.5 - .6 * f + .15 * Math.sin(f * 9)) * (f < .1 ? 1.4 : 1), f * m.H)); }
-    const stem = new THREE.Mesh(new THREE.LatheGeometry(sp, 10), stemM); stem.castShadow = true;
+    /* 卡顿优化 (21 Dec): fewer lathe steps, and the glowing spots of a cap are ONE mesh (they were ~12 meshes each) */
+    const sp = []; for (let i = 0; i <= 5; i++) { const f = i / 5; sp.push(new THREE.Vector2(m.sr * (1.5 - .6 * f + .15 * Math.sin(f * 9)) * (f < .1 ? 1.4 : 1), f * m.H)); }
+    const stem = new THREE.Mesh(new THREE.LatheGeometry(sp, 7), stemM); stem.castShadow = true;
     /* cap: dome lathe (profile upward), gills disc under it, glowing spots */
-    const cp = []; for (let i = 0; i <= 8; i++) { const f = i / 8, a = f * Math.PI / 2; cp.push(new THREE.Vector2(m.cr * Math.cos(a) * (1 + .06 * Math.sin(f * 7)), m.cr * .55 * Math.sin(a) - (i === 0 ? m.cr * .08 : 0))); }
-    const cap = new THREE.Mesh(new THREE.LatheGeometry(cp, 16), capM[m.c]); cap.position.y = m.H; cap.castShadow = true;
-    const gill = new THREE.Mesh(new THREE.CircleGeometry(m.cr * .97, 24), glowM[m.c]); gill.rotation.x = Math.PI / 2; gill.position.y = m.H - m.cr * .06;
+    const cp = []; for (let i = 0; i <= 6; i++) { const f = i / 6, a = f * Math.PI / 2; cp.push(new THREE.Vector2(m.cr * Math.cos(a) * (1 + .06 * Math.sin(f * 7)), m.cr * .55 * Math.sin(a) - (i === 0 ? m.cr * .08 : 0))); }
+    const cap = new THREE.Mesh(new THREE.LatheGeometry(cp, 12), capM[m.c]); cap.position.y = m.H; cap.castShadow = true;
+    const gill = new THREE.Mesh(new THREE.CircleGeometry(m.cr * .97, 14), glowM[m.c]); gill.rotation.x = Math.PI / 2; gill.position.y = m.H - m.cr * .06;
     const stemTop = new THREE.Group(); stemTop.add(cap, gill);
-    for (let k = 0; k < 6 + (m.cr | 0); k++) { const q = R() * T2, e = .25 + R() * .9, sp2 = new THREE.Mesh(new THREE.SphereGeometry(m.cr * (.05 + R() * .05), 6, 4), glowM[m.c]);
-      sp2.position.set(Math.cos(q) * m.cr * Math.cos(e) * 1.0, m.H + m.cr * .55 * Math.sin(e) + .02, Math.sin(q) * m.cr * Math.cos(e) * 1.0); sp2.scale.y = .45; stemTop.add(sp2); }
+    { const P = []; for (let k = 0; k < 6 + (m.cr | 0); k++) { const q = R() * T2, e = .25 + R() * .9, r = m.cr * (.05 + R() * .05), og = new THREE.OctahedronGeometry(r, 0);
+        og.scale(1.15, .5, 1.15); og.translate(Math.cos(q) * m.cr * Math.cos(e), m.H + m.cr * .55 * Math.sin(e) + .02, Math.sin(q) * m.cr * Math.cos(e)); P.push(...og.attributes.position.array); og.dispose(); }
+      const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); stemTop.add(new THREE.Mesh(sg, glowM[m.c])); }
     g.add(stem, stemTop); g.rotation.set(Math.cos(m.la) * m.lean, 0, Math.sin(m.la) * m.lean); g.userData.ph = R() * 6; MS.objs.push(g); }
   /* small glowing mushroom clusters + mycelium threads on the ground */
   { const B = new Batch(); for (let k = 0; k < 160; k++) { const a = R() * T2, d = Math.sqrt(R()) * 84, x = W.x + Math.cos(a) * d, z = W.z + Math.sin(a) * d, gy = hillH(x, z), h = .2 + R() * .5, c = MS_COL[Math.floor(R() * 4)][1];
@@ -51460,4 +51508,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797854401').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797856158').catch(()=>{});</script></body></html>
