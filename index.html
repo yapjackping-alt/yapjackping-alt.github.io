@@ -31297,7 +31297,7 @@ function teleWhyNot() { if (S.dead) return T2('倒下了', 'You are down');
   if (typeof PVP !== 'undefined' && PVP.m) return T2('竞技场里不能传送', 'Not inside the arena');
   return null; }
 function teleGo(T) { const why = teleWhyNot(); if (why) { feed(why, '#ff9b8a'); return; } if (!teleOn(T)) { feed(T2('这块石碑还没点亮，先走到它旁边', 'Walk up to this waystone first'), '#ff9b8a'); return; }
-  closePanel('tele'); try { closePanel('bigmap'); } catch (e) { }
+  try { closePanel('tele'); } catch (e) { } try { closePanel('bigmap'); } catch (e) { } try { MP2.world = false; if (typeof TL_NOMAP !== 'undefined') TL_NOMAP = performance.now() + 1500; } catch (e) { }
   const go = () => { TELE.going = true; try { goGround(T.x + 2.5, T.z + 2.5); } finally { TELE.going = false; } banner(T.n, T2('传送石碑', 'Waystone') + ' · ' + regionLabel(T.t), 3); };
   try { sfxTone(300, 1200, .8, .1, 'sine'); } catch (e) { }
   if (S.isl) voyage(T2('传送到 · ', 'Travelling to · ') + T.n, go); else fadeThen(go); }
@@ -32386,7 +32386,7 @@ teleAll = (o => function () { const A = o.apply(this, arguments); if (!A.some(T 
   return A; })(teleAll);
 
 /* ---- the world map (from the pier boat, or the 传送 pill): the mainland, even from the island ---- */
-function openWorldMap() { if (!S.started || S.dead) return; try { if (S.paused) { document.querySelectorAll('.overlay.show').forEach(e => { if (e.id !== 'bigmap') e.classList.remove('show'); }); S.paused = false; } } catch (e) { }
+function openWorldMap() { if (!S.started || S.dead || performance.now() < TL_NOMAP) return; try { if (S.paused) { document.querySelectorAll('.overlay.show').forEach(e => { if (e.id !== 'bigmap') e.classList.remove('show'); }); S.paused = false; } } catch (e) { }
   MP2.world = true; if (S.isl) { MP2.follow = false; const T = teleAll().find(q => q.id === 'tp_1'); MAPV.cx = T.x; MAPV.cz = T.z; MP2.wr = 2600; MP2.wc = [T.x, T.z]; }
   openMap(); setTimeout(() => { try { mp2Dirty(); wmBtn(); } catch (e) { } }, 30); }
 mp2Draw = (o => function () { const fake = MP2.world && S.isl; if (fake) { S.isl = false; MP2.follow = false; }
@@ -32400,6 +32400,13 @@ function wmBtn() { if ($('wmPort') || !MP2.world || !S.isl) return; const p = do
 mp2Mark = (o => function (sx, sy) { try { if (!S.dun && (MP2.world || !S.isl)) { const w = mp2World(sx, sy), hit = mp2Mpp() * 22; let best = null, bd = hit;
       for (const T of teleAll()) { if (!teleOn(T)) continue; const d = Math.hypot(T.x - w.x, T.z - w.z); if (d < bd) { bd = d; best = T; } }
       if (best) { teleAsk(best); return; } } } catch (e) { } return o.apply(this, arguments); })(mp2Mark);
+/* owner 22 Dec: after 传送 the map sometimes came back and he had to press ✖ himself. On iPhone the tap's late click falls
+   through to whatever lies under the question once it is gone (the map, or the 坐船出海 button that reopens it):
+   swallow clicks for .7 s and refuse to reopen the world map for 1.5 s after a teleport. */
+let TL_NOMAP = 0;
+function tlSwallow() { TL_NOMAP = performance.now() + 1500; const k = e => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
+  for (const ev of ['click', 'pointerup', 'touchend']) window.addEventListener(ev, k, true);
+  setTimeout(() => { for (const ev of ['click', 'pointerup', 'touchend']) window.removeEventListener(ev, k, true); }, 700); }
 function teleAsk(T) { const old = $('tlAsk'); if (old) old.remove(); const m = document.createElement('div'); m.id = 'tlAsk'; m.dataset.modal = '1';
   m.innerHTML = '<div class="tlab"><b>' + T2('传送到 ', 'Travel to ') + T.n + '？</b><small>' + locPath(T.x, T.z) + '</small><div class="tlbt"><button class="sbtn">' + T2('取消', 'Cancel') + '</button><button class="sbtn go2">' + T2('传送', 'Travel') + '</button></div></div>';
   /* owner 30 Nov: on his iPhone neither 取消 nor 传送 reacted. The question is born inside the map's own tap (pointer captured by the
@@ -32407,7 +32414,7 @@ function teleAsk(T) { const old = $('tlAsk'); if (old) old.remove(); const m = d
      .3 s so the tap that opened it can't also answer it. */
   try { for (const id of MP2.ptr.keys()) { try { MP2.c.releasePointerCapture(id); } catch (er) { } } MP2.ptr.clear(); } catch (er) { }
   const t0 = performance.now(); let done = false; m.style.touchAction = 'manipulation';
-  const act = (fn) => e => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); if (done || performance.now() - t0 < 300) return; done = true; m.remove(); fn(); };
+  const act = (fn) => e => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); if (done || performance.now() - t0 < 300) return; done = true; m.remove(); tlSwallow(); fn(); };
   const [no, yes] = m.querySelectorAll('button'), goNo = act(() => { }), goYes = act(() => { MP2.world = false; teleGo(T); });
   for (const ev of ['pointerup', 'click']) { no.addEventListener(ev, goNo); yes.addEventListener(ev, goYes); }
   for (const b of [no, yes]) b.addEventListener('pointerdown', e => e.stopPropagation());
@@ -33405,6 +33412,23 @@ mp2Draw = (o => function () { o.apply(this, arguments);
    on PC 高 quality it is a 2048×2048 soft shadow map drawn every frame) */
 const SHF = { n: 0 };
 try { renderer.render = (o => function (sc, cam) { const M = renderer.shadowMap; if (M && M.enabled && sc === scene) { M.autoUpdate = false; M.needsUpdate = (++SHF.n & 1) === 0 || SHF.n < 3 || !!(QUALITY[gq] && QUALITY[gq].every);   /* 高画质: every frame (z_gfx.js) */ } return o.apply(this, arguments); })(renderer.render); } catch (e) { }
+
+/* owner 22 Dec: opening the map showed one half, then the other a few seconds later. The tiles are now worked out BEFORE the
+   map opens: every .2 s (map closed, mainland or island) a few ms go to (1) the coarse tiles of the whole continent, so a
+   stand-in always exists, and (2) the tiles the big map will show when it opens, around you (on the island: the pier world
+   view at 灰港码头). Nearest first. */
+function mtPrewarm() { try {
+  if (!S.started || S.dun || S.dead || $('bigmap').classList.contains('show')) return;
+  const n1 = MT.n1, s1 = MT.T * 2 ** n1, E = 10600;
+  for (let i = Math.floor(-E / s1); i <= Math.floor(E / s1); i++) for (let j = Math.floor(-E / s1); j <= Math.floor(E / s1); j++) mtWant(mtGet(n1, i, j, true));
+  let cx = player.pos.x, cz = player.pos.z, r = (typeof MP2 !== 'undefined' && MP2.r) || 600;
+  if (S.isl) { const T = teleAll().find(q => q.id === 'tp_1'); if (!T) return; cx = T.x; cz = T.z; r = 2600; }
+  const W = Math.max(innerWidth, innerHeight), H = Math.min(innerWidth, innerHeight), half = r * W / H / 2 + 8, n = mtLevel(half, 150), sp = MT.T * 2 ** n;
+  for (let i = Math.floor((cx - half) / sp); i <= Math.floor((cx + half) / sp); i++) for (let j = Math.floor((cz - half) / sp); j <= Math.floor((cz + half) / sp); j++) mtWant(mtGet(n, i, j, true));
+  const dq = t => { const s = MT.T * 2 ** t.n; return Math.hypot((t.ix + .5) * s - cx, (t.iz + .5) * s - cz); };
+  MT.q.sort((a, b) => b.n - a.n || dq(a) - dq(b)); mtWork(3);
+} catch (e) { } }
+setInterval(mtPrewarm, 200);
 /* ============ 按钮没反应 / 复活按不了 / 画面不能缩放 (owner 28 Nov item 6) ============
    Could not be reproduced in tests, so every way it can happen is closed off:
    1. a stuck input state (a finger-up / mouse-up the browser never delivered, a held fire flag, a hit-stop or slow motion that
@@ -52577,6 +52601,8 @@ function mapTiles(c, tx, tz, sc, px, pz, half, N) {
       if (!P.done) { if (m === MT.n1) mtWant(P); continue; } if (!P.cv) break;
       const k = MT.T / S2, sx = (X - pi * S2) * k, sz = (Z - pj * S2) * k, sw = span * k;
       c.drawImage(P.cv, sx, sz, sw, sw, tx(X), tz(Z), span * sc + .6, span * sc + .6); break; } }
+  /* fill from the middle outward (owner 22 Dec: one half of the map appeared, then the other) */
+  const dq = t => { const s = MT.T * 2 ** t.n; return Math.hypot((t.ix + .5) * s - px, (t.iz + .5) * s - pz); }; MT.q.sort((a, b) => b.n - a.n || dq(a) - dq(b));
   return missing; }
 function villagesWide(px, pz, half) { const out = [], n = Math.ceil(half / VIL_CELL) + 1, i0 = Math.floor(px / VIL_CELL), j0 = Math.floor(pz / VIL_CELL); for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) { if (Math.abs(i) <= 1 && Math.abs(j) <= 1) continue; const v = villageAt(i0 + i, j0 + j); if (v) out.push(v); } return out; }
 /* big map: tap the radar */
@@ -52585,7 +52611,7 @@ function renderBigMap() {
   const css = (bigc.getBoundingClientRect && bigc.getBoundingClientRect().width) || 600, k = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1)), px = Math.round(css * k);
   if (px > 50 && bigc.width !== px) { bigc.width = bigc.height = px; }
   drawMap(bigCtx, bigc.width, MAP_RANGES[mapZ], true, bigc.width / css || 1); $('mapZin').disabled = mapZ === 0; $('mapZout').disabled = mapZ === MAP_RANGES.length - 1; $('mapRange').textContent = '视野 ' + MAP_RANGES[mapZ] + ' 米'; }
-function openMap() { if (!S.started || S.dead || S.paused) return; openPanel('bigmap', renderBigMap); }
+function openMap() { if (!S.started || S.dead || S.paused) return; try { if (performance.now() < TL_NOMAP) return; } catch (e) { } openPanel('bigmap', renderBigMap); }
 $('mapwrap').addEventListener('click', openMap);
 $('mapZin').addEventListener('click', () => { mapZ = Math.max(0, mapZ - 1); renderBigMap(); });
 $('mapZout').addEventListener('click', () => { mapZ = Math.min(MAP_RANGES.length - 1, mapZ + 1); renderBigMap(); });
@@ -52893,4 +52919,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797876459').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797876887').catch(()=>{});</script></body></html>
