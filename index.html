@@ -19698,7 +19698,7 @@ stTrk = (o => function () {
         (st2CommLine() || '<span class="stcomm">▸ ' + T2('现在：在「' + st2Region() + '」打丧尸、开箱子升级，做每日任务', 'Now: fight and open crates in the ' + st2Region() + ', do your daily tasks') + '</span>') +
         '<span class="stxp">' + T2('下一级还差 ', 'Next level: ') + left + ' XP</span>'; return; }
     if (st && st.k === 'lv') { const sp = e.querySelector('span'); if (sp) sp.innerHTML = '▸ ' + st.d + ' <em>' + T2('还差 ', '') + Math.max(0, xpNeed(S.level) - S.xp) + ' XP</em>'; }
-    if (st) e.insertAdjacentHTML('beforeend', '<span class="stxp strw">' + EI('gift') + ' ' + stStepRwTxt(stStepRw(S.story.c, S.story.s)) + '</span>');
+    if (st) e.insertAdjacentHTML('beforeend', '<span class="stxp strw">' + EI('gift') + ' ' + stStepRwTxt(stStepRw(S.story.c, S.story.s)) + (stSkinAt(S.story.c, S.story.s) ? ' · ' + stSkinName(stSkinAt(S.story.c, S.story.s)) : '') + '</span>');
     const cl = st2CommLine(); if (cl) e.insertAdjacentHTML('beforeend', cl);
   } catch (er) { }
 })(stTrk);
@@ -19781,16 +19781,18 @@ try { const st = document.createElement('style'); st.textContent =
   '.rchrow{display:flex;align-items:center;gap:8px;justify-content:space-between}.rchrow>span{flex:1}.rchrow small{display:block;font-size:10.5px;opacity:.7}.rchrow .sbtn{flex:none;padding:5px 12px}';
   document.head.appendChild(st); } catch (e) { }
 
-/* ---- skins as main-story chapter rewards: ch.2 雷鸣·武士刀 (epic), ch.4 outfit 星轨司辰 (epic), ch.5 outfit 雷鸣武神 (legendary), ch.7 星轨·步枪 (legendary).
-   A reward whose skin isn't in the game yet is simply skipped; players who already finished that chapter get it once when it arrives. ---- */
-const ST_SKIN = { 2: ['w', 'thunderblade', 'blade'], 4: ['o', 'astral'], 5: ['o', 'thunder'], 7: ['w', 'starorbit', 'rifle'] };
+/* ---- skins as main-story rewards, spread over Lv.1-100 (owner 22 Dec): each is given by ONE step = the chapter's last 首领 step.
+   ch.2 (Lv.11) 雷鸣·武士刀 epic · ch.5 (Lv.41) outfit 星轨司辰 epic · ch.8 (Lv.71) 星轨·步枪 legendary · ch.10 (Lv.91) outfit 雷鸣武神 legendary.
+   The two outfits have NO model yet: a reward whose skin isn't in the game is skipped and hidden; players already past the step get it once when it arrives. ---- */
+const ST_SKIN = { 2: ['w', 'thunderblade', 'blade'], 5: ['o', 'astral'], 8: ['w', 'starorbit', 'rifle'], 10: ['o', 'thunder'] };
+function stSkinStep(c) { const L = STORY[c] ? STORY[c].steps : []; for (let i = L.length - 1; i >= 0; i--) if (L[i].k === 'boss') return i; return L.length - 1; }
+function stSkinAt(c, s) { const a = ST_SKIN[c]; return a && stSkinOk(a) && (s == null || s === stSkinStep(c)) ? a : null; }   // the skin of chapter c (of its step s)
 ST2.sk = 0;   // bit per chapter already paid
 const stSkinOk = a => a[0] === 'w' ? !!(typeof WSKINS !== 'undefined' && WSKINS[a[1]]) : !!(typeof SKINS !== 'undefined' && SKINS[a[1]]);
 const stSkinName = a => a[0] === 'w' ? T2('武器外观「', 'weapon skin "') + wskName(a[1], a[2]) + T2('」', '"') : T2('外观「', 'outfit "') + SKINS[a[1]].n + T2('」', '"');
-function stSkinPay() { for (const c in ST_SKIN) { const a = ST_SKIN[c]; if (S.story.c > +c && !(ST2.sk >> c & 1) && stSkinOk(a)) { ST2.sk |= 1 << c;
+function stSkinPay() { for (const c in ST_SKIN) { const a = ST_SKIN[c]; if ((S.story.c > +c || S.story.c === +c && S.story.s > stSkinStep(c)) && !(ST2.sk >> c & 1) && stSkinOk(a)) { ST2.sk |= 1 << c;
   try { if (a[0] === 'w') { if (!S.wskOwn.includes(a[1] + ':' + a[2])) giveWSkin(a[1], a[2]); } else if (!S.skins.includes(a[1])) giveSkin(a[1]); } catch (e) { console.warn('story skin', e); } saveGame(); } } }
 stAdvance = (o => function () { o(); try { stSkinPay(); } catch (e) { } })(stAdvance);
-stRwTxt = (o => function (R) { let t = o(R); try { const i = STORY.findIndex(C => C.rw === R), a = ST_SKIN[i]; if (a && stSkinOk(a)) t += ' · ' + stSkinName(a); } catch (e) { } return t; })(stRwTxt);
 shopSave = (o => function () { const r = o(); try { if (r.st2) r.st2.sk = ST2.sk; } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o(d); ST2.sk = 0; try { const g = d && d.sh && d.sh.st2; if (g) ST2.sk = g.sk | 0; } catch (e) { } setTimeout(() => { try { if (S.started) stSkinPay(); } catch (e) { } }, 3000); })(shopLoad);
 /* ============ 剧情档案 + 跳过 (《留存优化方案》 part C; owner picked it 16 Nov) ============
@@ -47656,12 +47658,16 @@ function stbLand(C) { const t = C && C.tier; return t && typeof BIOMES !== 'unde
 function stbWho(s) { if (s.npc && typeof NPC_BY !== 'undefined' && NPC_BY[s.npc]) return NPC_BY[s.npc].n; return ''; }
 function stbWhere(s) { if (s.place) return s.place; if (s.k === 'reach' && s.tier && typeof BIOMES !== 'undefined' && BIOMES[s.tier - 1]) return BIOMES[s.tier - 1].n; return ''; }
 /* reward tiles (own dark style) */
-function stbTiles(R) { const L = []; if (!R) return '';
+/* 主线送的皮肤：图标 + 名字，点一下看 3D 预览 */
+function stbSkin(a) { if (!a) return ''; const w = a[0] === 'w', K = (w ? WSKINS : SKINS)[a[1]], n = w ? wskName(a[1], a[2]) : K.n;
+  return '<button type="button" class="sb6t sb6sk" data-sk="' + a.join(',') + '" style="--rc:' + (typeof VB_RC !== 'undefined' ? VB_RC[K.r] : '#c9f') + '" aria-label="' + n + '"><i>' + icHtml(w ? 'wsk:' + a[1] + ':' + a[2] : 'skin:' + a[1]) + '</i><small>' + n + '</small></button>'; }
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.sb6sk'); if (!b) return; const a = b.dataset.sk.split(','); try { if (a[0] === 'w') wskPreview(a[1], a[2]); else skinPreview(a[1]); } catch (er) { console.warn('stbSkin', er); } });
+function stbTiles(R, sk) { const L = []; if (!R) return '';
   if (R.xp) L.push(['xp', R.xp, 1, T2('经验', 'XP')]); if (R.coin) L.push(['coin', R.coin, 0, T2('余烬币', 'Coins')]);
   if (R.estone) L.push(['estone', R.estone, 2, T2('强化石', 'Enhance Stone')]); if (R.gem) L.push(['gem', R.gem, 3, T2('晶石', 'Gems')]);
   if (R.gear) L.push(['gear', 0, Math.min(5, R.gear), (typeof GQ !== 'undefined' && GQ[R.gear] ? GQ[R.gear].n : '') + T2('装备', ' gear')]);
   return '<div class="sb6tl">' + L.map(([k, n, r, nm]) => { const rc = typeof VB_RC !== 'undefined' ? VB_RC[r] : '#888'; let ic = ''; if (k === 'gear') ic = '<svg viewBox="0 0 48 48"><path d="M16 6l8 4 8-4 10 6-4 10-4-2v22H14V20l-4 2-4-10z" fill="' + rc + '" fill-opacity=".35" stroke="' + rc + '" stroke-width="2.6" stroke-linejoin="round"/><path d="M24 10v32" stroke="' + rc + '" stroke-width="2"/></svg>'; else try { ic = vbIcon(k); } catch (e) { }
-    return '<div class="sb6t" style="--rc:' + rc + '"><i>' + ic + '</i>' + (n ? '<b>' + (n >= 10000 ? Math.round(n / 1000) + 'k' : n) + '</b>' : '') + '<small>' + nm + '</small></div>'; }).join('') + '</div>'; }
+    return '<div class="sb6t" style="--rc:' + rc + '"><i>' + ic + '</i>' + (n ? '<b>' + (n >= 10000 ? Math.round(n / 1000) + 'k' : n) + '</b>' : '') + '<small>' + nm + '</small></div>'; }).join('') + stbSkin(sk) + '</div>'; }
 function stbStepRw(i, j) { try { const R = stStepRw(i, j); return R; } catch (e) { return null; } }
 function stbReplay(i) { const C = STORY[i], done = i < S.story.c; closePanel('story'); storyTalk(C.intro.concat(done ? C.end || [] : [])); setTimeout(stShowNext, 150); }
 function stbMap() { try { const t = (typeof qmTarget === 'function' ? qmTarget() : null) || QM.tg; if (!t) { feed(T2('这一步没有固定地点', 'No fixed place for this step'), '#c9a88a'); return; } closePanel('story'); showOnMap(t); } catch (e) { } }
@@ -47691,7 +47697,7 @@ function stbRender() {
         h += '<div class="sb6goal"><span class="sb6gi">' + stbIco(st.k) + '</span><div><small>' + T2('当前目标', 'Current goal') + ' · ' + (STB_KN[st.k] || T2('任务', 'Task')) + '</small><b>' + st.d + '</b>' +
           ((who || wh) ? '<div class="sb6where">' + (who ? '<span>' + T2('找 ', 'Find ') + who + '</span>' : '') + (wh ? '<span>' + stbPin + wh + '</span>' : '') + '</div>' : '') +
           (n > 1 ? '<div class="sb6gp"><i style="width:' + (p / n * 100) + '%"></i><em>' + p + ' / ' + n + '</em></div>' : '') + '</div></div>' +
-          '<div class="sb6rwl">' + T2('这一步奖励', 'Step reward') + '</div>' + stbTiles(stbStepRw(cc, s)); }
+          '<div class="sb6rwl">' + T2('这一步奖励', 'Step reward') + '</div>' + stbTiles(stbStepRw(cc, s), stSkinAt(cc, s)); }
     }
     H.innerHTML = h;
     const bt = document.createElement('div'); bt.className = 'sb6bts';
@@ -47728,8 +47734,8 @@ function stbRender() {
       if (hid) return j === S.story.s + 2 ? '<div class="sb6row hid"><span class="sb6dot">' + stbIco('lv') + '</span><div><b>' + T2('还有 ' + (C.steps.length - j) + ' 步', (C.steps.length - j) + ' more steps') + '</b><small>' + T2('继续推进剧情才会解锁', 'Keep going to reveal them') + '</small></div></div>' : '';
       return '<div class="sb6row' + (ok ? ' ok' : now ? ' now' : '') + '"><span class="sb6dot">' + (ok ? '<svg viewBox="0 0 48 48"><path d="M10 25l9 9 19-20" stroke="currentColor" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>' : stbIco(s.k)) + '</span><div>' +
         '<small>' + (STB_KN[s.k] || T2('任务', 'Task')) + (who ? ' · ' + who : '') + (wh ? ' · ' + wh : '') + '</small><b>' + s.d + (now && n > 1 ? ' <em>' + Math.floor(S.story.p || 0) + '/' + n + '</em>' : '') + '</b>' +
-        (!ok && R ? '<span class="sb6sr">' + [R.coin && R.coin + T2(' 币', ' coins'), R.xp && T2('经验 ', 'XP ') + R.xp].filter(Boolean).join(' · ') + '</span>' : '') + '</div></div>'; }).join('') + '</div>'; }
-  h += '<div class="sb6rwl">' + T2('章节完成奖励', 'Chapter reward') + '</div>' + stbTiles(C.rw);
+        (!ok && R ? '<span class="sb6sr">' + [R.coin && R.coin + T2(' 币', ' coins'), R.xp && T2('经验 ', 'XP ') + R.xp, stSkinAt(i, j) && stSkinName(stSkinAt(i, j))].filter(Boolean).join(' · ') + '</span>' : '') + '</div></div>'; }).join('') + '</div>'; }
+  h += '<div class="sb6rwl">' + T2('章节完成奖励', 'Chapter reward') + '</div>' + stbTiles(C.rw) + (stSkinAt(i) ? '<div class="sb6rwl">' + T2('打倒本章首领送皮肤（第 ' + (stSkinStep(i) + 1) + ' 步）· 点图看', 'Skin for this chapter\'s boss (step ' + (stSkinStep(i) + 1) + ') · tap to view') + '</div><div class="sb6tl">' + stbSkin(stSkinAt(i)) + '</div>' : '');
   D.innerHTML = h;
   const bt = document.createElement('div'); bt.className = 'sb6bts';
   if (done || (cur && S.story.seen === i)) bt.appendChild(stbBtn(T2('重听对话', 'Replay talk'), '', () => stbReplay(i)));
@@ -47764,6 +47770,7 @@ openPanel = (o => function (id) { if (id === 'story') STB.sel = null; return o.a
   '.sb6tl{display:flex;flex-wrap:wrap;gap:6px}.sb6t{width:52px;position:relative;text-align:center}' +
   '.sb6t i{display:flex;width:46px;height:46px;margin:0 auto;border-radius:9px;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,#3a2e26,#1a1410);box-shadow:inset 0 0 0 2px var(--rc),inset 0 -12px 16px -10px var(--rc)}' +
   '.sb6t i svg,.sb6t i img{width:30px;height:30px}.sb6t b{position:absolute;right:3px;top:30px;font-size:11px;color:#fff;text-shadow:0 1px 2px #000,0 0 2px #000}.sb6t small{display:block;font-size:10px;color:#c8b898;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '#storyList .sb6sk{width:92px;padding:0;margin:0;min-height:0;border:0;background:none;box-shadow:none;color:inherit;clip-path:none}.sb6sk i{width:64px;height:64px}.sb6sk i svg,.sb6sk i img{width:58px;height:58px;object-fit:contain}.sb6t.sb6sk small{font-size:11px;color:var(--rc)}' +
   '.sb6bts{display:flex;gap:8px;margin-top:12px}#storyList .sb6b{margin:0;min-height:0;height:auto;line-height:1.2;letter-spacing:0;white-space:nowrap;box-shadow:none;flex:1;padding:9px 6px;border-radius:10px;border:1px solid rgba(255,224,138,.35);background:rgba(255,255,255,.06);color:#ffe8c0;font-size:13px}#storyList .sb6b.go{background:linear-gradient(180deg,#e8902a,#b8601a);border-color:#ffb04a;color:#fff;font-weight:700}' +
   '.sb6rail{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:4px 2px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch;touch-action:pan-x}.sb6rail::-webkit-scrollbar{display:none}' +
   '.sb6node{flex:0 0 66px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#c8b898}' +
@@ -54419,4 +54426,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797913525').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797914881').catch(()=>{});</script></body></html>
