@@ -5960,6 +5960,11 @@ function statLine(id, L) {
   const o = { dmg: Math.round(weaponDmg(id)) * (W.pel > 1 ? 1 : 1), rate: (1 / fireInterval(id)).toFixed(1), mag: magSizeNow(id), dps: Math.round(weaponDps(id)) };
   st.l = keep; return o;
 }
+/* one tap = look at that weapon, a second tap within .45 s (time of the finger, not of a busy page) = take it in hand (owner 23 Dec) */
+const WTAP = { id: '', t: 0 };
+function wCardTap(id, ev) { const now = ev && ev.timeStamp || Date.now(), two = WTAP.id === id && now - WTAP.t < 450; WTAP.id = two ? '' : id; WTAP.t = now; const same = wSel === id; wSel = id;
+  if (two) { if (wLv(id) > 0 && S.wp !== id) { setWeaponSlot(0, id); feed('手持：' + wName(id), '#8fe05a'); renderWeapon(); } return; }
+  sfx.pick(); if (!same) renderWeapon(); }
 function renderWeapon() {
   const list = $('wList'); list.innerHTML = '';
   { const t = $('wTrack'); if (t) t.innerHTML = wtHtml(); }
@@ -5967,7 +5972,7 @@ function renderWeapon() {
   W_ORDER.forEach(id => {
     const L = wLv(id), c = document.createElement('button'); c.className = 'wcard' + (id === wSel ? ' sel' : '') + (L ? '' : ' locked') + (id === S.wp ? ' eq' : '') + (weaponReady(id) ? ' ready' : '');
     c.innerHTML = wImg(id, Math.max(1, L)) + '<b>' + WEAP[id].n + '</b><span>' + (L ? 'Lv.' + L + ' · ' + W_TIER[wTier(L)] : '未拥有') + '</span>' + (id === S.wp ? '<i class="tag">手持</i>' : id === S.wpPrev && L ? '<i class="tag bk">备用</i>' : '') + (weaponReady(id) ? '<i class="rdot"></i>' : '');
-    c.addEventListener('click', () => { wSel = id; sfx.pick(); renderWeapon(); }); list.appendChild(c);
+    c.addEventListener('click', e => wCardTap(id, e)); list.appendChild(c);
   });
   const id = wSel, W = WEAP[id], L = wLv(id), max = L >= WMAX, nd = max ? {} : wNeed(id, L), st = wState(id), kn = L ? killsNeed(L) : 0;
   const now = statLine(id, Math.max(1, L)), nx = max ? null : statLine(id, L + 1);
@@ -7961,13 +7966,14 @@ function animalTakeHit(a, dmg, src) {
     if (TH.kick && src && !src.dead && Math.hypot(src.pos.x - a.pos.x, src.pos.z - a.pos.z) < a.r + (src.r || .4) + .9 && (a.kickT || 0) < S.t) { a.kickT = S.t + 2; animalBiteZombie(a, src, TH.kick); } }
   if (a.hp < a.max * .25 && a.hp > 0 && !TH.brave) { a.panicT = 5; a.foe = null; a.scared = 5; a.fleeFrom = src; }
   if (a.animal === 'pup' && a.mom && !a.mom.dead) a.mom.foe = src;
+  animalCry(a);
   if (a.hp <= 0) { a.dead = true; a.deadT = 0; if (a.tag) a.tag.visible = false; burst(a.pos.x, .8, a.pos.z, 0x8a2a2a, 7, 4); if (a.animal !== 'rabbit') spawnLoot('rmeat', a.pos.x, a.pos.z, 1); else spawnLoot('rbm', a.pos.x, a.pos.z, 1); }
 }
 // who fights zombies: dogs, wolves, hunters (any hostile animal), territorial ones (only when a zombie comes close or bites)
 function animalFighter(a) { const T = SPEC[a.animal] || {}; return a.animal !== 'pup' && !T.flee && a.animal !== 'rabbit' && !!(T.fights || T.hostile || T.terr); }
 function animalBiteZombie(a, z, kick) {
-  if (z.dead) return; animalLunge(a.h); const T = SPEC[a.animal] || {}, big = a.animal === 'boar' || T.kb || kick, dmg = kick ? kick * (1 + .12 * ((a.lv || 1) - 1)) * 1.3 : a.dmg * (big ? 2.2 : 1.4); z.hp -= dmg; z.stagger = big ? .35 : .12;
-  try { numPop(z.pos.x, 1.9 * (z.sc || 1) + .3, z.pos.z, dmg, 'turret'); } catch (e) { } burst(z.pos.x, 1.2 * z.sc, z.pos.z, 0x6a1a22, 3, 3); animalVoice(a, 'attack');
+  if (z.dead) return; if (kick) { animalLunge(a.h); animalVoice(a, 'attack'); } const T = SPEC[a.animal] || {}, big = a.animal === 'boar' || T.kb || kick, dmg = kick ? kick * (1 + .12 * ((a.lv || 1) - 1)) * 1.3 : a.dmg * (big ? 2.2 : 1.4); z.hp -= dmg; z.stagger = big ? .35 : .12;
+  try { numPop(z.pos.x, 1.9 * (z.sc || 1) + .3, z.pos.z, dmg, 'turret'); } catch (e) { } burst(z.pos.x, 1.2 * z.sc, z.pos.z, 0x6a1a22, 3, 3); animalImpact(a);
   if (!z.animal) { z.prey = a; }
   const ex = z.pos.x - a.pos.x, ez = z.pos.z - a.pos.z, e = Math.hypot(ex, ez) || 1; const kb = big ? Math.max(3, (T.kb || 5) * .6) : 1.5; z.knx = ex / e * kb; z.knz = ez / e * kb;
   if (z.hp <= 0) { z.dead = true; z.deadT = 0; burst(z.pos.x, 1, z.pos.z, 0x7a1a22, 9, 5); if (Math.random() < .5) zombieVoice(z, 'die'); }
@@ -8039,16 +8045,17 @@ function animalVoice(a, kind) {
 // hit by you (or your dog, or a turret)
 function animalHurt(a) {
   const T0 = SPEC[a.animal] || {};
-  if (a.animal === 'rabbit' || T0.flee) { if (!(a.scared > 0) && T0.flee) try { animalVoice(a, 'hurt'); } catch (e) { } a.scared = 5; }
-  else if (a.animal === 'boar' || T0.terr) { a.angry = 12; if (Math.random() < .5) animalVoice(a); }
+  if (a.animal === 'rabbit' || T0.flee) a.scared = 5;
+  else if (a.animal === 'boar' || T0.terr) { a.angry = 12; }
   else if (a.animal === 'pup') { for (const m of zombies) if (m === a.mom && !m.dead) { m.angry = 15; } a.scared = 3; }
   else { a.angry = 15; }
+  animalCry(a);
   a.pHitT = S.t + 6;
   // badly hurt: most animals lose heart and run (not the brave ones: mutant, dog mother)
   if (!T0.brave && a.hp > 0 && a.hp < a.max * .25 && a.animal !== 'pup') { a.panicT = 5; a.scared = 5; a.fleeFrom = null; a.angry = 0; }
 }
 function animalDie(a) {
-  a.dead = true; a.deadT = 0; burst(a.pos.x, .8, a.pos.z, 0x8a2a2a, 7, 4); if (a.tag) a.tag.visible = false;
+  a.dead = true; a.deadT = 0; animalCry(a); burst(a.pos.x, .8, a.pos.z, 0x8a2a2a, 7, 4); if (a.tag) a.tag.visible = false;
   const x = a.pos.x, z = a.pos.z, safe = f => { try { f(); } catch (e) { console.warn(e); } };
   if (a.animal === 'rabbit') { spawnLoot('rbm', x, z, 1); if (Math.random() < .3) spawnLoot('rbm', x, z, 1); }
   const mm = typeof dm === 'function' ? dm('meat', 1) : 1; if (mm > 1) spawnLoot(a.animal === 'rabbit' ? 'rbm' : 'rmeat', x, z, 1);
@@ -8085,8 +8092,8 @@ function animalUpdate(a, dt) {
     if (a.hostile && d < sight && !busy) a.angry = Math.max(a.angry, 4);
     if ((a.animal === 'boar' || T.terr) && d < sight && !busy) a.angry = Math.max(a.angry, 6);
     if (a.angry > 0 && d < ((a.pHitT || 0) > S.t - 6 ? 90 : 40) && !busy) { chase = true; mx = px / d; mz = pz / d; speed = T.run; }
-    if (chase) { a.barkT = (a.barkT || rand(.5, 2)) - dt; if (a.barkT <= 0) { a.barkT = rand(2, 4.5); animalVoice(a); } }
-    if (chase && d < a.r + player.r + .55 && !S.up && !S.climbA) { a.cd -= dt; if (a.cd <= 0) { a.cd = T.cd || (a.animal === 'boar' ? 1.5 : 1.1); takeDamage(a.dmg, a); animalLunge(a.h); animalVoice(a, 'attack'); if (a.animal === 'boar' || T.kb) { const kb = T.kb || 6; a.knx = -px / d * kb; a.knz = -pz / d * kb; } if (T.onHit) try { T.onHit(a); } catch (e) { } } }
+    if (chase) { a.barkT = (a.barkT || rand(.5, 2)) - dt; if (a.barkT <= 0) { a.barkT = rand(2.5, 5); if (d > 3.5) animalVoice(a, 'threat'); } }
+    if (chase && d < a.r + player.r + .55 && !S.up && !S.climbA) { a.cd -= dt; animalWind(a, a.h, a, .75); if (a.cd <= 0) { a.wind = 0; a.cd = T.cd || (a.animal === 'boar' ? 1.5 : 1.1); takeDamage(a.dmg, a); animalImpact(a); if (a.animal === 'boar' || T.kb) { const kb = T.kb || 6; a.knx = -px / d * kb; a.knz = -pz / d * kb; } if (T.onHit) try { T.onHit(a); } catch (e) { } } }
     // dogs go for zombies they see; boars only fight back. Zombies don't share the player's rewards
     if (!chase && animalFighter(a)) {
       a.foeT = (a.foeT || 0) - dt;
@@ -8094,7 +8101,7 @@ function animalUpdate(a, dt) {
         if (!a.foe) { const TS = SPEC[a.animal], terr = a.animal === 'boar' || TS.terr; let bd = terr ? 4.5 : Math.min(14, Math.max(9, (TS.sight || 9) * .8)); for (const z of zombies) { if (z.dead || z.animal || z.boss || (z.elite && !TS.kb) || z.mirror || z.removed) continue; const e = Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z); if (e < bd) { bd = e; a.foe = z; } } } }
       const f = a.foe;
       if (f && !f.dead) { const ex = f.pos.x - a.pos.x, ez = f.pos.z - a.pos.z, e = Math.hypot(ex, ez) || 1; mx = ex / e; mz = ez / e; speed = SPEC[a.animal].run * .9; a.wt = 1;
-        if (e < a.r + f.r + .55) { mx = mz = 0; { let df = Math.atan2(ex, ez) - a.face; df = Math.atan2(Math.sin(df), Math.cos(df)); a.face += df * Math.min(1, dt * 10); } a.cd -= dt; if (a.cd <= 0) { a.cd = SPEC[a.animal].cd ? SPEC[a.animal].cd * .8 : a.animal === 'boar' ? 1.5 : 1.1; animalBiteZombie(a, f); } } }
+        if (e < a.r + f.r + .55) { mx = mz = 0; { let df = Math.atan2(ex, ez) - a.face; df = Math.atan2(Math.sin(df), Math.cos(df)); a.face += df * Math.min(1, dt * 10); } a.cd -= dt; animalWind(a, a.h, a, .6); if (a.cd <= 0) { a.wind = 0; a.cd = SPEC[a.animal].cd ? SPEC[a.animal].cd * .8 : a.animal === 'boar' ? 1.5 : 1.1; animalBiteZombie(a, f); } } }
     }
   }
   if (!mx && !mz && a.wt !== 1) { a.wt -= dt; if (a.wt <= 0) { a.wt = rand(2, 6); const ang = rand(0, 6.28); a.wx = Math.cos(ang); a.wz = Math.sin(ang); if (Math.random() < .4) a.wx = a.wz = 0; } mx = a.wx; mz = a.wz; }
@@ -8124,6 +8131,21 @@ function animalAnim(h, mv, dt, hop) {
     if (h.atkT <= 0) { h.b.position.z = 0; h.b.rotation.x = 0; if (h.head) h.head.rotation.x = 0; } }
 }
 function animalLunge(h) { if (h && h.b) h.atkT = .42; }
+/* one strike = the spring and the cry first, teeth / hoof / claw on the target STRIKE_T later (owner 22 Dec: 叫声要符合他们的打击).
+   o = whoever holds the cooldown (wild animal or pet), a = what animalVoice needs, p = how often the cry comes with it
+   (the first strike of a fight always has one, and never more than 3.2 s without). The caller clears o.wind when it hits. */
+const STRIKE_T = .25;
+function animalWind(o, h, a, p) {
+  if (o.wind && S.t - (o.windT || 0) > 1) o.wind = 0;
+  if (o.wind || o.cd > STRIKE_T) return; o.wind = 1; o.windT = S.t; o.cd = STRIKE_T; animalLunge(h);
+  if (S.t - (o.cryT || -9) > 3.2 || Math.random() < p) { o.cryT = S.t; animalVoice(a, 'attack'); }
+}
+/* the blow itself (real recordings in z_animsnd.js; it replaces this) */
+function animalImpact(a) { }
+/* struck: a cry now and then; dying: always */
+function animalCry(a) { if (a.hp <= 0) { if (!a._cryD) { a._cryD = 1; animalVoice(a, 'die'); } return; }
+  if (S.t - (a._cryH || -9) < 1.1 || Math.random() > .75) return; a._cryH = S.t; animalVoice(a, 'hurt'); }
+const petCaller = P => ({ src: P, pos: P.pos, animal: typeof ptKind === 'function' ? ptKind(P.p) : 'dog', pet: P.p.pup ? 'pup' : 'dog', stg: typeof ptStg === 'function' ? ptStg(P.p) : 1 });
 
 /* ---- taming: walk up to a puppy (or a wild dog that's badly hurt) and feed it meat ---- */
 const anyMeat = () => ['rmeat', 'rbm', 'roast', 'rroast'].find(k => matHave(k) > 0) || null;
@@ -8161,7 +8183,7 @@ function petSpawn(p) {
   let P = PETS.get(p.id); if (P) return P;
   const m = p.pup ? cuteDog(p.col || 0x8a7a64, p.br) : adultDog(p.col || 0x8a7a64, p.br, p.stg === 2); m.g.scale.setScalar(p.pup ? .55 : .85); blob(.5, m.g); scene.add(m.g);
   const lab = labelSprite(p.n, '#9fe8ff', .8); lab.position.set(0, p.pup ? 2.0 : 1.9, 0); m.g.add(lab);
-  P = { p, h: m, g: m.g, pos: m.g.position, face: player.face, cd: 0, hurtCd: 0, barkT: 3 };
+  P = { p, h: m, g: m.g, pos: m.g.position, face: player.face, cd: 0, hurtCd: 0 };
   const a = player.face + Math.PI + rand(-.6, .6); P.pos.set(player.pos.x + Math.sin(a) * 2.5, 0, player.pos.z + Math.cos(a) * 2.5);
   PETS.set(p.id, P); return P;
 }
@@ -8194,8 +8216,7 @@ function petUpdate(P, dt) {
   if (!home && !sit && dP > 32) { const a = player.face + Math.PI; P.pos.set(player.pos.x + Math.sin(a) * 2, 0, player.pos.z + Math.cos(a) * 2); }
   if (tgt) { tx = tgt.pos.x; tz = tgt.pos.z; speed = 9.5;
     const d = Math.hypot(tx - P.pos.x, tz - P.pos.z);
-    if (d < tgt.r + .9) { speed = 0; P.cd -= dt; if (P.cd <= 0) { P.cd = .95; animalLunge(P.h); const dx = (tx - P.pos.x) / (d || 1), dz = (tz - P.pos.z) / (d || 1); const cr = Math.random() < .1; hurtZombie(tgt, petDmg(p) * (cr ? 2 : 1), dx, dz); if (cr) burst(tx, 1.5, tz, 0xffe070, 4, 3);
-        P.barkT -= 1; if (P.barkT <= 0) { P.barkT = rand(2, 4); animalVoice({ pos: P.pos, animal: (typeof ptKind === 'function' ? ptKind(p) : 'dog'), pet: p.pup ? 'pup' : 'dog', stg: (typeof ptStg === 'function' ? ptStg(p) : 1) }, 'attack'); } } }
+    if (d < tgt.r + .9) { speed = 0; P.cd -= dt; animalWind(P, P.h, petCaller(P), .45); if (P.cd <= 0) { P.wind = 0; P.cd = .95; animalImpact(petCaller(P)); const dx = (tx - P.pos.x) / (d || 1), dz = (tz - P.pos.z) / (d || 1); const cr = Math.random() < .1; hurtZombie(tgt, petDmg(p) * (cr ? 2 : 1), dx, dz); if (cr) burst(tx, 1.5, tz, 0xffe070, 4, 3); } }
     P.hurtCd -= dt; if (P.hurtCd <= 0 && d < tgt.r + 1.2 && !tgt.dead && !(tgt.animal && !tgt.hostile && tgt.animal !== 'boar')) { P.hurtCd = 1.4; p.hp -= (tgt.dmg || 6) * .5; burst(P.pos.x, .8, P.pos.z, 0xb02030, 3, 2);
       if (p.hp <= 0) { p.hp = Math.round(petMax(p) * .3); p.mode = 'home'; petDespawn(p.id); banner(p.n + ' 受了重伤', '它自己跑回海岛养伤了（在「狗狗」里可以再叫它出来）', 3.2); petHud(true); saveGame(); return; } }
   } else if (sit) { p.hp = Math.min(petMax(p), p.hp + petMax(p) * .01 * dt);
@@ -8218,7 +8239,7 @@ function petUpdate(P, dt) {
   P.g.rotation.y = P.face; const mv = Math.hypot(P.pos.x - ox, P.pos.z - oz) / Math.max(dt, 1e-4); animalAnim(P.h, mv, dt, false);
   // little noises: a whimper now and then when idle near you, a happy yip when it catches up
   P.vT = (P.vT == null ? rand(6, 14) : P.vT) - dt;
-  if (P.vT <= 0 && !tgt) { P.vT = rand(14, 30); if (dP < 14) animalVoice({ pos: P.pos, animal: 'dog', pet: p.pup ? 'pup' : 'dog' }, mv < .2 && Math.random() < .65 ? 'whine' : 'idle'); }
+  if (P.vT <= 0 && !tgt) { P.vT = rand(14, 30); if (dP < 14 && petCaller(P).animal === 'dog') animalVoice(petCaller(P), mv < .2 && Math.random() < .65 ? 'whine' : 'idle'); }
   // sitting when idle
   const sitting = mv < .2 && !tgt; if (!(P.h.atkT > 0)) P.h.b.rotation.x += ((sitting ? (sit ? -.5 : -.25) : 0) - P.h.b.rotation.x) * Math.min(1, dt * 6);
   if (P.h.legs && P.h.legs.length === 4) for (let i = 2; i < 4; i++) P.h.legs[i].rotation.x += ((sitting && sit ? 1.1 : P.h.legs[i].rotation.x) - P.h.legs[i].rotation.x) * Math.min(1, dt * 6);
@@ -9286,8 +9307,20 @@ function rwIcon(d) {
   const map = [['强化石', 'estone'], ['首领之心', 'heart'], ['腐化晶体', 'crystal'], ['精钢锭', 'steel'], ['终焉核心', 'core'], ['医疗包', 'med'], ['烤肉', 'roast'], ['苹果派', 'pie'], ['辣椒炖肉', 'stew'], ['火药', 'powder'], ['电子元件', 'circuit'], ['种子', 's_wheat'], ['余烬币', 'coin']];
   for (const [w, k] of map) if (d.indexOf(w) >= 0) return 'item:' + k; return 'item:bag';
 }
+/* pictures of outfits / weapon skins are taken one at a time AFTER the page is there, only the ones you can see, never within .16 s of a
+   finger (owner 23 Dec: 步枪和手枪按了很卡，卡不过去 — a tap on a weapon used to take all ~20 pictures of its skins before anything moved) */
+const TH_BLANK = [200, 260].map(h => 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%22' + h + '%22/%3E'), THQ = { t: 0, tap: 0 };
+const thLazyOk = () => typeof document.querySelectorAll === 'function' && typeof document.elementFromPoint === 'function' && typeof Image !== 'undefined';
+function thWake() { if (!THQ.t) THQ.t = setTimeout(thPump, 30); }
+function thPump() { THQ.t = 0; const L = [...document.querySelectorAll('img.thz')]; if (!L.length) return; let wait = 260;
+  if (performance.now() - THQ.tap < 160) wait = 60;
+  else for (const e of L) { if (e.offsetParent === null && !e.closest('.skpv,.gmodal,.gstar')) continue; const r = e.getBoundingClientRect(); if (r.width < 1 || r.bottom < -60 || r.top > innerHeight + 60 || r.right < -40 || r.left > innerWidth + 40) continue;
+    const s = e.dataset.th, u = thumb(s); L.forEach(q => { if (q.dataset.th === s) { q.classList.remove('thz'); if (u) q.src = u; } }); wait = 24; break; }
+  THQ.t = setTimeout(thPump, wait); }
+try { for (const n of ['pointerdown', 'pointerup', 'touchmove', 'wheel']) window.addEventListener(n, () => { THQ.tap = performance.now(); }, { capture: true, passive: true }); } catch (e) { }
 function icHtml(spec, cls) { const [t, v] = spec.split(':'); if (t === 'item') return svgIcon(v, cls);
-  if (t === 'gsl') { const [, q, k] = spec.split(':'), G = GEAR.find(x => x[0] === k), Q = GQ[+q] || GQ[0]; return '<svg class="ic gslic ' + (cls || '') + '" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="' + Q.c + '" fill-opacity=".18" stroke="' + Q.c + '" stroke-width="1.2"/><path d="' + (G ? G[2] : '') + '" fill="' + Q.c + '"/></svg>'; } const u = thumb(spec); return u ? '<img class="ic ' + (cls || '') + '" src="' + u + '" alt="" draggable="false">' : '<span class="ic ' + (cls || '') + ' icph"></span>'; }
+  if (t === 'gsl') { const [, q, k] = spec.split(':'), G = GEAR.find(x => x[0] === k), Q = GQ[+q] || GQ[0]; return '<svg class="ic gslic ' + (cls || '') + '" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="' + Q.c + '" fill-opacity=".18" stroke="' + Q.c + '" stroke-width="1.2"/><path d="' + (G ? G[2] : '') + '" fill="' + Q.c + '"/></svg>'; } if ((t === 'skin' || t === 'wsk') && TH.url[spec] == null && thLazyOk()) { thWake(); return '<img class="ic thz ' + (cls || '') + '" data-th="' + spec + '" src="' + (t === 'skin' ? TH_BLANK[1] : TH_BLANK[0]) + '" alt="" draggable="false">'; }
+  const u = thumb(spec); return u ? '<img class="ic ' + (cls || '') + '" src="' + u + '" alt="" draggable="false">' : '<span class="ic ' + (cls || '') + ' icph"></span>'; }
 // a reward card: picture, name, button
 function rwCard(d, st, onClaim, sub, rr) {
   const c = document.createElement('div'); c.className = 'rwc ' + st + (rr != null ? ' rr' + rr : ''); c.innerHTML = '<div class="rwi">' + icHtml(rwIcon(d)) + '</div><b>' + d + '</b>' + (sub ? '<small>' + sub + '</small>' : '');
@@ -18668,6 +18701,12 @@ function renderWardrobeP() {
     side.appendChild(grid); wrap.appendChild(side);
   }
 }
+/* a tap redraws the page: both lists stay where the finger left them; the picture's text starts from the top for another piece */
+renderWardrobeP = (o => function () { const at = s => { const e = document.querySelector ? document.querySelector('#wardrobeP' + s) : null; return e ? e.scrollTop || 0 : 0; }, key = wrTab + ':' + (wrTab === 'skin' ? wrSel : wrWing), keep = [at(''), at(' .wdside'), at(' .wdpv')], sameTab = WDS.tab === wrTab, same = WDS.key === key;
+  o(); try { [['', sameTab], [' .wdside', sameTab], [' .wdpv', same]].forEach(([q, k], i) => { const e = document.querySelector('#wardrobeP' + q); if (e) e.scrollTop = k ? keep[i] : 0; }); } catch (e) { }
+  WDS.tab = wrTab; WDS.key = wrTab + ':' + (wrTab === 'skin' ? wrSel : wrWing); })(renderWardrobeP);
+const WDS = { tab: '', key: '' };
+openWardrobe = (o => function () { WDS.tab = WDS.key = ''; return o.apply(this, arguments); })(openWardrobe);
 // the bag's 衣柜 button opens this page instead of the small side panel
 bagPick = (o => function (k, el) { if (k === 'skin') { openWardrobe(); return; } return o(k, el); })(bagPick);
 // after buying from the shop the open wardrobe (if any) stays right
@@ -18684,6 +18723,11 @@ try { if (document.createElement && document.body) {
     '.wdcell.r5{border-color:rgba(255,77,141,.7)}.wdcell.r4{border-color:rgba(255,201,74,.7)}.wdcell.r3{border-color:rgba(194,139,255,.7)}.wdcell.sel{box-shadow:0 0 0 2px #fff inset;background:rgba(255,255,255,.12)}.wdcell.lock{opacity:.45}' +
     '.wdci{height:82px;display:flex;align-items:center;justify-content:center}.wdci .ic,.wdci img,.wdci svg{height:100%;width:auto;max-width:100%}.wdcell b{font-size:11.5px}.wdcell i{position:absolute;right:4px;top:4px;font-style:normal;font-size:9.5px;font-weight:900;padding:1px 5px;border-radius:6px;background:#8fe05a;color:#102010}.wdcell i.lk{background:rgba(0,0,0,.6);color:#ccc}' +
     '.wdnone{font-style:normal;font-size:30px;opacity:.4}' +
+    /* landscape: the big picture and the list scroll each on their own, the buttons stay at the bottom of the picture (owner 23 Dec) */
+    '@media (orientation:landscape){#wardrobeP.show{display:flex;flex-direction:column;height:100%;box-sizing:border-box;overflow:hidden!important;padding-top:12px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));gap:10px;justify-content:flex-start}#wardrobeP>h2{align-self:flex-start;margin:0;flex-shrink:0}' +
+    '#wardrobeP #wdList{flex:1;min-height:0;width:100%;max-width:1100px;padding:0}#wardrobeP .wdtabs{position:absolute;top:12px;left:50%;transform:translateX(-50%);margin:0;width:auto}#wardrobeP .wdtabs .sbtn{min-height:38px}' +
+    '#wardrobeP .wdwrap{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}#wardrobeP .wdpv,#wardrobeP .wdside{position:relative;min-height:0;overflow:hidden auto;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}' +
+    '#wardrobeP .wdpv{padding-bottom:0}#wardrobeP .wdpv>*,#wardrobeP .wdside>*{flex-shrink:0}#wardrobeP .wdfig{height:min(230px,36vh)}#wardrobeP .wdpv .wdacts{position:sticky;bottom:0;margin-top:auto;padding:8px 0;background:#15120f;flex-wrap:nowrap}#wardrobeP .wdpv .wdacts .snote{flex:1}#wardrobeP .wdacts .go{min-width:0;font-size:14px;letter-spacing:0;padding:10px 6px}#wardrobeP .wdside{padding:2px 4px 10px 2px}}' +
     '@media (orientation:portrait){.wdwrap{grid-template-columns:1fr}.wdpv{position:static}.wdfig{height:170px}}';
   document.head.appendChild(st); } } catch (e) { }
 
@@ -23923,7 +23967,7 @@ stTrk = (o => function () { o(); try { const e = $('storyTrk'); if (!e) return;
 const TRKP = { x: 0, y: 0, ok: false, t: 0 };
 const trkHit = (x, y) => { const a = document.querySelector('#storyTrk .trkArr'); if (!a) return false; const r = a.getBoundingClientRect(); if (!r.width) return false; return x >= r.left - 10 && x <= r.right + 6 && y >= r.top - 8 && y <= r.bottom + 8; };
 const trkPt = ev => { const t = (ev.changedTouches && ev.changedTouches[0]) || ev; return [t.clientX, t.clientY]; };
-const trkDown = ev => { const [x, y] = trkPt(ev); TRKP.x = x; TRKP.y = y; TRKP.ok = trkHit(x, y); TRKP.t = Date.now(); if (TRKP.ok) { window._trkHold = Date.now(); ev.stopPropagation(); } };
+const trkDown = ev => { const [x, y] = trkPt(ev); TRKP.x = x; TRKP.y = y; TRKP.ok = !S.paused && !(ev.target && ev.target.closest && ev.target.closest('.overlay,[data-modal]')) && trkHit(x, y); TRKP.t = Date.now(); if (TRKP.ok) { window._trkHold = Date.now(); ev.stopPropagation(); } };
 const trkUp = ev => { if (!TRKP.ok) return; TRKP.ok = false; const [x, y] = trkPt(ev); if (Date.now() - TRKP.t > 1500) return; if (!trkHit(x, y) && Math.hypot(x - TRKP.x, y - TRKP.y) > 24) return;
   ev.stopPropagation(); if (Date.now() - (window._trkT || 0) < 350) return; window._trkT = Date.now(); TRK_MIN = !TRK_MIN; try { localStorage.setItem('ember_trkmin', TRK_MIN ? '1' : '0'); } catch (x) { } stTrk(); };
 ['pointerdown', 'touchstart', 'mousedown'].forEach(t => window.addEventListener(t, trkDown, true));
@@ -38174,7 +38218,7 @@ function ptRideWhy() { if (S.dead) return '倒下了'; if (S.dun) return '副本
 function ptSplay(P) { let w = P.h.halfW ? P.h.halfW * P.g.scale.x : 0; if (!w && P.h.seat && P.h.seat.geometry) { P.h.seat.geometry.computeBoundingBox(); const b = P.h.seat.geometry.boundingBox; w = (b.max.x - b.min.x) / 2 * P.g.scale.x; } return Math.max(.4, Math.min(1.25, .22 + (w || .3) * 1.15)); }
 function ptRideToggle() { if (PT.ride) { ptRideOff(true); return; } const P = ptFollowP(); if (!P || !ptRideOk(P.p)) { feed('只有王者阶段（马是成年）、跟着你的宠物才能骑', '#ff9b8a'); return; }
   const w = ptRideWhy(); if (w) { feed('现在不能骑：' + w, '#ff9b8a'); return; }
-  PT.ride = P.p.id; PT.seat = P.top || 1; PT.rideK = 0; PT.splay = ptSplay(P); try { sfx.pick(); } catch (e) { } animalVoice({ pos: P.pos, animal: ptKind(P.p) === 'dog' ? 'dog' : ptKind(P.p), pet: 'dog' }, 'idle'); feed('骑上了 ' + P.p.n, '#ffd27a'); ptRideBtn(); }
+  PT.ride = P.p.id; PT.seat = P.top || 1; PT.rideK = 0; PT.splay = ptSplay(P); try { sfx.pick(); } catch (e) { } animalVoice(petCaller(P), 'idle'); feed('骑上了 ' + P.p.n, '#ffd27a'); ptRideBtn(); }
 function ptRideOff(say) { if (!PT.ride) return; const P = PETS.get(PT.ride); PT.ride = null; try { pm.legL.rotation.set(0, 0, 0); pm.legR.rotation.set(0, 0, 0); } catch (e) { }
   if (P) { const a = player.face + Math.PI / 2; P.pos.x = player.pos.x + Math.sin(a) * 1.4; P.pos.z = player.pos.z + Math.cos(a) * 1.4; } if (say) feed('下来了', '#9fe8ff'); ptRideBtn(); }
 function ptRideFollow(P, dt) { const ox = P.pos.x, oz = P.pos.z; P.pos.x = player.pos.x; P.pos.z = player.pos.z; P.face = player.face; P.g.rotation.y = P.face;
@@ -38359,7 +38403,7 @@ function pt3Detail(body, p) {
   // commands: one switch for where it is, riding, release
   const md = document.createElement('div'); md.className = 'pt3mode'; d.appendChild(md);
   pt3Btn(md, '跟我走', p.mode === 'follow' ? 'on' : '', () => { if (PT.ride && PT.ride !== p.id) ptRideOff(false); S.pets.forEach(q => { if (q.mode === 'follow') q.mode = 'home'; }); p.mode = 'follow'; if (!S.isl) feed(p.n + ' 跑过来了', '#9fe8ff');
-    const P = PETS.get(p.id); try { animalVoice({ pos: P ? P.pos : player.pos, animal: k, pet: p.pup ? 'pup' : 'dog' }, 'idle'); } catch (e) { } pt3Done(); });
+    const P = PETS.get(p.id); try { animalVoice(P ? petCaller(P) : { pos: player.pos, animal: k, pet: p.pup ? 'pup' : 'dog', stg: ptStg(p) }, 'idle'); } catch (e) { } pt3Done(); });
   pt3Btn(md, '坐下', p.mode === 'sit' ? 'on' : '', () => { if (PT.ride === p.id) ptRideOff(false); const P = PETS.get(p.id); p.mode = 'sit'; p.sl = S.isl ? 'isl' : 'gnd'; p.sx = P ? P.pos.x : player.pos.x + 1.5; p.sz = P ? P.pos.z : player.pos.z + 1.5; feed(p.n + ' 乖乖坐下了', '#9fe8ff'); pt3Done(); },
     p.mode !== 'sit' && !S.isl && p.mode !== 'follow');
   pt3Btn(md, '回窝', p.mode === 'home' ? 'on' : '', () => { if (PT.ride === p.id) ptRideOff(false); p.mode = 'home'; if (!S.isl) feed(p.n + ' 回海岛的宠物窝了', '#9fe8ff'); pt3Done(); });
@@ -38709,14 +38753,14 @@ function pvPlay(kind, a, mood) {
   try { PV2.off = 0; f(PV2_PITCH[stg], V, pan, mood); if (stg === 3) { PV2.off = .11; f(PV2_PITCH[stg] * .5, V * .4, pan, mood); } } catch (e) { } PV2.off = 0; return true;
 }
 animalVoice = (o => function (a, kind) {
-  try { if (a && a.animal && PV2_FN[a.animal] && !(a.pet === 'pup')) { const m = kind === 'attack' || kind === undefined ? 'attack' : kind === 'hurt' ? 'hurt' : 'idle'; if (pvPlay(a.animal, a, m)) return; }
+  try { if (a && a.animal && PV2_FN[a.animal] && !(a.pet === 'pup')) { const m = kind === 'attack' || kind === 'threat' || kind === undefined ? 'attack' : kind === 'hurt' || kind === 'die' ? 'hurt' : 'idle'; if (pvPlay(a.animal, a, m)) return; }
     else if (a && a.pet && a.animal === 'dog' && a.stg === 3 && AC) { const [v, pan] = earOf(a.pos.x, a.pos.z, 30); if (v >= .05) playV('woof', .3 * v * v, { pan, rate: .62, delay: .05 }); } } catch (e) { }
   return o.apply(this, arguments); })(animalVoice);
 /* pets call by themselves now and then, and cry out when hurt */
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   try { if (!AC || S.dead) return r; for (const [, P] of PETS) { if (P.fake || !P.p) continue; const p = P.p, k = ptKind(p), stg = ptStg(p), ride = typeof PT !== 'undefined' && PT.ride === p.id;
-      const pet = { pos: P.pos, animal: k, pet: p.pup && stg === 0 && k === 'dog' ? 'pup' : 'dog', stg };
-      if (P._pvhp != null && p.hp < P._pvhp - 1 && S.t - (P._pvh || -9) > 1.4) { P._pvh = S.t; animalVoice(pet, k === 'dog' ? 'whine' : 'hurt'); } P._pvhp = p.hp;
+      const pet = { src: P, pos: P.pos, animal: k, pet: p.pup && stg === 0 && k === 'dog' ? 'pup' : 'dog', stg };
+      if (P._pvhp != null && p.hp < P._pvhp - 1 && S.t - (P._pvh || -9) > 1.4) { P._pvh = S.t; animalVoice(pet, 'hurt'); } P._pvhp = p.hp;
       P._pvT = (P._pvT == null ? pvR(6, 16) : P._pvT) - dt;
       if (P._pvT <= 0) { P._pvT = pvR(16, 34); if (!ride && k !== 'dog' && p.mode !== 'home') animalVoice(pet, 'idle'); } } } catch (e) { }
   return r; })(petsTick);
@@ -40736,11 +40780,13 @@ const PCD = { t: 0, x: 0, y: 0 };
   const P = { ok: false, t: 0 };
   const pt = ev => { const t = (ev.changedTouches && ev.changedTouches[0]) || ev; return [t.clientX, t.clientY]; };
   const hit = (x, y) => { const b = document.getElementById('bComp'); if (!b) return false; const r = b.getBoundingClientRect(); if (!r.width) return false; return x >= r.left - 10 && x <= r.right + 10 && y >= r.top - 6 && y <= r.bottom + 22; };
-  const down = ev => { const [x, y] = pt(ev); P.ok = hit(x, y); };
+  /* never while a window is open: the button lies under its top-left corner and used to swallow every tap there
+     (owner 23 Dec: 武器页的步枪和手枪按不到) */
+  const off = ev => !S.started || S.dead || S.paused || !!(ev.target && ev.target.closest && ev.target.closest('.overlay,[data-modal]'));
+  const down = ev => { const [x, y] = pt(ev); P.ok = !off(ev) && hit(x, y); };
   const up = ev => {
     if (!P.ok) return; P.ok = false; const [x, y] = pt(ev); if (!hit(x, y)) return;
-    const n = Date.now(); if (n - P.t < 450) return; P.t = n;
-    if (!S.started || S.dead || S.paused) return;
+    if (off(ev)) return; const n = Date.now(); if (n - P.t < 450) return; P.t = n;
     ev.stopPropagation(); audioInit();
     if (!S.comps.length && S.pets.length) openPanel('pets', renderPets); else openPanel('comp', renderComps);
   };
@@ -52914,49 +52960,59 @@ function gIconSvg(it, slot, qc) {
 /* ============ REAL ANIMAL VOICES (owner 20 Dec: 宠物和野生动物要真实的叫声) ============
    Recorded clips from freesound.org, all CC0 (list + links at the top of assets/anim_snd.js.txt, copied next to
    index.html as anim_snd.js). Loaded lazily the first time an animal calls; until the clips are decoded, or for a
-   kind with no clip (rabbit, crab, scorpion), the older synthesized voices play as before.
+   kind with no clip (rabbit, crab, scorpion), the older synthesized voices play as before. A voice clip must not start with
+   silence or a spoken slate ("number forty-five"): look at its spectrogram before adding it.
    This is the OUTERMOST animalVoice wrapper: kind + mood → a clip, pitched by the pet's stage (幼年 higher,
    王者 / 神兽 deeper; 神兽 adds a second, lower layer), loudness and pan from the distance, far = muffled. */
 const ASND = { st: 0, b: {}, p: {}, last: 0 };
-/* per animal: mood → [clip prefix, how many variants, gain, base rate] ; mood: attack (also an unset call) / hurt / idle / whine */
+/* per animal: mood → [clip prefix, how many variants, gain, base rate].
+   attack = a short cry that starts AT ONCE (it comes with the spring, the blow lands .25 s later, see animalWind in n_food.js),
+   threat = running at you, hurt = struck, die (falls back to hurt, lower), idle / whine */
 const AS_MAP = (() => {
-  const dog = { attack: [['dog_bark', 2, 1], ['dog_growl', 2, .9]], hurt: [['dog_yelp', 2, 1]], whine: [['dog_whine', 2, .9]], idle: [['dog_bark', 2, .7, .95]] };
-  const wolf = { attack: [['wolf_growl', 2, 1]], hurt: [['dog_yelp', 2, .9, .85]], idle: [['wolf_howl', 1, .75], ['wolf_growl', 2, .6, 1.05]], whine: [['dog_whine', 2, .8, .85]] };
+  const dog = { attack: [['dog_snap', 2, 1], ['dog_bark', 2, 1]], threat: [['dog_bark', 2, 1], ['dog_growl', 2, .85]], hurt: [['dog_yelp', 2, 1]], whine: [['dog_whine', 2, .9]], idle: [['dog_bark', 2, .7, .95]] };
+  const wolf = { attack: [['wolf_snarl', 3, 1]], threat: [['wolf_growl', 2, .9]], hurt: [['dog_yelp', 2, .9, .85]], idle: [['wolf_howl', 1, .75], ['wolf_growl', 2, .6, 1.05]], whine: [['dog_whine', 2, .8, .85]] };
+  const croc = { attack: [['croc_hit', 3, 1]], threat: [['croc_idle', 2, .9]], hurt: [['croc_hit', 3, 1, 1.15]], idle: [['croc_idle', 2, .75]] };
   return {
-    dog, mom: Object.assign({}, dog, { attack: [['dog_bark', 2, 1, .85]] }),
+    dog, mom: Object.assign({}, dog, { attack: [['dog_snap', 2, 1, .85], ['dog_bark', 2, 1, .85]] }),
     pup: { attack: [['pup_yip', 2, 1]], hurt: [['pup_yip', 2, 1, 1.1]], whine: [['pup_yip2', 0, .9], ['dog_whine', 2, .8, 1.35]], idle: [['pup_yip', 2, .8]] },
-    boar: { attack: [['pig_squeal', 2, .9]], hurt: [['pig_squeal', 2, 1]], idle: [['pig_grunt', 3, .9]] },
+    boar: { attack: [['boar_hit', 4, 1]], threat: [['boar_hit', 4, .8, .92], ['pig_grunt', 3, .9, .9]], hurt: [['boar_hurt', 2, 1]], idle: [['pig_grunt', 3, .9]] },
     wolf, swolf: wolf,
-    bear: { attack: [['bear_roar', 2, 1]], hurt: [['bear_roar', 2, .9, 1.12]], idle: [['bear_roar', 2, .55, 1.08]] },
-    deer: { attack: [['deer_alarm', 2, 1]], hurt: [['deer_alarm', 2, 1]], idle: [['deer_call', 1, .8]] },
-    rdeer: { attack: [['rdeer_grunt', 1, 1]], hurt: [['rdeer_grunt', 1, 1, 1.15]], idle: [['rdeer_grunt', 1, .8]] },
-    horse: { attack: [['horse_neigh', 2, 1]], hurt: [['horse_neigh', 2, 1, 1.06]], idle: [['horse_snort', 2, .85], ['horse_snort', 2, .85], ['horse_neigh', 2, .7]] },
-    goat: { attack: [['goat_bleat', 3, 1]], hurt: [['goat_bleat', 3, 1, 1.1]], idle: [['goat_bleat', 3, .8]] },
-    camel: { attack: [['camel_groan', 1, 1, 1.08]], hurt: [['camel_groan', 1, 1, 1.15]], idle: [['camel_groan', 1, .8]] },
-    cat: { attack: [['cat_hiss', 2, .9]], hurt: [['cat_hiss1', 0, 1]], idle: [['cat_meow', 3, .85]], whine: [['cat_meow', 3, .85, 1.08]] },
-    sleop: { attack: [['bigcat_growl', 2, 1]], hurt: [['bigcat_growl', 2, 1, 1.15]], idle: [['bigcat_growl', 2, .6, 1.1]] },
-    crow: { attack: [['crow_caw', 3, 1]], hurt: [['crow_caw', 3, 1, 1.12]], idle: [['crow_caw', 3, .8]] },
+    bear: { attack: [['bear_hit', 3, 1.1]], threat: [['bear_roar', 1, 1]], hurt: [['bear_hurt', 1, 1, 1.05]], idle: [['bear_idle', 1, .7]] },
+    deer: { attack: [['deer_alarm', 2, 1]], hurt: [['deer_alarm', 2, 1, 1.06]], idle: [['deer_call', 1, .8]] },
+    rdeer: { attack: [['rdeer_hit', 3, 1]], hurt: [['rdeer_hit', 3, 1, 1.15]], idle: [['rdeer_idle', 2, .8]] },
+    horse: { attack: [['horse_hit', 2, 1]], hurt: [['horse_hurt', 1, 1], ['horse_hit', 2, 1, 1.08]], idle: [['horse_snort', 2, .85], ['horse_nick', 2, .85], ['horse_neigh', 2, .7]] },
+    goat: { attack: [['goat_hit', 2, 1]], hurt: [['goat_hurt', 1, 1, 1.05]], idle: [['goat_bleat', 1, .8], ['goat_hurt', 1, .7, .95], ['goat_idle', 1, .7]] },
+    camel: { attack: [['camel_hit', 2, 1.1]], hurt: [['camel_hurt', 2, 1, .72]], idle: [['camel_idle', 2, .85], ['camel_groan', 1, .8]] },
+    cat: { attack: [['cat_hit', 1, .9], ['cat_hiss0', 0, .9]], hurt: [['cat_hiss1', 0, 1, 1.05]], idle: [['cat_meow', 3, .85]], whine: [['cat_meow', 3, .85, 1.08]] },
+    sleop: { attack: [['bigcat_hit', 4, 1]], threat: [['bigcat_idle', 2, .9]], hurt: [['bigcat_hurt', 1, 1, 1.12]], idle: [['bigcat_idle', 2, .6, 1.05]] },
+    crow: { attack: [['crow_hit', 1, 1], ['crow_caw', 3, 1]], hurt: [['crow_hit', 1, 1, 1.15]], idle: [['crow_caw', 3, .8]] },
     gull: { attack: [['gull_call', 3, 1]], hurt: [['gull_call', 3, 1, 1.1]], idle: [['gull_call', 3, .8]] },
-    vult: { attack: [['raptor_scream', 2, 1, .85]], hurt: [['raptor_scream', 2, 1, .95]], idle: [['raptor_scream', 2, .75, .85]] },
+    vult: { attack: [['vult_hit', 2, 1, .9]], hurt: [['vult_hit', 2, 1, 1.08]], idle: [['raptor_scream', 1, .75, .85]] },
     frog: { attack: [['frog_croak', 3, 1]], hurt: [['frog_croak', 3, 1, 1.15]], idle: [['frog_croak', 3, .85]] },
-    rat: { attack: [['rat_squeak', 3, .9]], hurt: [['rat_squeak', 3, 1, 1.1]], idle: [['rat_squeak', 3, .7]] },
-    bat: { attack: [['bat_squeak', 2, .9]], hurt: [['bat_squeak', 2, 1, 1.1]], idle: [['bat_squeak', 2, .7]] },
-    snake: { attack: [['snake_hiss', 1, .9]], hurt: [['snake_hiss', 1, .9, 1.15]], idle: [['snake_hiss', 1, .6]] },
-    salam: { attack: [['snake_hiss', 1, .85, .8]], hurt: [['snake_hiss', 1, .9, .9]], idle: [['snake_hiss', 1, .55, .8]] },
-    croc: { attack: [['croc_hiss', 2, 1]], hurt: [['croc_hiss', 2, 1, 1.1]], idle: [['croc_hiss', 2, .7]] },
-    mutant: { attack: [['monster_growl', 3, 1]], hurt: [['monster_growl', 3, 1, 1.12]], idle: [['monster_growl', 3, .6]] },
+    rat: { attack: [['rat_squeak', 3, .9]], hurt: [['rat_squeak', 3, 1, 1.1]], idle: [['rat_idle', 1, .6], ['rat_squeak', 3, .7]] },
+    bat: { attack: [['bat_hit', 2, .9], ['bat_squeak', 1, .9]], hurt: [['bat_squeak', 1, 1, 1.15]], idle: [['bat_idle', 1, .6]] },
+    snake: { attack: [['snake_hit', 2, .9]], threat: [['snake_idle', 2, .8]], hurt: [['snake_hit', 2, .9, 1.15]], idle: [['snake_idle', 2, .6]] },
+    salam: { attack: [['snake_hit', 2, .95, .72]], threat: [['snake_idle0', 0, .8, .75]], hurt: [['snake_hit', 2, .9, .88]], idle: [['snake_idle0', 0, .5, .78]] },
+    croc,
+    mutant: { attack: [['mon_hit', 3, 1]], threat: [['monster_growl', 2, 1]], hurt: [['mon_hit', 3, 1, 1.2]], idle: [['monster_growl', 2, .6]] },
   };
 })();
+/* the blow: kind → [clip, variants, gain, rate]; the peak sits 20 ms into every clip */
+const AS_IMP = (() => { const bite = ['im_bite', 3, 1], claw = ['im_claw', 2, .85], maul = ['im_maul', 2, 1], hoof = ['im_hoof', 2, 1.1], peck = ['im_peck', 2, .8], pinch = ['im_pinch', 2, .9], fang = ['im_fang', 1, .8];
+  return { dog: bite, mom: ['im_bite', 3, 1.1, .9], pup: ['im_bite', 3, .5, 1.3], wolf: bite, swolf: bite, rat: ['im_bite', 3, .6, 1.35], cat: ['im_claw', 2, .55, 1.3], sleop: claw, bear: maul, mutant: ['im_maul', 2, 1, .92],
+    boar: ['im_maul', 2, .85, 1.12], croc: ['im_snap', 2, 1.3, .85], salam: ['im_snap', 2, .9, 1.1], horse: hoof, deer: ['im_hoof', 2, .9, 1.1], rdeer: hoof, camel: ['im_hoof', 2, 1.1, .88], goat: ['im_horn', 2, 1.1],
+    crow: peck, gull: peck, vult: ['im_peck', 2, 1, .85], bat: ['im_peck', 2, .5, 1.3], crab: pinch, scorp: ['im_pinch', 2, .9, .85], snake: fang, frog: ['im_fang', 1, .5, .9] }; })();
 /* 幼年 pets have their own baby voice (owner 20 Dec: 小宠物都要有自己的声音): kitten, fawn, kid goat, chick, croc hatchling;
    kinds with no baby recording use an adult call pitched up. Baby rate is NOT pitched again by PV2_PITCH. */
 const AS_BABY = {
   cat: [['b_kitten', 3, 1]], sleop: [['b_kitten', 3, 1, .82]], deer: [['b_fawn', 2, 1]], rdeer: [['b_fawn', 2, 1, .86]],
-  goat: [['b_goat', 2, 1]], camel: [['b_goat', 2, .9, .72]], horse: [['horse_neigh', 2, .75, 1.5]], crow: [['b_chick', 1, .9]], vult: [['b_chick', 1, .9, .85]],
-  croc: [['b_croc', 2, 1]], salam: [['b_croc', 2, .85, 1.25]], wolf: [['pup_yip', 2, .9, .88], ['dog_whine', 2, .8, 1.3]], swolf: [['pup_yip', 2, .9, .82], ['dog_whine', 2, .8, 1.2]],
-  bat: [['bat_squeak', 2, .8, 1.3]], rat: [['rat_squeak', 3, .8, 1.25]], mutant: [['monster_growl', 3, .5, 1.7]] };
+  goat: [['b_goat', 1, 1], ['goat_hurt', 1, .9, 1.3]], camel: [['camel_hurt', 2, .8, 1.05]], horse: [['horse_nick', 2, .8, 1.35], ['horse_hurt', 1, .7, 1.25]], crow: [['b_chick', 3, .8]], vult: [['b_chick', 3, .8, .85]],
+  croc: [['b_croc', 3, 1]], salam: [['b_croc', 3, .85, 1.25]], wolf: [['pup_yip', 2, .9, .88], ['dog_whine', 2, .8, 1.3]], swolf: [['pup_yip', 2, .9, .82], ['dog_whine', 2, .8, 1.2]],
+  bat: [['bat_hit', 2, .7, 1.2]], rat: [['rat_squeak', 3, .8, 1.25]], mutant: [['mon_hit', 3, .5, 1.6]] };
 /* not too noisy (owner 20 Dec: 会不会太吵): a shared budget — idle calls only when fewer than 2 voices in the last 4 s,
    attack calls fewer than 4 in 2 s, hurt cries fewer than 5 in 2 s */
-const AS_LIM = { idle: [2, 4000], whine: [2, 4000], attack: [4, 2000], hurt: [5, 2000] };
+const AS_LIM = { idle: [2, 4000], whine: [2, 4000], threat: [3, 3000], attack: [5, 2000], hurt: [5, 2000], die: [8, 2000] };
+const AS_RANK = { idle: 0, whine: 0, threat: 1, attack: 2, hurt: 2, die: 3 };
 function asBusy(mood, now) { const L = AS_LIM[mood] || AS_LIM.attack, h = ASND.h || (ASND.h = []); while (h.length && now - h[0] > 4000) h.shift();
   let n = 0; for (const t of h) if (now - t < L[1]) n++; return n >= L[0]; }
 function asLoad() { if (ASND.st || !AC) return; ASND.st = 1;
@@ -52975,22 +53031,30 @@ function asKey(e) { if (!e[1]) return ASND.b[e[0]] ? e[0] : null;
 function asPlay(k, vol, rate, pan, v, delay) { const B = ASND.b[k]; if (!B) return 0;
   const t = AC.currentTime + (delay || 0), s = AC.createBufferSource(); s.buffer = B; s.playbackRate.value = rate;
   const g = AC.createGain(); g.gain.value = vol; const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400 + 12000 * v * v;
-  s.connect(lp); lp.connect(g); g.connect(out(pan)); s.start(t); return B.duration / rate; }
+  s.connect(lp); lp.connect(g); g.connect(out(pan)); s.start(t); ASND.g = g; return B.duration / rate; }
 function asVoice(a, kind) {
   if (!AC || !a || !a.pos) return false; if (ASND.st === 0) asLoad(); if (ASND.st !== 2) return false;
   const pup = a.animal === 'pup' || a.pet === 'pup', key = pup ? 'pup' : (a.pet && !a.animal ? 'dog' : a.animal), M = AS_MAP[key]; if (!M) return false;
-  const mood = kind === 'hurt' ? 'hurt' : kind === 'whine' ? (M.whine ? 'whine' : 'idle') : kind === 'idle' ? 'idle' : 'attack';
+  const mood = kind === 'hurt' || kind === 'die' || kind === 'idle' || kind === 'threat' ? kind : kind === 'whine' ? (M.whine ? 'whine' : 'idle') : 'attack';
   const baby = a.pet && !pup && a.stg === 0 && AS_BABY[key];
-  const L = baby ? AS_BABY[key] : (M[mood] || M.attack), e = L[(Math.random() * L.length) | 0], k = asKey(e); if (!k) return false;
+  const L = baby ? AS_BABY[key] : (M[mood] || (mood === 'die' ? M.hurt : null) || M.attack), e = L[(Math.random() * L.length) | 0], k = asKey(e); if (!k) return false;
   const [v, pan] = earOf(a.pos.x, a.pos.z, 36); if (v < .05) return true;
-  const now = performance.now(); if (now - ASND.last < 90) return true; if (a._asE && now < a._asE) return true; if (asBusy(mood, now)) return true; ASND.last = now; ASND.h.push(now);
+  /* one voice per animal: a strike, a cry of pain or death cuts off a calmer sound of the same animal; otherwise it waits its turn */
+  const now = performance.now(), W = a.src || a, rk = AS_RANK[mood]; if (now - ASND.last < (rk ? 35 : 90)) return true;
+  if (W._asE && now < W._asE && rk <= W._asR) return true; if (asBusy(mood, now)) return true;
+  if (W._asG && W._asX && now < W._asX) { try { W._asG.gain.setTargetAtTime(0, AC.currentTime, .025); } catch (e) { } }
+  ASND.last = now; ASND.h.push(now);
   const stg = a.pet && !pup ? Math.max(0, Math.min(3, a.stg == null ? 1 : a.stg)) : 1,
     P = baby ? 1 : typeof PV2_PITCH !== 'undefined' ? PV2_PITCH[stg] : 1, VV = typeof PV2_VOL !== 'undefined' ? PV2_VOL[stg] : 1;
-  const rate = (e[3] || 1) * P * (.94 + Math.random() * .12), vol = .62 * v * v * (e[2] || 1) * VV * (mood === 'idle' ? .85 : 1) * (baby ? (mood === 'hurt' ? 1 : .85) : 1);
-  const dur = asPlay(k, vol, rate, pan, v);
+  const rate = (e[3] || 1) * P * (mood === 'die' ? .84 : 1) * (.94 + Math.random() * .12), vol = .62 * v * v * (e[2] || 1) * VV * (mood === 'idle' ? .85 : 1) * (baby ? (mood === 'hurt' || mood === 'die' ? 1 : .85) : 1);
+  const dur = asPlay(k, vol, rate, pan, v); W._asG = ASND.g;
   if (stg === 3) asPlay(k, vol * .45, rate * .7, pan, v, .06);
-  a._asE = now + Math.min(dur, 2.5) * 1000 * .7; return true;
+  W._asR = rk; W._asX = now + dur * 1000; W._asE = now + Math.min(dur, 2.5) * 1000 * .7; return true;
 }
+animalImpact = function (a) {
+  try { if (!AC || !a || !a.pos) return; if (ASND.st === 0) asLoad(); const e = AS_IMP[a.animal]; if (!e || ASND.st !== 2) return; const [v, pan] = earOf(a.pos.x, a.pos.z, 30); if (v < .05) return;
+    const now = performance.now(); if (now - (ASND.il || 0) < 45) return; const k = asKey(e); if (!k) return; ASND.il = now;
+    const stg = a.pet && a.pet !== 'pup' ? (a.stg == null ? 1 : a.stg) : 1; asPlay(k, .6 * v * v * e[2] * [.65, 1, 1.12, 1.3][stg], (e[3] || 1) * [1.2, 1, .94, .84][stg] * (.94 + Math.random() * .12), pan, v); } catch (e) { } };
 animalVoice = (o => function (a, kind) { try { if (asVoice(a, kind)) return; } catch (e) { } return o.apply(this, arguments); })(animalVoice);
 /* start decoding a little after the game starts so the first bark is already real */
 const _asT = setInterval(() => { try { if (ASND.st) return clearInterval(_asT); if (typeof AC !== 'undefined' && AC) asLoad(); } catch (e) { } }, 5000);
@@ -55061,8 +55125,17 @@ function frame() {
   // each of these on its own: one that breaks (audio or network after the app comes back from the background) must never stop the picture
   SF(dayNightTick, dt);
   if (S.started) { SF(remotesTick, dt); SF(mpTick, dt); SF(coopTick, dt); SF(ambTick, dt); }
+  if (S.started && S.paused && worldCovered()) { if (dt < .05 && mtNow() - WCOV.last < 600) return; WCOV.last = mtNow(); }
   try { renderer.render(scene, camera); } catch (e) { showErr(e); }
 }
+/* a full-screen window hides the world completely while the game is paused: draw the world behind it only now and then,
+   so taps and swipes in the window get the whole phone (owner 23 Dec: 武器页按了很卡) */
+const WCOV = { t: 0, on: false, last: 0 };
+function worldCovered() { const n = mtNow(); if (n - WCOV.t < 120) return WCOV.on; WCOV.t = n; WCOV.on = false;
+  try { const L = document.querySelectorAll ? document.querySelectorAll('.overlay.show:not(#start):not(#chars):not(#bigmap):not(#dead):not(.m2ov)') : [];
+    for (const e of L) { const r = e.getBoundingClientRect(); if (r.left > 1 || r.top > 1 || r.right < innerWidth - 1 || r.bottom < innerHeight - 1) continue;
+      const c = getComputedStyle(e); if (+c.opacity < 1) continue; const m = /rgba?\(([^)]*)\)/.exec(c.backgroundColor), al = m ? m[1].split(',') : []; if (al.length === 3 || +al[3] > .98 || (/gradient/.test(c.backgroundImage) && !/rgba|transparent/.test(c.backgroundImage.split('),').pop()))) { WCOV.on = true; break; } } } catch (e) { }
+  return WCOV.on; }
 
 /* ============ boot ============ */
 $('goStart').addEventListener('click', () => { audioInit(); $('start').classList.remove('show'); $('chars').classList.add('show'); renderChars(); });
@@ -55076,4 +55149,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797946356').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797957409').catch(()=>{});</script></body></html>
