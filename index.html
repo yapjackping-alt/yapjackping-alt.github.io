@@ -7117,6 +7117,10 @@ function rotCheck() {
 }
 let rotWas = false, rotUntil = 0;
 if ($('rotHint')) { $('rotX').addEventListener('click', () => { rotDismissed = true; rotCheck(); }); window.addEventListener('resize', rotCheck); setInterval(rotCheck, 500); }
+/* THE ONLINE SWITCH (owner 22 Dec: 联机可以先关闭). false = no lobby, chat, friends, co-op, trading, matchmaking and no
+   Firebase realtime traffic at all; the arena stays as 1v1 against the bot. true = everything back as it was. What it hides: online/z_offline.js.
+   The headless online tests turn it on with globalThis.EMBER_ONLINE = 1. */
+const ONLINE_ON = false || globalThis.EMBER_ONLINE === 1;
 
 /* ============ co-op: one shared horde per group ============
    Players in the same room who are on the ground near each other share ONE set of zombies. The member with the
@@ -9764,7 +9768,7 @@ const GUIDE = [
     ['bRecall', '回岛', '在地面上点一下，几秒后坐船回海岛（被打会打断）'],
     ['look', '转视角', '在海岛上用手指在屏幕空白处滑动，可以转头看四周']]],
   ['菜单', [
-    ['status', '角色', '点左上角的头像圈：看属性、加天赋、打开设置、联机。圈：红=生命（100 血一格）、土色=饱食、最外圈=经验'],
+    ['status', '角色', '点左上角的头像圈：看属性、加天赋、打开设置' + (ONLINE_ON ? '、联机' : '') + '。圈：红=生命（100 血一格）、土色=饱食、最外圈=经验'],
     ['mapwrap', '雷达 / 地图', '地图不会转，上方永远是北；右边 ＋/－ 缩放，左边是「检视」和「建造」两个小图标。金色箭头 + 距离 = 任务目标方向。点一下打开大地图，可以放标记'],
     ['bBag', '背包', '物品、装备、武器、外观都在这里，点物品看详情'],
     ['tdTrk', '今日目标', '点任务栏打开任务书 → 今日目标：每天三个小目标，做完就领奖，三个都领了开每日宝箱；任务栏亮红点 = 有东西可以领'],
@@ -9912,6 +9916,11 @@ S.story = { c: 0, s: 0, p: 0, seen: -1 };
 const chN = i => i ? T2('第 ' + i + ' 章', 'Ch.' + i) : T2('序章', 'Prologue');
 const stCh = () => STORY[S.story.c], stStep = () => { const C = stCh(); return C && C.steps[S.story.s]; };
 const stDone = () => S.story.c >= STORY.length;
+/* new saves: until chapter 1 is done nothing but the tutorial talks to the player (owner 22 Dec: 前 30 分钟不要乱) */
+const newQuiet = () => { try { return typeof ulOn === 'function' && ulOn() && S.story && S.story.c < 2; } catch (e) { return false; } };
+/* and afterwards one new topic at a time, 90 s apart (call it LAST in a condition: true = you may speak now) */
+const NQ = { next: 0 };
+const newSlot = () => { if (!(typeof ulOn === 'function' && ulOn())) return true; if (newQuiet() || S.t < NQ.next && NQ.next - S.t < 91) return false; NQ.next = S.t + 90; return true; };
 const stLocked = () => { const C = stCh(); return C && (S.level < C.lv || (typeof znBlock === 'function' && znBlock())); };
 const stHere = () => S.isl ? 0 : tierAt(player.pos.x, player.pos.z);
 // queue of talks waiting for a calm moment
@@ -10001,9 +10010,9 @@ function storySave() { return [S.story.c, S.story.s, S.story.p, S.story.seen]; }
 function storyLoad(a) { const n = v => Number.isFinite(+v) ? Math.floor(+v) : 0; S.story = { c: 0, s: 0, p: 0, seen: -1 }; if (Array.isArray(a)) S.story = { c: Math.max(0, Math.min(STORY.length, n(a[0]))), s: Math.max(0, n(a[1])), p: Math.max(0, n(a[2])), seen: a[3] == null ? -1 : n(a[3]) };
   if (!stDone() && S.story.s >= stCh().steps.length) S.story.s = 0; setTimeout(stTrk, 0); }
 // after the prologue Old Chen teaches first person: a 视角 button appears beside the backpack (island only)
-function fpTeach() { S.fpNew = 1; storyTalk([['老陈', T2('还有一招：在海岛上可以换成「第一人称」，用自己的眼睛看世界。打开「设置」里的「海岛视角」就能切换，再切回去就是俯视。', 'One more trick: on the island you can switch to first person. Switch it under View in Settings.')],
+function fpTeach() { NQ.next = S.t + 90; S.fpNew = 1; storyTalk([['老陈', T2('还有一招：在海岛上可以换成「第一人称」，用自己的眼睛看世界。打开「设置」里的「海岛视角」就能切换，再切回去就是俯视。', 'One more trick: on the island you can switch to first person. Switch it under View in Settings.')],
   ['老陈', T2('第一人称下：右半边屏幕滑动转头，准星靠近丧尸会自动吸附，按「射击」开火。守岛的时候试试。', 'In first person: swipe the right half of the screen to look around. The crosshair sticks to nearby zombies; tap Fire to shoot.')]]); try { saveGame(); } catch (e) { } }
-stAdvance = (orig => function () { const c0 = S.story.c; orig(); if (c0 === 0 && S.story.c >= 1) try { fpTeach(); } catch (e) { } })(stAdvance);
+stAdvance = (orig => function () { const c0 = S.story.c; orig(); if (c0 === 1 && S.story.c >= 2) try { fpTeach(); } catch (e) { } })(stAdvance);
 /* (owner 29 Nov) the 第一人称 button in the bag row is gone for good (it flickered: made here, removed by z_fix28); its place is now 检视 (z_inspect.js). 海岛视角 is only in Settings. */
 /* ============ storage: 储物箱 / 储物柜 you build on the island keep gear and items you don't carry ============
    All storage boxes share one store. Every 储物箱 adds 30 gear spaces, every 储物柜 60 (items have no limit).
@@ -11234,7 +11243,7 @@ function sosSpawn() {
 function sosEnd(msg, col) { const s = SOS.s; if (!s) return; scene.remove(s.h.g); SOS.s = null; SOS.t = rand(160, 300); if (msg) feed(msg, col || '#c1a597'); recruitBtn(); }
 function sosTick(dt) {
   if (S.isl || S.dead) { if (SOS.s && S.isl) sosEnd(); return; }
-  if (!SOS.s) { SOS.t -= dt; if (SOS.t <= 0) { SOS.t = rand(240, 420); if (S.level >= 2 && !(typeof ID !== 'undefined' && ID.on) && Math.random() < SOS_P) sosSpawn(); } return; }
+  if (!SOS.s) { SOS.t -= dt; if (SOS.t <= 0) { SOS.t = rand(240, 420); if (S.level >= 2 && !newQuiet() && !(typeof ID !== 'undefined' && ID.on) && Math.random() < SOS_P) sosSpawn(); } return; }
   const s = SOS.s, dP = Math.hypot(player.pos.x - s.x, player.pos.z - s.z); s.t -= dt;
   if (dP > 140 || (s.t <= 0 && !s.safe)) return sosEnd(s.c.n + ' 没等到救援……', '#c1a597');
   let near = 0; for (const z of zombies) { if (z.dead || z.animal) continue; const d = Math.hypot(z.pos.x - s.x, z.pos.z - s.z); if (d < 11) near++; if (d < 1.7) s.hp -= (z.dmg || 8) * .55 * dt; }
@@ -13957,7 +13966,7 @@ function openDunPage() { DUN.id = 1; try { audioInit(); } catch (e) { } const ol
     '<div class="' + (S.dg.safe ? 'got' : '') + '"><small>隐藏 · 林医生的保险柜' + (S.dg.safe ? ' · 已打开' : '') + '</small>黄金配件 · 晶石 ×50 · 首领之心</div></div>' +
     '<div class="duncol"><small>收藏品 ' + COL_ORDER.filter(k => S.colx[k]).length + ' / ' + COL_ORDER.length + ' · 只在这个副本出现，非常难找，可以放进海岛的「展示柜」</small><div>' +
       COL_ORDER.map(k => '<span class="' + (S.colx[k] ? 'own' : '') + '">' + (S.colx[k] ? svgIcon('col_' + k) : '<em>?</em>') + '<b>' + (S.colx[k] ? COLX[k].n : '？？？') + '</b><i>' + COLX[k].w + '</i></span>').join('') + '</div></div>' +
-    '<p class="dunnote intro">经验按副本等级（Lv.' + DUN_LV[1] + '）计算，你的等级超过 Lv.' + (DUN_LV[1] + 5) + ' 之后，通关经验会越来越少。<br>可以组队 · 中途按「回岛」离开或者倒下：这一趟在副本里拿到的东西全部带不出来，只保留经验（录音照样算数）。打完首领领了奖励再走，东西才算你的。</p>' +
+    '<p class="dunnote intro">经验按副本等级（Lv.' + DUN_LV[1] + '）计算，你的等级超过 Lv.' + (DUN_LV[1] + 5) + ' 之后，通关经验会越来越少。<br>' + (ONLINE_ON ? '可以组队 · ' : '') + '中途按「回岛」离开或者倒下：这一趟在副本里拿到的东西全部带不出来，只保留经验（录音照样算数）。打完首领领了奖励再走，东西才算你的。</p>' +
     '<button class="go dungo">进入副本</button></div>';
   document.body.appendChild(m); const close = () => m.remove(); m.addEventListener('click', e => { if (e.target === m) close(); }); m.querySelector('.dunmx').addEventListener('click', close);
   m.querySelector('.dungo').addEventListener('click', () => { close(); dunTravel('正在进入副本', '圣心医院 · 零号病人', dunEnter); }); }
@@ -19459,7 +19468,7 @@ const UNLOCK = [
   ['mall', 7, T2('商城', 'Shop'), ['bMall'], []],
   ['insp', 10, T2('检视武器', 'Inspect'), ['bInspect'], []],
   ['dungeon', 12, T2('副本', 'Dungeons'), [], []],
-  ['party', 15, T2('联机组队', 'Online party'), ['bPartyT'], []],
+  ...(ONLINE_ON ? [['party', 15, T2('联机组队', 'Online party'), ['bPartyT'], []]] : []),
   ['pvp', 18, T2('竞技场', 'Arena'), [], []],
   ['abyss', 20, T2('无尽深渊', 'Endless Abyss'), [], []]
 ];
@@ -19549,7 +19558,7 @@ function stPct(st) { return !st ? .08 : st.k === 'boss' ? .25 : st.k === 'dun' ?
   P.sr = [20, 30]; C1.sr = [30, 45];
   P.steps = [
     { k: 'move', n: 20, say: T2('别躺着。先让腿想起来怎么走：沿着沙滩往前走，别回头看那间石屋，它不会跑。', 'Don\'t lie there. Let your legs remember how to walk: follow the beach and don\'t look back at the stone hut. It isn\'t going anywhere.'), d: T2('用左下角摇杆走动 20 米', 'Walk 20 m with the joystick (bottom left)') },
-    { k: 'sprint', n: 2, say: T2('很好，你的腿比你记得的好使。被追的时候要会跑：按住摇杆，把圆点一直推到外面那圈金色的边上，圆点变绿并写着「跑」，就在跑了；保持住约 2 秒。推一半是走路，松手就停，跑会消耗体力。', 'Good. When chased you need to run: hold the stick and push the dot all the way out to the gold ring (the dot turns green and says Run). Hold it for about 2 seconds. Half way is walking; let go to stop. Running uses stamina.'), d: T2('把摇杆圆点推到金圈边，保持跑 2 秒', 'Push the stick dot to the gold ring, run for 2 sun') },
+    { k: 'sprint', n: 2, say: T2('很好，你的腿比你记得的好使。被追的时候要会跑：把摇杆的圆点一直推到金圈边，保持 2 秒。推一半是走路，跑会消耗体力。', 'Good. When chased you need to run: hold the stick and push the dot all the way out to the gold ring (the dot turns green and says Run). Hold it for about 2 seconds. Half way is walking; let go to stop. Running uses stamina.'), d: T2('把摇杆圆点推到金圈边，保持跑 2 秒', 'Push the stick dot to the gold ring, run for 2 sun') },
     { k: 'chop', n: 1, say: T2('这地方认手，不认力气。岛上只有树和果树，没有石头和铁。走到树旁边，右下会出现「砍树」按钮，按住就会一直砍。木头和藤条都从树上来。', 'The island only has trees and fruit trees, no stone or iron. Walk up to a tree: a Chop button appears at the bottom right. Hold it to keep chopping. Wood and vines come from trees.'), d: T2('砍 1 次树', 'Chop a tree once') },
     { k: 'pick', n: 4, say: T2('盐放少了你会忘，忘了自己还活着。先吃东西。饿了会掉血。岛上种着苹果树和野莓丛，走过去点「采摘」，摘 4 个水果。', 'Going hungry hurts. There are apple trees and berry bushes on the island: walk up and tap Pick. Pick 4 fruit.'), d: T2('在岛上摘 4 个水果', 'Pick 4 fruit on the island') },
     { k: 'cook', n: 1, say: T2('今早的汤是我放的，下一顿你自己烤。我塞了两块肉在你包里：走到篝火锅旁边，把肉烤熟，吃饱了才有力气。', 'This morning\'s soup was mine; the next meal is yours. I put two pieces of meat in your bag: walk up to the campfire pot and grill one. A full stomach keeps you strong.'), d: T2('用篝火锅烤 1 份肉', 'Grill 1 piece of meat on the campfire pot'), gift: 'meat' },
@@ -19571,16 +19580,16 @@ function stPct(st) { return !st ? .08 : st.k === 'boss' ? .25 : st.k === 'dun' ?
     { k: 'talent', n: 1, d: T2('点左上角头像圈 → 天赋，用掉 1 个天赋点', 'Tap your portrait ring → Talents and spend a point'), say: T2('升级了！点左上角的头像圈，再点「天赋」。天赋是一张星图：从中间的起点往外，点一颗相连的星，再按「点亮」。点数很少，想好走哪条路。', 'You levelled up! Tap your portrait ring at the top left, then Talents. It is a star map: from the centre, tap a linked star and press Light. Points are few — choose your path.') },
     { k: 'tool', w: 'pick', n: 1, d: T2('在「背包 → 武器」做一把镐子', 'Make a pickaxe in Backpack → Weapons'), say: T2('斧头只能砍树。石头和铁片要用镐子敲。点「背包」→ 武器 → 镐，点「制作」。材料我给你凑齐了。', 'The axe only chops trees. Stone and iron need a pickaxe. Open Backpack → Weapons → Pickaxe and tap Make. I gathered the materials for you.'), gift: 'pick' },
     { k: 'wlv', n: 2, d: T2('把一把武器升到 2 级', 'Upgrade a weapon to Lv.2'), say: T2('武器要靠升级变强。在「背包 → 武器」选手枪，点「升级」。这次的材料也给你备好了，以后要自己去打、去采。', 'Weapons get stronger by upgrading. In Backpack → Weapons pick the pistol and tap Upgrade. I prepared the materials this time; after this you gather them yourself.'), gift: 'wup' },
-    { k: 'mine', n: 3, d: T2('回大陆，用镐子敲 3 下石头堆或废车', 'Back on the mainland, hit stone piles or wrecks 3 times with the pickaxe'), say: T2('坐船回郊区，切换到镐子，走到灰色的石头堆或废车旁边按住采集键。石头堆出石头，废车出铁片。', 'Sail back to the suburbs, switch to the pickaxe, and hold the gather button by a grey stone pile or a wrecked car. Stone piles give stone, wrecks give iron.') },
+    { k: 'mine', n: 3, d: T2('回大陆，用镐子敲 3 下石头堆或废车', 'Back on the mainland, hit stone piles or wrecks 3 times with the pickaxe'), say: T2('坐船回灰港，切换到镐子，走到灰色的石头堆或废车旁边按住采集键。石头堆出石头，废车出铁片。', 'Sail back to the suburbs, switch to the pickaxe, and hold the gather button by a grey stone pile or a wrecked car. Stone piles give stone, wrecks give iron.') },
     { k: 'lv', n: 3, d: T2('升到 Lv.3', 'Reach Lv.3'), say: T2('继续变强。到 Lv.3 我教你翻滚。', 'Keep getting stronger. At Lv.3 I\'ll teach you to roll.') },
-    { k: 'roll', n: 2, d: T2('点「翻滚」翻 2 次', 'Roll twice'), say: T2('点圆形箭头的「翻滚」，往移动方向翻一下，翻的时候不会受伤。被围住就翻出去。看准时机：攻击快打到你的一瞬间才翻，就是「完美闪避」，时间会慢下来，接下来 3 秒伤害更高。', 'Tap the round-arrow Roll button to roll the way you are moving. You take no damage while rolling. Roll out when you are surrounded. Time it: roll just as a hit is about to land for a Perfect Dodge — time slows and your damage goes up for 3 s.') },
+    { k: 'roll', n: 2, d: T2('点「翻滚」翻 2 次', 'Roll twice'), say: T2('点圆形箭头的「翻滚」，翻的时候不会受伤，被围住就翻出去。攻击快打到你的一瞬间才翻，就是「完美闪避」：时间变慢，伤害变高。', 'Tap the round-arrow Roll button to roll the way you are moving. You take no damage while rolling. Roll out when you are surrounded. Time it: roll just as a hit is about to land for a Perfect Dodge — time slows and your damage goes up for 3 s.') },
     { k: 'craft', n: 1, d: T2('回岛在工作台制作 1 次', 'Make something at the workbench on the island'), say: T2('岛上的工作台能用木头、铁片、火药做子弹和医疗包。子弹很贵，自己做划算一些。', 'The workbench on the island turns wood, iron and gunpowder into ammo and medkits. Ammo is expensive; making it yourself saves coins.') },
     { k: 'lv', n: 4, d: T2('升到 Lv.4', 'Reach Lv.4') },
-    { k: 'quest', n: 1, d: T2('点任务栏，打开任务书里的「今日目标」', 'Tap the tracker and open Today\'s Goals in the Task Book'), say: T2('从今天起，每天都有三个小目标。点一下任务栏打开任务书，「今日目标」就在里面：做完一个领一个，三个都领了还能开每日宝箱。任务栏上亮红点，就是有东西可以领了。', 'From today you get three small goals a day. Tap the tracker to open the Task Book: Today\'s Goals are inside. Claim each one as you finish it; all three open the daily chest. A red dot on the tracker means something is ready to claim.') },
+    { k: 'quest', n: 1, d: T2('点任务栏，打开任务书里的「今日目标」', 'Tap the tracker and open Today\'s Goals in the Task Book'), say: T2('每天都有三个小目标。点一下任务栏，「今日目标」就在里面：做完一个领一个，三个都领了还能开宝箱。亮红点就是有东西可以领。', 'From today you get three small goals a day. Tap the tracker to open the Task Book: Today\'s Goals are inside. Claim each one as you finish it; all three open the daily chest. A red dot on the tracker means something is ready to claim.') },
     { k: 'lv', n: 5, d: T2('升到 Lv.5', 'Reach Lv.5'), say: T2('背包只有 20 格，东西会越攒越多。储物箱在「建造」里随时能建，到 Lv.5 我教你怎么用好它。', 'The backpack has only 20 slots and things pile up. You can build a storage box any time from Build; at Lv.5 I\'ll show you how to use it well.') },
     { k: 'btype', t: 'chest', n: 1, d: T2('回岛建一个「储物箱」', 'Build a Storage Box on the island'), say: T2('回岛在「建造」里放一个「储物箱」（6 木头 + 2 铁片，不够的我补上了）。以后副本掉的东西很多，一定要有地方放。', 'On the island place a Storage Box from Build (6 wood + 2 iron; I topped you up). Dungeons drop a lot later, so you need somewhere to keep it.'), gift: 'chest' },
     { k: 'stash', n: 1, d: T2('打开储物箱，存 1 样东西进去', 'Open the storage box and store something'), say: T2('站到储物箱旁边点「打开储物柜」，把暂时用不上的材料存进去。储物箱里的材料，升级、建造时会自动拿来用。', 'Stand by the box and tap Open Storage, then store what you don\'t need right now. Upgrades and building use what is in storage automatically.') },
-    { k: 'boss', n: 1, tier: 1, d: T2('击败「荒废郊区」的首领', 'Defeat the Ruined Suburbs boss'), say: T2('最后一课：郊区有个大家伙，地图上的骷髅标记就是它。它出大招前，地上会先出现红色的圈或路线，红色填满就是打下来的时候——跑出去，或者在填满那一下翻滚，打出完美闪避。打倒它，首领会掉好东西，有时还会掉武器突破用的印记。', 'Last lesson: there is a big one in the suburbs, the skull on the map. Before its big moves the ground shows a red circle or lane; when the red fills up, the hit lands — get out, or roll right then for a Perfect Dodge. Bosses drop good loot, sometimes the seal you need for a weapon breakthrough.') }];
+    { k: 'boss', n: 1, tier: 1, d: T2('击败「荒废郊区」的首领', 'Defeat the Ruined Suburbs boss'), say: T2('最后一课：灰港有个大家伙，跟着地上的金色箭头就能找到它。它出大招前，地上会先出现红圈，红色填满就打下来——跑出去，或者翻滚躲开。', 'Last lesson: there is a big one in the suburbs, the skull on the map. Before its big moves the ground shows a red circle or lane; when the red fills up, the hit lands — get out, or roll right then for a Perfect Dodge. Bosses drop good loot, sometimes the seal you need for a weapon breakthrough.') }];
   C1.rw = { coin: 400, estone: 5, gem: 40, gear: 2 };
   // every step has its own reward, and every one gives XP (more for the harder ones)
   const PR = [{ xp: 20, coin: 20 }, { xp: 20, wood: 5 }, { xp: 25, vine: 3 }, { xp: 25, coin: 30 }, { xp: 30, med: 1 }, { xp: 35, wood: 15 }, { xp: 40, ammo: 30 }];
@@ -19658,7 +19667,7 @@ const COMM = [
     steps: [{ k: 'fish', n: 1, d: T2('钓上 1 条鱼', 'Catch 1 fish') }], rw: { coin: 200, estone: 2 } },
   { lv: 12, t: T2('医院里的信号', 'A Signal from the Hospital'), say: T2('我截到一段从「圣心医院」发出来的求救信号，二十年前的录音还在循环播放……去码头点「坐船出海」→ 副本，看看那里发生了什么。出发前先把背包腾一腾。', 'I picked up a distress signal from Sacred Heart Hospital, a recording still looping after twenty years... At the pier, Set sail → Dungeons, and find out what happened there. Empty your backpack first.'),
     steps: [{ k: 'dun', dn: 1, n: 1, d: T2('通关副本「圣心医院」', 'Clear the Sacred Heart Hospital dungeon') }], rw: { coin: 800, gem: 30, estone: 4 } },
-  { lv: 15, t: T2('不是一个人', 'Not Alone'), say: T2('外面还有别的幸存者。点左上角的头像圈 → 联机，可以和朋友组队一起打。', 'There are other survivors out there. Tap your portrait ring → Online to team up with friends.'),
+  { lv: 15, hide: !ONLINE_ON, t: T2('不是一个人', 'Not Alone'), say: T2('外面还有别的幸存者。点左上角的头像圈 → 联机，可以和朋友组队一起打。', 'There are other survivors out there. Tap your portrait ring → Online to team up with friends.'),
     steps: [{ k: 'party', n: 1, d: T2('打开「联机」看看', 'Open Online') }], rw: { coin: 200, gem: 10 } },
   { lv: 22, t: T2('雪原下的车站', 'The Station under the Snow'), say: T2('医院的病历里提到一个地方：「永冬站」。那里埋着第二批实验的记录。去码头选副本「永冬站」。', 'The hospital records name another place: Everwinter Station, where the second round of experiments is buried. Pick the Everwinter Station dungeon at the pier.'),
     steps: [{ k: 'dun', dn: 2, n: 1, d: T2('通关副本「永冬站」', 'Clear the Everwinter Station dungeon') }], rw: { coin: 1500, gem: 40, estone: 6 } },
@@ -19668,7 +19677,7 @@ const COMM = [
     steps: [{ k: 'dun', dn: 4, n: 1, d: T2('通关副本「钻探井 #0」', 'Clear the Borehole #0 dungeon') }], rw: { coin: 3500, gem: 60, estone: 10 } }
 ];
 const commCur = () => COMM[ST2.comm.i], commStep = () => { const C = commCur(); return C && C.steps[ST2.comm.p | 0]; };
-const commOpen = () => { const C = commCur(); return C && S.level >= C.lv && !C.hide; };
+const commOpen = () => { const C = commCur(); return C && S.level >= C.lv && !C.hide && !newQuiet(); };
 ST2.comm.n = 0;   // progress of the current step
 function commAdvance() { const C = commCur(); try { const st = commStep(), x = stXp(st && st.k === 'dun' ? C.lv + 2 : C.lv, stPct(st)); addXp(x); feed(T2('委托奖励：经验 +', 'Commission: XP +') + x, '#9fe8a0'); } catch (e) { } ST2.comm.p = (ST2.comm.p | 0) + 1; ST2.comm.n = 0;
   if (ST2.comm.p >= C.steps.length) { const R = C.rw;
@@ -19681,7 +19690,7 @@ function commEvent(k, n) { if (!commOpen() || ST2.comm.seen !== ST2.comm.i) retu
 function commPoll() {
   while (commCur() && commCur().hide) ST2.comm.i++;
   if (!S.started || S.dead || !commOpen()) return; const C = commCur();
-  if (ST2.comm.seen !== ST2.comm.i) { if (S.dun) return; ST2.comm.seen = ST2.comm.i; storyTalk([['老陈', C.say]]); feed(T2('新委托：', 'New commission: ') + C.t, '#9fe8ff'); try { if (C.gift) C.gift(); } catch (e) { } saveGame(); stTrk(); return; }
+  if (ST2.comm.seen !== ST2.comm.i) { if (S.dun || !newSlot()) return; ST2.comm.seen = ST2.comm.i; storyTalk([['老陈', C.say]]); feed(T2('新委托：', 'New commission: ') + C.t, '#9fe8ff'); try { if (C.gift) C.gift(); } catch (e) { } saveGame(); stTrk(); return; }
   const st = commStep(); if (!st) return; const r = st2Poll(st); if (!r) return;
   if (r[0] >= r[1]) commAdvance(); else if (ST2.comm.n !== r[0]) { ST2.comm.n = r[0]; stTrk(); }
 }
@@ -19698,7 +19707,7 @@ stTrk = (o => function () {
         (st2CommLine() || '<span class="stcomm">▸ ' + T2('现在：在「' + st2Region() + '」打丧尸、开箱子升级，做每日任务', 'Now: fight and open crates in the ' + st2Region() + ', do your daily tasks') + '</span>') +
         '<span class="stxp">' + T2('下一级还差 ', 'Next level: ') + left + ' XP</span>'; return; }
     if (st && st.k === 'lv') { const sp = e.querySelector('span'); if (sp) sp.innerHTML = '▸ ' + st.d + ' <em>' + T2('还差 ', '') + Math.max(0, xpNeed(S.level) - S.xp) + ' XP</em>'; }
-    if (st) e.insertAdjacentHTML('beforeend', '<span class="stxp strw">' + EI('gift') + ' ' + stStepRwTxt(stStepRw(S.story.c, S.story.s)) + (stSkinAt(S.story.c, S.story.s) ? ' · ' + stSkinName(stSkinAt(S.story.c, S.story.s)) : '') + '</span>');
+    if (st) e.insertAdjacentHTML('beforeend', '<span class="stxp strw">' + EI('gift') + ' ' + stStepRwTxt(stStepRw(S.story.c, S.story.s)) + '</span>');
     const cl = st2CommLine(); if (cl) e.insertAdjacentHTML('beforeend', cl);
   } catch (er) { }
 })(stTrk);
@@ -19781,18 +19790,16 @@ try { const st = document.createElement('style'); st.textContent =
   '.rchrow{display:flex;align-items:center;gap:8px;justify-content:space-between}.rchrow>span{flex:1}.rchrow small{display:block;font-size:10.5px;opacity:.7}.rchrow .sbtn{flex:none;padding:5px 12px}';
   document.head.appendChild(st); } catch (e) { }
 
-/* ---- skins as main-story rewards, spread over Lv.1-100 (owner 22 Dec): each is given by ONE step = the chapter's last 首领 step.
-   ch.2 (Lv.11) 雷鸣·武士刀 epic · ch.5 (Lv.41) outfit 星轨司辰 epic · ch.8 (Lv.71) 星轨·步枪 legendary · ch.10 (Lv.91) outfit 雷鸣武神 legendary.
-   The two outfits have NO model yet: a reward whose skin isn't in the game is skipped and hidden; players already past the step get it once when it arrives. ---- */
-const ST_SKIN = { 2: ['w', 'thunderblade', 'blade'], 5: ['o', 'astral'], 8: ['w', 'starorbit', 'rifle'], 10: ['o', 'thunder'] };
-function stSkinStep(c) { const L = STORY[c] ? STORY[c].steps : []; for (let i = L.length - 1; i >= 0; i--) if (L[i].k === 'boss') return i; return L.length - 1; }
-function stSkinAt(c, s) { const a = ST_SKIN[c]; return a && stSkinOk(a) && (s == null || s === stSkinStep(c)) ? a : null; }   // the skin of chapter c (of its step s)
+/* ---- skins as main-story chapter rewards: ch.2 雷鸣·武士刀 (epic), ch.4 outfit 星轨司辰 (epic), ch.5 outfit 雷鸣武神 (legendary), ch.7 星轨·步枪 (legendary).
+   A reward whose skin isn't in the game yet is simply skipped; players who already finished that chapter get it once when it arrives. ---- */
+const ST_SKIN = { 2: ['w', 'thunderblade', 'blade'], 4: ['o', 'astral'], 5: ['o', 'thunder'], 7: ['w', 'starorbit', 'rifle'] };
 ST2.sk = 0;   // bit per chapter already paid
 const stSkinOk = a => a[0] === 'w' ? !!(typeof WSKINS !== 'undefined' && WSKINS[a[1]]) : !!(typeof SKINS !== 'undefined' && SKINS[a[1]]);
 const stSkinName = a => a[0] === 'w' ? T2('武器外观「', 'weapon skin "') + wskName(a[1], a[2]) + T2('」', '"') : T2('外观「', 'outfit "') + SKINS[a[1]].n + T2('」', '"');
-function stSkinPay() { for (const c in ST_SKIN) { const a = ST_SKIN[c]; if ((S.story.c > +c || S.story.c === +c && S.story.s > stSkinStep(c)) && !(ST2.sk >> c & 1) && stSkinOk(a)) { ST2.sk |= 1 << c;
+function stSkinPay() { for (const c in ST_SKIN) { const a = ST_SKIN[c]; if (S.story.c > +c && !(ST2.sk >> c & 1) && stSkinOk(a)) { ST2.sk |= 1 << c;
   try { if (a[0] === 'w') { if (!S.wskOwn.includes(a[1] + ':' + a[2])) giveWSkin(a[1], a[2]); } else if (!S.skins.includes(a[1])) giveSkin(a[1]); } catch (e) { console.warn('story skin', e); } saveGame(); } } }
 stAdvance = (o => function () { o(); try { stSkinPay(); } catch (e) { } })(stAdvance);
+stRwTxt = (o => function (R) { let t = o(R); try { const i = STORY.findIndex(C => C.rw === R), a = ST_SKIN[i]; if (a && stSkinOk(a)) t += ' · ' + stSkinName(a); } catch (e) { } return t; })(stRwTxt);
 shopSave = (o => function () { const r = o(); try { if (r.st2) r.st2.sk = ST2.sk; } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o(d); ST2.sk = 0; try { const g = d && d.sh && d.sh.st2; if (g) ST2.sk = g.sk | 0; } catch (e) { } setTimeout(() => { try { if (S.started) stSkinPay(); } catch (e) { } }, 3000); })(shopLoad);
 /* ============ 剧情档案 + 跳过 (《留存优化方案》 part C; owner picked it 16 Nov) ============
@@ -33865,7 +33872,9 @@ const TUT = {
     say: [T2('跟了你这么久的家伙，也该好好看看了。', 'You\'ve carried that weapon a long way. Take a proper look at it.'),
       T2('雷达左边多了个「检视」（眼睛图标），站着不动点一下，会把武器拿出来转一圈。以后换了好看的皮肤，就拿出来显摆显摆。', 'There is an Inspect (eye) button left of the radar now. Stand still and tap it to show the weapon off — try it again when you get a nice skin.')] },
   pvp: { lv: 18, d: T2('在码头的出海菜单打开「竞技场」', 'Open the Arena in the pier\'s sailing menu'),
-    say: [T2('码头最近来了些不服气的幸存者，想跟人比划比划。', 'Some cocky survivors have been hanging around the pier, looking for a fight.'),
+    say: !ONLINE_ON ? [T2('一个人练枪，练不出反应。码头有个擂台，去试试。', 'Shooting alone won\'t sharpen your reflexes. There is a ring at the pier. Give it a try.'),
+      T2('码头「坐船出海」最上面有「竞技场」：用你自己的装备和人机 1 对 1，三局两胜。输了不掉东西，它会按你的水平调整。', 'At the pier, Set sail lists the Arena at the top: 1v1 against a bot with your own gear, best of three. Losing costs nothing, and the bot adjusts to your skill.')] :
+      [T2('码头最近来了些不服气的幸存者，想跟人比划比划。', 'Some cocky survivors have been hanging around the pier, looking for a fight.'),
       T2('码头「坐船出海」最上面有「竞技场」：用你自己的装备和别人 1 对 1，三局两胜。输了不掉东西，没人应战就跟人机练。', 'At the pier, Set sail lists the Arena at the top: 1v1 with your own gear, best of three. Losing costs nothing, and with nobody around you fight a bot.')] },
   abyss: { lv: 20, d: T2('走上「深渊号」下潜一次', 'Board the Abyss sub and dive once'),
     say: [T2('码头西边那艘潜水艇「深渊号」……开船的阿深说，下面没有底。', 'That submarine west of the pier — the Abyss. Ah Shen, who drives it, says there is no bottom down there.'),
@@ -33873,7 +33882,7 @@ const TUT = {
 };
 const tutS = () => { if (!S.tut) S.tut = { c: '', q: [], d: [] }; return S.tut; };
 function tutAdd(k) { if (!TUT[k]) return; const s = tutS(); if (s.c === k || s.q.includes(k) || s.d.includes(k)) return; s.q.push(k); tutNext(); }
-function tutNext() { const s = tutS(); if (s.c || !s.q.length) return; s.c = s.q.shift(); const T = TUT[s.c];
+function tutNext() { const s = tutS(); if (s.c || !s.q.length || !newSlot()) return; s.c = s.q.shift(); const T = TUT[s.c];
   try { storyTalk(T.say.map(l => ['老陈', l])); } catch (e) { } try { feed(T2('老陈的提示：', 'Old Chen: ') + T.d, '#9fe8ff'); } catch (e) { } try { stTrk(); } catch (e) { } }
 function tutDone(k) { const s = tutS(); if (s.c !== k) return; s.c = ''; s.d.push(k);
   const x = typeof stXp === 'function' ? stXp(S.level, .10) : 30, c = 50 + 10 * S.level;
@@ -33883,7 +33892,7 @@ function tutDone(k) { const s = tutS(); if (s.c !== k) return; s.c = ''; s.d.pus
 openPanel = (o => function (id) { const r = o.apply(this, arguments); try { if (id === 'hub') tutDone('hub'); else if (id === 'mall') tutDone('mall'); } catch (e) { } return r; })(openPanel);
 insStart = (o => function () { const r = o.apply(this, arguments); try { if (WINSP.on) tutDone('insp'); } catch (e) { } return r; })(insStart);
 openPvpPage = (o => function () { const r = o.apply(this, arguments); try { if ($('pvpM')) tutDone('pvp'); } catch (e) { } return r; })(openPvpPage);
-petsTick = (o => function (dt) { o(dt); try { const s = S.tut; if (s && s.c === 'abyss' && typeof ABY !== 'undefined' && ABY.on && ABY.floor >= 1) tutDone('abyss'); } catch (e) { } })(petsTick);
+petsTick = (o => function (dt) { o(dt); try { const s = S.tut; if (s && !s.c && s.q.length && S.started && !S.dead && !S.dun && !STQ.length) tutNext(); if (s && s.c === 'abyss' && typeof ABY !== 'undefined' && ABY.on && ABY.floor >= 1) tutDone('abyss'); } catch (e) { } })(petsTick);
 // the tracker line (kept after the story tracker repaints itself)
 function tutLine() { const e = $('tuTrk'); if (!e) return; const s = S.tut, T = s && s.c && TUT[s.c]; e.className = T && T.go ? 'tugo' : '';
   e.innerHTML = T ? '<span>✦ ' + T2('老陈：', 'Old Chen: ') + T.d + (T.go ? ' <b>›</b>' : '') + '</span>' : ''; }
@@ -34690,7 +34699,7 @@ try { const st = document.createElement('style'); st.textContent =
   document.head.appendChild(st); } catch (e) { }
 /* ---- knock-on: item notes say they can be crafted, 老陈 mentions it once, the price rule is checked ---- */
 try { for (const R of CRF) { const I = ITEMS[R.o]; if (I && typeof I.src === 'string' && I.src.indexOf('工作台合成') < 0) I.src += ' · 海岛工作台合成（Lv.' + R.lv + '）'; } } catch (e) { }
-petsTick = (o => function (dt) { const r = o(dt); try { if (S.started && S.isl && S.level >= 5 && !S.crfTold && !S.paused && !S.dead) { S.crfTold = 1;
+petsTick = (o => function (dt) { const r = o(dt); try { if (S.started && S.isl && S.level >= 5 && !S.crfTold && !S.paused && !S.dead && newSlot()) { S.crfTold = 1;
       storyTalk([['老陈', '工作台我加了个「合成」：木头加藤条压成加固木料，石头加石块做水泥块……这些合成材料外面捡不到，往后武器升级、造炮塔都要用。放进去就行，过一阵回来领。']]); } } catch (e) { } return r; })(petsTick);
 shopSave = (o => function () { const r = o.apply(this, arguments); try { r.crfT = S.crfTold | 0; } catch (e) { } return r; })(shopSave);
 shopLoad = (o => function (d) { o.apply(this, arguments); try { S.crfTold = (d && d.sh && d.sh.crfT) | 0; } catch (e) { } })(shopLoad);
@@ -36471,6 +36480,193 @@ storySave = (o => function () { const a = o(); try { a[7] = 1; } catch (e) { } r
 storyLoad = (o => function (a) { o(a); try { const c = S.story.c, L = FMV_OLD[c];
     if (Array.isArray(a) && (a[4] | 0) >= 4 && (a[6] | 0) >= 1 && (a[7] | 0) < 1 && L) { let st = L[S.story.s | 0]; if (st && st.k === 'fmap' && st.t !== 1) st = L[(S.story.s | 0) + 1];
       const i = st ? STORY[c].steps.indexOf(st) : -1; if (i >= 0) S.story.s = i; } } catch (e) { } })(storyLoad);
+/* ============ 三种新玩法 (owner 22 Dec: 任务太重复，不要只有「杀几只、搜几个箱子」) ============
+   New objective kinds for story steps AND village quests, on the z_story5 engine (S5_K):
+     sneak  {place}  潜入: five sentries patrol the place with a sight cone on the ground; reach the glowing item unseen. Standing in a cone,
+                     running close or shooting fills the alert bar; full = every sentry comes for you (still finishable: just fight). Taking
+                     it unseen pays a bonus. A melee hit on a sentry who hasn't noticed you = 背刺, damage ×8, silent.
+     puzzle {place}  机关: four pads round a mast light up in order (3, then 4, then 5); step on them in the same order. Wrong = two zombies, again.
+     flee   {place}  逃跑: pick the thing up, a horde wakes, run through the gold beams to the last one before the time is out. Too slow = start again.
+   S6K_ST: the story steps of chapters 2-10 (placed by z_story7.js in the old search / crate / last kill positions). Village bounties use them too. */
+const S6K_ST = {
+  2: [{ k: 'sneak', n: 1, place: '林场小学', d: '避开放哨的丧尸，从林场小学拿出花名册', say: '林场的孩子都在那所小学念书，名单锁在里面。里头站着放哨的东西：别跑，别开枪，等它转过身再走。',
+      done: ['老陈', '花名册上有三个名字被人用绿笔圈了出来。旁边写着：夜里别应声。'] },
+    { k: 'puzzle', n: 1, place: '枯木林水坝', d: '修好枯木林水坝的警报灯', say: '水坝的警报灯坏了三年。踩对四块踏板的顺序，它就会亮。灯亮了，村里人才知道上游还守得住。',
+      done: ['老陈', '灯亮了。林子那头，有一扇窗也跟着亮了一下。'] },
+    { k: 'flee', n: 1, place: '林间老教堂', d: '带着老钟的钟舌，从林间老教堂逃出来', say: '教堂的钟一响，整片林子都会醒。把钟舌取下来，拿了就跑，别回头。',
+      done: ['老陈', '没有钟舌，它就再也喊不来那些东西了。'] }],
+  3: [{ k: 'sneak', n: 1, place: '沙漠军事基地', d: '避开哨兵，从沙漠军事基地拿出飞行记录', say: '那架飞机最后的降落记录还在基地里。哨兵没有睡，只是不记得自己在等谁。等它转过身再走。',
+      done: ['老陈', '最后一行写着：八点整，跑道灯全部熄灭。'] },
+    { k: 'puzzle', n: 1, place: '绿洲研究所', d: '重新启动绿洲研究所的水泵', say: '研究所底下的水泵还是好的。照着灯亮的顺序踩踏板，水就能送回驿站。',
+      done: ['老陈', '地底下传来一声闷响，水管开始发抖。驿站有水喝了。'] },
+    { k: 'flee', n: 1, place: '流沙废弃机场', d: '带着应急电台，从流沙废弃机场逃出来', say: '塔台里那部应急电台还能用，可是一搬动就会响。拿稳了，一口气跑出去。',
+      done: ['老陈', '电台里只剩沙沙声。可是只要有电，就有人能喊得出来。'] }],
+  4: [{ k: 'sneak', n: 1, place: '沼泽大监狱', d: '避开狱卒，从沼泽大监狱拿出探视登记簿', say: '探视登记簿上，写着谁来看过谁。狱卒还在走他们那条老路线，看准空当再过去。',
+      done: ['老陈', '最后一页，同一个访客来了十九次。每一次，要见的人都写着：不在。'] },
+    { k: 'puzzle', n: 1, place: '腐沼疗养院', d: '打开腐沼疗养院的通风阀', say: '孢子都闷在楼里。四块踏板对着四个风阀，顺序错了，风会往里灌。看清楚再踩。',
+      done: ['老陈', '风从走廊里吹了出来。三年了，那栋楼第一次换了口气。'] },
+    { k: 'flee', n: 1, place: '腐沼生化研究所', d: '带着菌种箱，从腐沼生化研究所逃出来', say: '那一箱菌种不能留在那里。一拿起来，楼里的东西全都会闻到。跑。',
+      done: ['老陈', '箱子里的东西安静下来了。梅婆说，她知道该怎么处理。'] }],
+  5: [{ k: 'sneak', n: 1, place: '冰雪体育馆', d: '避开放哨的丧尸，从冰雪体育馆拿出避难名单', say: '雪灾那一夜，全镇的人都躲进了体育馆。名单还在里面。冰面上脚步声传得远，慢慢走。',
+      done: ['老陈', '名单很长。有一半的名字后面，画着一个小小的勾：上车了。'] },
+    { k: 'puzzle', n: 1, place: '冰河发电厂', d: '恢复冰河发电厂的供暖线路', say: '发电厂的供暖线路断了。照着灯亮的顺序踩踏板，营地今晚就不用烧家具取暖。',
+      done: ['老陈', '管道里有了水声。远处的营地，一盏一盏亮了起来。'] },
+    { k: 'flee', n: 1, place: '寒霜岭寄宿学校', d: '带着取暖油，从寒霜岭寄宿学校逃出来', say: '学校地窖里还有两桶取暖油。桶一动就会响，拿了就往村里跑。',
+      done: ['老陈', '两桶油，够孩子们过完这个冬天了。'] }],
+  6: [{ k: 'sneak', n: 1, place: '铁锈城警察总局', d: '避开巡警，从铁锈城警察总局拿出失踪档案', say: '失踪档案锁在总局里。那些巡警还照着排班表在走，等他们转身再过去。',
+      done: ['老陈', '三个月里，一百二十份失踪报告。没有一份写着「已找到」。'] },
+    { k: 'puzzle', n: 1, place: '铁锈城中央车站', d: '重新点亮中央车站的信号灯', say: '车站的信号灯灭了，外面的人不敢进城。踩对踏板的顺序，把它点亮。',
+      done: ['老陈', '绿灯亮了。很远的地方，有人按了一声喇叭回应。'] },
+    { k: 'flee', n: 1, place: '铁锈城钢铁厂', d: '带着炉门钥匙，从铁锈城钢铁厂逃出来', say: '有人想把炉子重新点起来。把炉门钥匙拿走，他们就点不着。拿了就跑。',
+      done: ['老陈', '炉子冷了这么久，就让它继续冷着吧。'] }],
+  7: [{ k: 'sneak', n: 1, place: '赤岩港货运站', d: '避开放哨的丧尸，从赤岩港货运站拿出发货单', say: '凿下来的壁画碎片，都从这个货运站运走了。发货单还在里面。放哨的还醒着，别惊动它们。',
+      done: ['老陈', '收货的地方只写了两个字：塔下。'] },
+    { k: 'puzzle', n: 1, place: '赤岩水坝', d: '打开赤岩水坝的泄洪闸', say: '上游的水闷了三年，再不放，断崖村就危险了。看清楚灯的顺序，再踩踏板。',
+      done: ['老陈', '水从闸口冲了出去，干了三年的河床又有了声音。'] },
+    { k: 'flee', n: 1, place: '赤岩矿场', d: '带着炸药，从赤岩矿场逃出来', say: '矿场里还剩一箱炸药，不能让守火会的人拿去炸壁画窟。抱稳了，跑。',
+      done: ['老陈', '岩鹰把炸药埋进了没人知道的地方。他说，这样石头就能睡个好觉了。'] }],
+  8: [{ k: 'sneak', n: 1, place: '熔火重刑监狱', d: '避开狱卒，从熔火重刑监狱拿出工牌', say: '被抓去挖井的矿工，工牌都被收在监狱里。把它们拿出来，至少让家里人知道去处。',
+      done: ['老陈', '十七块工牌。卡琳一块一块地擦干净，按名字排好。'] },
+    { k: 'puzzle', n: 1, place: '熔火地热电站', d: '重启熔火地热电站的冷却泵', say: '冷却泵再不转，整座电站都会烧起来。踏板的顺序跟着灯走。',
+      done: ['老陈', '泵转起来了。地面的震动，慢慢小了下去。'] },
+    { k: 'flee', n: 1, place: '熔火冶炼厂', d: '带着图纸，从熔火冶炼厂逃出来', say: '冶炼厂里有一张井架的图纸，守火会一直在找。你先拿到，然后跑。',
+      done: ['老陈', '图纸被卷起来塞进了老西格的靴筒。他说，那里最安全，没人敢闻。'] }],
+  9: [{ k: 'sneak', n: 1, place: '暗影研究所', d: '避开看守，从暗影研究所拿出编号册', say: '每个孩子都有一个编号，编号册在研究所里。看守听不见你的呼吸，但听得见你跑。',
+      done: ['老陈', '册子上，编号旁边的空白处，有人用铅笔补上了真正的名字。'] },
+    { k: 'puzzle', n: 1, place: '暗影神殿', d: '让暗影神殿的石灯重新亮起来', say: '神殿的四盏石灯，要按次序点。看它先亮哪一盏，你就先踩哪一块。',
+      done: ['老陈', '四盏灯都亮了。雾退开了一点点，刚好够一个人走。'] },
+    { k: 'flee', n: 1, place: '暗影精神病院', d: '带着病历，从暗影精神病院逃出来', say: '那一叠病历里有孩子们的药。拿起来的时候，走廊里的灯会一盏一盏灭掉，别等，跑。',
+      done: ['老陈', '丹增喇嘛把病历一页一页摊开晾干。他说，字还在，人就还有路回来。'] }],
+  10: [{ k: 'sneak', n: 1, place: '余烬研究所', d: '避开看守，从余烬研究所拿出最后的实验记录', say: '最后的实验记录还在研究所里。看守比外面的都警醒，慢一点。',
+      done: ['老陈', '记录的最后一行没有写完，笔划了很长的一道，一直划出了纸边。'] },
+    { k: 'puzzle', n: 1, place: '余烬终点站', d: '接通余烬终点站的广播', say: '终点站的广播还能用。踩对顺序，堡垒那边就能听见。',
+      done: ['老陈', '喇叭里响了一声。过了很久，堡垒那边回了四个字：我们还在。'] },
+    { k: 'flee', n: 1, place: '余烬最后堡垒', d: '把弹药箱从堡垒的旧弹药库抢出来', say: '旧弹药库外面全是那些东西，可是堡垒今晚就要用。抱上箱子，跑。',
+      done: ['老陈', '秦岳接过箱子，没说话，把自己的水壶塞给了你。'] }]
+};
+S5_K.sneak = S5_K.puzzle = S5_K.flee = 1;
+const S6 = { key: '', k: '', L: null, o: null, g: null, m: 0, t: 0 };
+const s6Y = (x, z) => typeof hillH === 'function' ? hillH(x, z) : 0;
+const s6On = () => { if (S.isl || S.dun || S.dead) return null; const A = s5Objs().find(a => a.o.k === 'sneak' || a.o.k === 'puzzle' || a.o.k === 'flee'); if (!A) return null; const L = s5L(A.o.place); return L ? { A, L } : null; };
+s5Txt = (o => function (n) { return n.k === 'sneak' ? T2('潜入「' + n.place + '」，不被发现地拿到东西', 'Sneak into ' + n.place + ' and take the item') : n.k === 'puzzle' ? T2('在「' + n.place + '」按灯亮的顺序踩踏板', 'Step on the pads at ' + n.place + ' in the order they light up') : n.k === 'flee' ? T2('从「' + n.place + '」带着东西逃出来', 'Grab it at ' + n.place + ' and run') : o(n); })(s5Txt);
+s5Target = (o => function (n) { const T = o(n); try { if (T && S6.o === n && S6.at) return { x: S6.at[0], z: S6.at[1], n: S6.an || T.n }; } catch (e) { } return T; })(s5Target);
+
+/* ---- open ground ---- */
+function s6Clear(x, z, r) { if (waterAt(x, z) > .15) return false; for (const b of queryObstacles(x, z, r + 1)) { if (b.pass) continue; if (b.r != null ? Math.hypot(b.x - x, b.z - z) < b.r + r : Math.abs(b.x - x) < (b.hw || 0) + r && Math.abs(b.z - z) < (b.hd || 0) + r) return false; }
+  return Math.max(Math.abs(s6Y(x + r, z) - s6Y(x, z)), Math.abs(s6Y(x, z + r) - s6Y(x, z)), Math.abs(s6Y(x - r, z) - s6Y(x, z)), Math.abs(s6Y(x, z - r) - s6Y(x, z))) < r * .45 + .1; }
+function s6Open(L, a, b, r, dir) { for (let i = 0; i < 260; i++) { const an = dir == null ? Math.random() * 6.283 : dir + (Math.random() - .5) * Math.min(6.28, .6 + i * .03), d = a + Math.random() * (b - a), x = L.x + Math.sin(an) * d, z = L.z + Math.cos(an) * d; if (s6Clear(x, z, r)) return [x, z]; } return null; }
+const s6See = (x0, z0, x1, z1) => { const dx = x1 - x0, dz = z1 - z0, d = Math.hypot(dx, dz) || 1; return rayLen(x0, z0, dx / d, dz / d, d) >= d - .4; };
+
+/* ---- the bar over your head (alert / time / round) ---- */
+function s6Hud(txt, k, col) { let e = $('s6Hud'); if (!txt) { if (e) e.style.display = 'none'; return; }
+  if (!e) { if (!document.body || !document.body.appendChild) return; e = document.createElement('div'); e.id = 's6Hud'; e.innerHTML = '<span></span><i><u></u></i>'; document.body.appendChild(e); }
+  const v = new THREE.Vector3(player.pos.x, pm.g.position.y + 3.3, player.pos.z).project(camera); e.style.display = 'block'; e.style.left = Math.round((v.x * .5 + .5) * innerWidth) + 'px'; e.style.top = Math.round((-v.y * .5 + .5) * innerHeight) + 'px';
+  const s = e.firstChild, u = e.querySelector('u'); if (s.textContent !== txt) s.textContent = txt; u.style.width = Math.round(clamp(k, 0, 1) * 100) + '%'; u.style.background = col; }
+try { document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '#s6Hud{position:fixed;z-index:6;transform:translate(-50%,-100%);pointer-events:none;text-align:center;font-size:12px;font-weight:700;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap}#s6Hud i{display:block;width:76px;height:5px;margin:2px auto 0;border-radius:3px;background:rgba(0,0,0,.55);overflow:hidden}#s6Hud u{display:block;height:100%}' })); } catch (e) { }
+
+/* ---- the thing to pick up ---- */
+function s6Item(x, z) { const g = new THREE.Group(), b = new THREE.Mesh(new THREE.BoxGeometry(.62, .34, .42), new THREE.MeshLambertMaterial({ color: 0x7a5a34 })), l = new THREE.Mesh(new THREE.BoxGeometry(.66, .08, .46), new THREE.MeshLambertMaterial({ color: 0xc9a24a })), h = new THREE.Mesh(new THREE.BoxGeometry(.2, .06, .06), new THREE.MeshLambertMaterial({ color: 0x3a3028 }));
+  b.position.y = .55; l.position.y = .74; h.position.y = .82; g.add(b, l, h);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,235,160,1)', 'rgba(255,190,60,0)'), transparent: true, depthWrite: false, opacity: .7 })); s.scale.set(1.9, 1.9, 1); s.position.y = .65; g.add(s); g.position.set(x, s6Y(x, z), z); return g; }
+function s6Add(m) { if (!S6.g) { S6.g = new THREE.Group(); scene.add(S6.g); } S6.g.add(m); return m; }
+function s6Drop() { if (S6.g) { scene.remove(S6.g); try { memFree(S6.g); } catch (e) { } } S6.g = null; s6Hud('');
+  for (const z of S6.zs || []) if (z && !z.dead && z.s6g) { z.s6g = 0; try { scene.remove(z.g); z.removed = true; const i = zombies.indexOf(z); if (i >= 0) zombies.splice(i, 1); } catch (e) { } }
+  S6.key = ''; S6.k = ''; S6.o = null; S6.at = null; S6.an = ''; S6.zs = []; S6.ready = false; }
+function s6Done(A, bonus) { const o = A.o; if (bonus) { const t = (S6.L && S6.L.t) || lvTier(), c = 60 + 40 * t; gain('coin', c); feed(T2('没有被发现！额外奖励 ', 'Unseen! Bonus ') + c + T2(' 余烬币', ' coins'), '#9fe8a0'); }
+  try { sfxTone(660, 990, .18, .07, 'triangle'); sfxTone(990, 1320, .25, .06, 'triangle', { delay: .12 }); } catch (e) { }
+  s6Drop(); if (o.done) storyTalk([o.done]); s5Prog(A, 1); }
+
+/* ---- 潜入 ---- */
+const SNK = { r: 9, half: .55, n: 5 };
+function s6SneakStart(L) { const R = LMB.get(L.id); if (!R) return false; const pts = [];
+  for (let i = 0; i < 400 && pts.length < 16; i++) { const a = Math.random() * 6.283, d = Math.sqrt(Math.random()) * L.R * .82, x = L.x + Math.sin(a) * d, z = L.z + Math.cos(a) * d; if (s6Clear(x, z, .8) && pts.every(p => Math.hypot(p[0] - x, p[1] - z) > 6)) pts.push([x, z]); }
+  if (pts.length < 4) return false;
+  /* the item: one of the place's own reachable spots, away from its boss and from you */
+  const bw = R.bossAt ? lmWorld(L, R.bossAt[0], R.bossAt[1]) : null, sp = (R.spots || []).map(s => lmWorld(L, s[0], s[1])).filter(p => !bw || Math.hypot(p[0] - bw[0], p[1] - bw[1]) > 12).concat(pts);
+  let best = sp[0], bd = -1; for (const p of sp.slice(0, Math.max(3, (R.spots || []).length))) { const d = Math.hypot(p[0] - player.pos.x, p[1] - player.pos.z); if (d > bd) { bd = d; best = p; } }
+  S6.item = s6Add(s6Item(best[0], best[1])); S6.at = best; S6.an = T2('要拿的东西', 'The item'); S6.zs = []; S6.m = 0; S6.alarm = false;
+  const t = L.t || tierAt(L.x, L.z), geo = new THREE.CircleGeometry(SNK.r, 18, Math.PI / 2 - SNK.half, SNK.half * 2); geo.rotateX(-Math.PI / 2); geo.rotateY(Math.PI);
+  for (let i = 0; i < SNK.n; i++) { let a = null, b = null; for (let k = 0; k < 60 && !b; k++) { const p = pick(pts), q = pick(pts), d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d > 6 && d < 34 && s6See(p[0], p[1], q[0], q[1]) && Math.hypot(p[0] - player.pos.x, p[1] - player.pos.z) > 12) { a = p; b = q; } }
+    if (!a) { a = pick(pts); b = a; } let z = null; try { z = spawnZombie('walker', a[0], a[1]); } catch (e) { } if (!z) continue;
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: .36, depthWrite: false, side: THREE.DoubleSide })); m.renderOrder = 2; s6Add(m);
+    z.s6g = 1; z.chasing = false; z.s6p = [a, b]; z.s6i = 1; z.s6w = Math.random() * 2; z.s6c = m; S6.zs.push(z); }
+  banner(T2('潜入', 'Sneak in'), T2('别走进地上的黄色视野 · 别跑、别开枪', 'Stay out of the yellow cones · no running, no shots'), 2.4); return true; }
+function s6Alarm() { if (S6.alarm) return; S6.alarm = true; for (const z of S6.zs) { if (z.dead) continue; z.s6g = 0; z.chasing = true; z.aggro = 60; z.lost = -8; if (z.s6c) z.s6c.visible = false; }
+  banner(T2('被发现了！', 'Spotted!'), T2('打退它们，或者抢了就走', 'Fight them off, or grab it and go'), 2); try { sfxTone(880, 440, .35, .1, 'square'); } catch (e) { } }
+/* a sentry walks its line; the usual zombie brain only takes over once the alarm is up */
+updateZombie = (o => function (z, dt) { if (!z.s6g || z.dead || z.stg > 0) return o.apply(this, arguments);
+  const T = z.s6p[z.s6i], dx = T[0] - z.pos.x, dz = T[1] - z.pos.z, d = Math.hypot(dx, dz); let want = z.face || 0, mv = 0;
+  if (z.s6w > 0) { z.s6w -= dt; want = (z.s6f || 0) + Math.sin(z.s6w * 1.3) * .9; if (z.s6w <= 0) z.s6i ^= 1; }
+  else if (d < .5) { z.s6w = 2 + Math.random() * 1.8; z.s6f = z.face || 0; }
+  else { want = Math.atan2(dx, dz); mv = 1.35; z.pos.x += dx / d * mv * dt; z.pos.z += dz / d * mv * dt; }
+  let df = want - (z.face || 0); df = Math.atan2(Math.sin(df), Math.cos(df)); z.face = (z.face || 0) + clamp(df, -2.6 * dt, 2.6 * dt); z.g.rotation.y = z.face;
+  z.s6a = (z.s6a || 0) + dt * mv * 3; const sw = Math.sin(z.s6a) * .5 * (mv ? 1 : 0); if (z.h && z.h.legL) { z.h.legL.rotation.x = sw; z.h.legR.rotation.x = -sw; z.h.armL.rotation.x = -.15 - sw * .5; z.h.armR.rotation.x = -.15 + sw * .5; }
+  z.g.position.set(z.pos.x, s6Y(z.pos.x, z.pos.z), z.pos.z); if (z.s6c) { z.s6c.position.set(z.pos.x, s6Y(z.pos.x, z.pos.z) + .13, z.pos.z); z.s6c.rotation.y = z.face; } })(updateZombie);
+/* unseen + melee = a silent, heavy hit; a gunshot wakes everyone */
+hurtZombie = (o => function (z, dmg) { if (z && z.s6g && !z.dead) { if (isMelee()) { const a = [...arguments]; a[1] = dmg * 8; z.s6g = 1; const r = o.apply(this, a); if (!z.dead) s6Alarm(); else { if (z.s6c) z.s6c.visible = false; feed(T2('背刺！没有惊动别的哨兵', 'Backstab! Nobody heard'), '#9fe8a0'); } return r; } s6Alarm(); } return o.apply(this, arguments); })(hurtZombie);
+function s6SneakTick(A, L, dt) { let see = 0;
+  if (!S6.alarm) { for (const z of S6.zs) { if (z.dead) { if (z.s6c) z.s6c.visible = false; continue; } z.chasing = false; const dx = player.pos.x - z.pos.x, dz = player.pos.z - z.pos.z, d = Math.hypot(dx, dz); let c = 0;
+      if (d < SNK.r) { let a = Math.atan2(dx, dz) - z.face; a = Math.atan2(Math.sin(a), Math.cos(a)); if (Math.abs(a) < SNK.half && s6See(z.pos.x, z.pos.z, player.pos.x, player.pos.z)) c = 1.6 - d / SNK.r; else if (S.sprint && jswMv() && d < 6) c = .7; }
+      if (z.s6c) z.s6c.material.color.setHex(c ? 0xff5a3a : 0xffd24a); see = Math.max(see, c); }
+    S6.m = clamp(S6.m + (see ? see * 1.15 * dt : -.35 * dt), 0, 1); if (S6.m >= 1) s6Alarm(); }
+  if (Math.hypot(player.pos.x - L.x, player.pos.z - L.z) < L.R + 25 && (S6.alarm || S6.m > .02)) s6Hud(S6.alarm ? T2('被发现', 'Spotted') : T2('警觉', 'Alert'), S6.alarm ? 1 : S6.m, S6.m > .6 || S6.alarm ? '#ff5a3a' : '#ffd24a'); else s6Hud('');
+  if (S6.item) S6.item.rotation.y += dt * .8;
+  if (!(typeof skhAir === 'function' && skhAir()) && Math.hypot(player.pos.x - S6.at[0], player.pos.z - S6.at[1]) < 1.7) s6Done(A, !S6.alarm); }
+/* the place keeps quiet while you sneak: no ambush wave, no boss waking up */
+hbTick = (o => function () { try { if (S6.k === 'sneak' && S6.L) { const R = LMB.get(S6.L.id); if (R) { R.zT = Math.max(R.zT || 0, Date.now() + 20000); const b = R.bossAt; R.bossAt = null; try { return o.apply(this, arguments); } finally { R.bossAt = b; } } } } catch (e) { } return o.apply(this, arguments); })(hbTick);
+
+/* ---- 机关 ---- */
+const PZL = { col: [0xff5a4a, 0xffd24a, 0x4aa8ff, 0x5fe08a], f: [392, 494, 587, 784], seg: [3, 4, 6, 32], len: [3, 4, 5] };
+function s6PuzzleStart(L) { const p = s6Open(L, L.R * .5, L.R + 24, 5.2, Math.atan2(player.pos.x - L.x, player.pos.z - L.z)) || s6Open(L, 4, L.R + 40, 4.4); if (!p) return false; S6.at = p; S6.an = T2('机关', 'The pads'); const y = s6Y(p[0], p[1]);
+  const st = new THREE.MeshLambertMaterial({ color: 0x5a5650 }), po = new THREE.Mesh(new THREE.CylinderGeometry(.14, .2, 4.2, 8), st), ba = new THREE.Mesh(new THREE.CylinderGeometry(.55, .7, .4, 8), st); S6.lamp = new THREE.Mesh(new THREE.SphereGeometry(.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x2a2620 }));
+  po.position.set(p[0], y + 2.1, p[1]); ba.position.set(p[0], y + .2, p[1]); S6.lamp.position.set(p[0], y + 4.35, p[1]); s6Add(po); s6Add(ba); s6Add(S6.lamp);
+  S6.pads = PZL.col.map((c, i) => { const a = i * Math.PI / 2 + Math.PI / 4, x = p[0] + Math.sin(a) * 3.2, z = p[1] + Math.cos(a) * 3.2, yy = s6Y(x, z), rim = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, .12, 20), new THREE.MeshLambertMaterial({ color: 0x3a3834 })), m = new THREE.Mesh(new THREE.CylinderGeometry(.86, .86, .08, PZL.seg[i]), new THREE.MeshBasicMaterial({ color: c })); rim.position.set(x, yy + .06, z); m.position.set(x, yy + .14, z); s6Add(rim); s6Add(m); m.material.color.multiplyScalar(.35); return { x, z, m, c, on: 0 }; });
+  S6.rd = 0; S6.st = 'idle'; S6.seq = []; S6.t = 0; S6.i = 0; S6.last = -1; return true; }
+function s6Lit(i, T) { const p = S6.pads[i]; if (!p) return; p.on = T || .42; S6.lamp.material.color.setHex(p.c); try { sfxTone(PZL.f[i], PZL.f[i], .32, .09, 'triangle'); } catch (e) { } }
+function s6Show() { const n = PZL.len[S6.rd]; S6.seq = []; for (let i = 0; i < n; i++) { let v; do v = Math.floor(Math.random() * 4); while (v === S6.seq[i - 1]); S6.seq.push(v); } S6.st = 'show'; S6.i = 0; S6.t = .9; }
+function s6PuzzleTick(A, L, dt) { const d = Math.hypot(player.pos.x - S6.at[0], player.pos.z - S6.at[1]);
+  for (const p of S6.pads) { if (p.on > 0) { p.on -= dt; if (p.on <= 0) S6.lamp.material.color.setHex(0x2a2620); } p.m.material.color.setHex(p.c); if (!(p.on > 0)) p.m.material.color.multiplyScalar(.35); }
+  if (d > 14) { if (S6.st !== 'idle') { S6.st = 'idle'; S6.last = -1; } s6Hud(''); return; }
+  if (S6.st === 'idle') { if (d < 8) { s6Show(); if (!S6.rd) banner(T2('机关', 'The pads'), T2('看灯亮的顺序，再照着踩踏板', 'Watch the order, then step on the pads'), 2.4); } return; }
+  if (S6.st === 'show') { s6Hud(T2('看清楚顺序', 'Watch'), S6.i / S6.seq.length, '#ffd24a'); S6.t -= dt; if (S6.t <= 0) { if (S6.i >= S6.seq.length) { S6.st = 'step'; S6.i = 0; S6.last = -1; for (let i = 0; i < 4; i++) if (Math.hypot(player.pos.x - S6.pads[i].x, player.pos.z - S6.pads[i].z) < 1.1) S6.last = i; } else { s6Lit(S6.seq[S6.i++]); S6.t = .68; } } return; }
+  s6Hud(T2('照着踩 ', 'Your turn ') + S6.i + '/' + S6.seq.length, S6.i / S6.seq.length, '#5fe08a');
+  if (typeof skhAir === 'function' && skhAir()) return;
+  let at = -1; for (let i = 0; i < 4; i++) if (Math.hypot(player.pos.x - S6.pads[i].x, player.pos.z - S6.pads[i].z) < 1.0) at = i;
+  if (at === S6.last) return; S6.last = at; if (at < 0) return; s6Lit(at, .35);
+  if (at === S6.seq[S6.i]) { S6.i++; if (S6.i >= S6.seq.length) { S6.rd++; if (S6.rd >= PZL.len.length) { s6Done(A, false); return; } feed(T2('对了！还有 ', 'Right! ') + (PZL.len.length - S6.rd) + T2(' 轮', ' to go'), '#9fe8a0'); s6Show(); S6.t = 1.4; } }
+  else { try { sfxTone(180, 120, .4, .1, 'square'); } catch (e) { } feed(T2('顺序错了，再看一次', 'Wrong order, watch again'), '#ff9b8a'); for (let k = 0; k < 2; k++) { const a = Math.random() * 6.283; try { const z = spawnZombie('walker', S6.at[0] + Math.sin(a) * 15, S6.at[1] + Math.cos(a) * 15); if (z) { z.chasing = true; z.aggro = 40; } } catch (e) { } } s6Show(); S6.t = 1.6; } }
+
+/* ---- 逃跑 ---- */
+function s6FleeStart(L) { const p = s6Open(L, 2, L.R * .9, 1.2) || s6Open(L, L.R, L.R + 12, 1.2); if (!p) return false; const T = s5To(S6.o), dir = T ? Math.atan2(T.x - L.x, T.z - L.z) : 0, C = [];
+  for (let i = 0; i < 4; i++) { const q = s6Open(L, L.R + 10 + i * 42, L.R + 22 + i * 42, 2, dir); if (q) C.push(q); } if (C.length < 3) return false;
+  S6.home = p; S6.cp = C; S6.run = false; S6.zs = []; S6.at = p; S6.an = T2('要带走的东西', 'Take this'); S6.item = s6Add(s6Item(p[0], p[1])); return true; }
+function s6Horde(n) { const t = (S6.L && S6.L.t) || 1, rz = typeof RZ !== 'undefined' && RZ[t] && ZT[RZ[t]] ? RZ[t] : 'runner', a0 = Math.atan2(player.pos.x - S6.at[0], player.pos.z - S6.at[1]); S6.zs = S6.zs.filter(z => !z.dead && zombies.indexOf(z) >= 0);
+  for (let k = 0; k < n && S6.zs.length < 12; k++) { const a = a0 + (Math.random() - .5) * 1.8, r = 15 + Math.random() * 5; try { const z = spawnZombie(['walker', 'runner', rz][k % 3], player.pos.x + Math.sin(a) * r, player.pos.z + Math.cos(a) * r); if (z) { z.chasing = true; z.aggro = 70; S6.zs.push(z); } } catch (e) { } } }
+function s6FleeBack(msg) { S6.run = false; S6.at = S6.home; S6.an = T2('要带走的东西', 'Take this'); if (S6.item) S6.item.visible = true; s6Hud(''); banner(msg, T2('回去再拿一次', 'Go back and grab it again'), 2.2); }
+function s6FleeTick(A, L, dt) { if (S6.item) S6.item.rotation.y += dt * .8; const d = Math.hypot(player.pos.x - S6.at[0], player.pos.z - S6.at[1]);
+  if (!S6.run) { if (d < 1.7 && !(typeof skhAir === 'function' && skhAir())) { S6.run = true; S6.item.visible = false; S6.i = 0; let D = 0, x = player.pos.x, z = player.pos.z; for (const c of S6.cp) { D += Math.hypot(c[0] - x, c[1] - z); x = c[0]; z = c[1]; } S6.T = S6.left = Math.round(D / 6.4 + 6); S6.at = S6.cp[0]; S6.an = T2('往这里跑', 'Run here'); QM.t = 0; s6Horde(5);
+      banner(T2('快跑！', 'Run!'), T2('跟着金色光柱 · ' + S6.left + ' 秒内跑出去', 'Follow the gold beams · ' + S6.left + ' seconds'), 2.4); try { sfxTone(660, 330, .5, .1, 'sawtooth'); } catch (e) { } } return; }
+  S6.left -= dt; s6Hud(Math.ceil(S6.left) + T2(' 秒 · ', 's · ') + S6.i + '/' + S6.cp.length, S6.left / S6.T, S6.left < 8 ? '#ff5a3a' : '#ffd24a');
+  if (S6.left <= 0) { s6FleeBack(T2('太慢了，被围住了', 'Too slow')); return; }
+  if (d < 6) { S6.i++; if (S6.i >= S6.cp.length) { s6Done(A, false); return; } S6.at = S6.cp[S6.i]; QM.t = 0; s6Horde(3); try { sfxTone(784, 1046, .15, .07, 'triangle'); } catch (e) { } } }
+
+/* ---- frame ---- */
+petsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { if (S.started) { const X = s6On(); if (!X) { if (S6.key) s6Drop(); } else { const { A, L } = X, d = Math.hypot(player.pos.x - L.x, player.pos.z - L.z);
+        if (S6.key && S6.key !== A.key) s6Drop();
+        if (A.story && S.story.p > 0) S.story.p = 0;                       /* a save that was counting the old search / crate / kill step */
+        if (!S6.key) { if (d < L.R + 60 && LMB.get(L.id) && (S6.try = (S6.try || 0) - dt) <= 0) { S6.try = 2; S6.L = L; S6.o = A.o; S6.zs = []; if ((A.o.k === 'sneak' ? s6SneakStart : A.o.k === 'puzzle' ? s6PuzzleStart : s6FleeStart)(L)) { S6.key = A.key; S6.k = A.o.k; S6.bad = 0; } else { s6Drop(); if (++S6.bad > 5) { S6.bad = 0; feed(T2('这里被挡住了，这一步直接算完成', 'Blocked here: counted as done'), '#ffd27a'); s5Prog(A, 1); } } } }
+        else if (d > L.R + (S6.run ? 420 : 130)) s6Drop();
+        else (S6.k === 'sneak' ? s6SneakTick : S6.k === 'puzzle' ? s6PuzzleTick : s6FleeTick)(A, L, dt); } } } catch (e) { if (!S6.err) { S6.err = 1; console.warn('s6k', e); } }
+  return r; })(petsTick);
+
+/* ---- village bounties: about half of the first ones are one of these (from the day after they shipped, so a bounty in hand never changes) ---- */
+vqBounty = (o => function (id) { const b = o(id); if (!b) return b; try { const m = /^b:([^:]+):(\d+):(\d)$/.exec(id); if (!m || +m[2] <= 20809 || +m[3] !== 0) return b; const v = vil3ById(m[1]), h = hash2(+m[2] * 17 + 5, v.seed % 100000) >>> 4; if (h % 5 > 2) return b;
+    const P = P2_LIST.filter(L => L.t === v.t && s5L(L.name)); if (!P.length) return b; const L = P[(h >>> 5) % P.length], k = ['sneak', 'puzzle', 'flee'][(h >>> 9) % 3];
+    b.t = { sneak: T2('潜入悬赏', 'Stealth bounty'), puzzle: T2('机关悬赏', 'Signal bounty'), flee: T2('抢运悬赏', 'Runner bounty') }[k] + ' · ' + v.name; b.need = { k, n: 1, place: L.name }; b.rw = { coin: 70 * v.t + 60, xp: .08 }; } catch (e) { } return b; })(vqBounty);
+{ const p = { sneak: '<path d="M4 24s8-13 20-13 20 13 20 13-8 13-20 13S4 24 4 24z" stroke="currentColor" stroke-width="3" fill="none"/><circle cx="24" cy="24" r="6" fill="currentColor"/><path d="M8 42L40 6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>',
+  puzzle: '<circle cx="14" cy="14" r="7" fill="currentColor"/><rect x="28" y="7" width="13" height="13" fill="currentColor"/><path d="M14 28l8 13H6z" fill="currentColor"/><circle cx="34" cy="34" r="7" stroke="currentColor" stroke-width="3" fill="none"/>',
+  flee: '<circle cx="30" cy="8" r="5" fill="currentColor"/><path d="M12 20l9-5 8 4 4 8h7 M21 16l-3 13 9 5-2 10 M18 29l-4 8H6" stroke="currentColor" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' }; Object.assign(VB_IC, p); Object.assign(VB_TC, { sneak: '#4a5a8a', puzzle: '#8a6ab8', flee: '#c8662e' }); }
 /* ============ 主线再加长 + 击杀按等级计数 (owner 15 Dec: 每个地区的主线任务太少；要杀僵尸的要加等级，不然 40 级玩家回低级区打就能过) ============
    1. Every main-story kill step of chapters 2-10 only counts monsters of Lv >= stKillLv() = clamp(player level - 10, chapter lv - 6, chapter lv + 4)
       (monsters are Lv 10t-9..10t in land t, so a Lv40 player on chapter 2 needs Lv15+, i.e. the deeper half of 枯木林 or any later land).
@@ -36540,6 +36736,8 @@ const STEPS7 = {
       { k: 'arc', n: 1, land: c, d: '在' + L + '多走走，留意路上的小东西和异样的声响', say: '先别急着直奔首领的地盘。这一带不太对劲，路边的箱子、废屋里留下的东西，都可能是线索。' },
       { k: 'boss', n: 1, tier: c, d: '击败 1 个首领（' + S7_BN[c] + '）', say: '这里的首领在路上拦着：' + S7_BN[c] + '。解决其中一个，剩下的路就好走了。' },
       { k: 'kill', n: 30 + 6 * c, tier: c, d: '再清剿 ' + (30 + 6 * c) + ' 只丧尸，把这一带彻底清干净', say: '最后再清一遍，别让它们跟着你走。' }];
+    /* owner 22 Dec: 任务太重复 — the search, crate and last kill steps became 潜入 / 机关 / 逃跑 (same positions, so saves stay right; z_s6k.js) */
+    if (S6K_ST[c]) { fill[0] = S6K_ST[c][0]; fill[2] = S6K_ST[c][1]; fill[5] = S6K_ST[c][2]; }
     for (const f of fill) f._s7f = 1;
     const add = STEPS7[c].map(s => Object.assign({ _s7: 1 }, s)).concat(fill.filter(Boolean));
     S7_K[c] = STEPS7[c].length;
@@ -36644,10 +36842,12 @@ function znObjs(t) {
 const znPctOf = O => { let a = 0, b = 0; for (const o of O) { a += o.w * o.now / o.goal; b += o.w; } return b ? a / b : 0; };
 const znPc = {};
 function znPct(t) { if (znPc[t] != null) return znPc[t]; try { znPc[t] = znPctOf(znObjs(t)); } catch (e) { znPc[t] = 0; } return znPc[t]; }
+/* share of a level per weight point; the sheet of a land is worth ≈ 1.2 levels (灰港 ≈ 1.8: that is the long wait from chapter 1 to Lv.11) */
+const znXp = (t, w) => stXp(t === 1 ? 8 : 10 * t - 5, (t === 1 ? .06 : .04) * w);
 function znPay(t) {
   const Z = znFix(), D = Z.d[t] = Z.d[t] || {}; let changed = false;
   for (const o of znObjs(t)) { if (o.now < o.goal || D[o.id]) continue; D[o.id] = 1; changed = true;
-    if (o.id === 'main') continue; const coin = 40 * t * o.w, xp = stXp(10 * t - 5, .012 * o.w); try { gain('coin', coin); addXp(xp); } catch (e) { }
+    if (o.id === 'main') continue; const coin = 40 * t * o.w, xp = znXp(t, o.w); try { gain('coin', coin); addXp(xp); } catch (e) { }
     try { feed(T2('区域进度：', 'Region progress: ') + o.txt + ' ✓  +' + coin + T2(' 余烬币', ' coins'), '#ffd27a'); } catch (e) { } }
   const p = znPctOf(znObjs(t)); znPc[t] = p;
   if (p >= .999 && !Z.f[t]) { Z.f[t] = 1; changed = true; try { gain('coin', 300 * t); gain('estone', 2 + Math.floor(t / 3)); gain('zs' + t, 6); addXp(stXp(10 * t, .08)); banner(T2('「' + znLn(t) + '」全部完成', znLn(t) + ' complete'), T2('额外奖励：余烬币 ' + 300 * t + ' · 强化石 · 区域材料', 'Bonus reward paid'), 3.5); } catch (e) { } }
@@ -42463,7 +42663,7 @@ renderWeapon = (o => function () { o.apply(this, arguments);
 // 老陈 explains the first fragment once (new characters only — old saves own every weapon)
 S.wfrTold = 0;
 matAdd = (o => function (k, n) { const r = o.apply(this, arguments);
-  try { if (typeof k === 'string' && k.startsWith('wf_') && n > 0 && !S.wfrTold && S.started) { S.wfrTold = 1; const W = WEAP[k.slice(3)];
+  try { if (typeof k === 'string' && k.startsWith('wf_') && n > 0 && !S.wfrTold && S.started && !newQuiet()) { S.wfrTold = 1; const W = WEAP[k.slice(3)];
     storyTalk([['老陈', '你捡到的是' + W.n + '的图纸碎片。没有的武器都得自己做：首领、精英、物资箱、副本都会掉碎片，凑齐了回海岛工作台，在「合成」里做出来。']]); } } catch (e) { }
   return r; })(matAdd);
 shopSave = (o => function () { const r = o.apply(this, arguments); try { r.wfrT = S.wfrTold | 0; } catch (e) { } return r; })(shopSave);
@@ -46081,7 +46281,7 @@ function fu3Render() {
   $('shopCoin').textContent = S.coin;
   let h = '<div class="fu3"><div class="fu3hd"><span class="fu3face">' + fu3Svg(FU3.x) + '</span><div class="fu3ti"><b>福记杂货 <button class="fu3i" aria-label="说明">!</button></b><span class="fu3say">' + (FU3.say || '') + '</span></div>' +
     '<div class="fu3coin">' + fu3Ic('coin') + '<b>' + S.coin + '</b></div></div>' +
-    '<div class="fu3tabs">' + [['buy', '购买'], ['sell', '出售'], ['market', '玩家市集']].map(([t, n]) => '<button data-t="' + t + '" class="' + (FU3.tab === t ? 'on' : '') + '">' + n + '</button>').join('') + '</div>';
+    '<div class="fu3tabs">' + [['buy', '购买'], ['sell', '出售']].concat(ONLINE_ON ? [['market', '玩家市集']] : []).map(([t, n]) => '<button data-t="' + t + '" class="' + (FU3.tab === t ? 'on' : '') + '">' + n + '</button>').join('') + '</div>';
   if (FU3.tab === 'market') { h += '<div class="fu3mk"></div></div>'; box.innerHTML = h; renderMarket(box.querySelector('.fu3mk')); fu3Wire(box); return; }
   h += '<div class="fu3main"><div class="fu3body">';
   const tile = (key, ic, name, sub, cls, badge) => '<button class="fu3t ' + (cls || '') + (FU3.sel === key ? ' sel' : '') + '" data-s="' + key + '"><span class="fu3ic">' + ic + '</span>' + (badge ? '<i class="fu3bd">' + badge + '</i>' : '') + '<b>' + name + '</b><em>' + sub + '</em></button>';
@@ -46131,7 +46331,7 @@ function fu3Wire(box) {
   box.querySelectorAll('.fu3t').forEach(b => b.addEventListener('click', () => { FU3.sel = b.dataset.s; box.querySelectorAll('.fu3t').forEach(x => x.classList.toggle('sel', x === b)); fu3Detail(box); try { sfx.click && sfx.click(); } catch (e) { } }));
 }
 function fu3Start() {   /* a new visit (from the button, the E key or the old openShop path): greet + let his face change while the window is open */
-  FU3.open = true; FU3.tab = shopTab === 'sell' || shopTab === 'market' ? shopTab : 'buy'; FU3.sel = null; FU3.x = 'happy'; FU3.say = fu3Greet(); FU3.sayT = Date.now();
+  FU3.open = true; FU3.tab = shopTab === 'sell' || (ONLINE_ON && shopTab === 'market') ? shopTab : 'buy'; FU3.sel = null; FU3.x = 'happy'; FU3.say = fu3Greet(); FU3.sayT = Date.now();
   if (typeof setInterval !== 'function' || typeof clearInterval !== 'function') return;
   clearInterval(FU3.t); FU3.t = setInterval(() => {
     const sh = $('shop'); if (!sh || !sh.classList.contains('show') || shopCtx !== 'home') { clearInterval(FU3.t); FU3.open = false; return; }
@@ -47658,16 +47858,12 @@ function stbLand(C) { const t = C && C.tier; return t && typeof BIOMES !== 'unde
 function stbWho(s) { if (s.npc && typeof NPC_BY !== 'undefined' && NPC_BY[s.npc]) return NPC_BY[s.npc].n; return ''; }
 function stbWhere(s) { if (s.place) return s.place; if (s.k === 'reach' && s.tier && typeof BIOMES !== 'undefined' && BIOMES[s.tier - 1]) return BIOMES[s.tier - 1].n; return ''; }
 /* reward tiles (own dark style) */
-/* 主线送的皮肤：图标 + 名字，点一下看 3D 预览 */
-function stbSkin(a) { if (!a) return ''; const w = a[0] === 'w', K = (w ? WSKINS : SKINS)[a[1]], n = w ? wskName(a[1], a[2]) : K.n;
-  return '<button type="button" class="sb6t sb6sk" data-sk="' + a.join(',') + '" style="--rc:' + (typeof VB_RC !== 'undefined' ? VB_RC[K.r] : '#c9f') + '" aria-label="' + n + '"><i>' + icHtml(w ? 'wsk:' + a[1] + ':' + a[2] : 'skin:' + a[1]) + '</i><small>' + n + '</small></button>'; }
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.sb6sk'); if (!b) return; const a = b.dataset.sk.split(','); try { if (a[0] === 'w') wskPreview(a[1], a[2]); else skinPreview(a[1]); } catch (er) { console.warn('stbSkin', er); } });
-function stbTiles(R, sk) { const L = []; if (!R) return '';
+function stbTiles(R) { const L = []; if (!R) return '';
   if (R.xp) L.push(['xp', R.xp, 1, T2('经验', 'XP')]); if (R.coin) L.push(['coin', R.coin, 0, T2('余烬币', 'Coins')]);
   if (R.estone) L.push(['estone', R.estone, 2, T2('强化石', 'Enhance Stone')]); if (R.gem) L.push(['gem', R.gem, 3, T2('晶石', 'Gems')]);
   if (R.gear) L.push(['gear', 0, Math.min(5, R.gear), (typeof GQ !== 'undefined' && GQ[R.gear] ? GQ[R.gear].n : '') + T2('装备', ' gear')]);
   return '<div class="sb6tl">' + L.map(([k, n, r, nm]) => { const rc = typeof VB_RC !== 'undefined' ? VB_RC[r] : '#888'; let ic = ''; if (k === 'gear') ic = '<svg viewBox="0 0 48 48"><path d="M16 6l8 4 8-4 10 6-4 10-4-2v22H14V20l-4 2-4-10z" fill="' + rc + '" fill-opacity=".35" stroke="' + rc + '" stroke-width="2.6" stroke-linejoin="round"/><path d="M24 10v32" stroke="' + rc + '" stroke-width="2"/></svg>'; else try { ic = vbIcon(k); } catch (e) { }
-    return '<div class="sb6t" style="--rc:' + rc + '"><i>' + ic + '</i>' + (n ? '<b>' + (n >= 10000 ? Math.round(n / 1000) + 'k' : n) + '</b>' : '') + '<small>' + nm + '</small></div>'; }).join('') + stbSkin(sk) + '</div>'; }
+    return '<div class="sb6t" style="--rc:' + rc + '"><i>' + ic + '</i>' + (n ? '<b>' + (n >= 10000 ? Math.round(n / 1000) + 'k' : n) + '</b>' : '') + '<small>' + nm + '</small></div>'; }).join('') + '</div>'; }
 function stbStepRw(i, j) { try { const R = stStepRw(i, j); return R; } catch (e) { return null; } }
 function stbReplay(i) { const C = STORY[i], done = i < S.story.c; closePanel('story'); storyTalk(C.intro.concat(done ? C.end || [] : [])); setTimeout(stShowNext, 150); }
 function stbMap() { try { const t = (typeof qmTarget === 'function' ? qmTarget() : null) || QM.tg; if (!t) { feed(T2('这一步没有固定地点', 'No fixed place for this step'), '#c9a88a'); return; } closePanel('story'); showOnMap(t); } catch (e) { } }
@@ -47697,7 +47893,7 @@ function stbRender() {
         h += '<div class="sb6goal"><span class="sb6gi">' + stbIco(st.k) + '</span><div><small>' + T2('当前目标', 'Current goal') + ' · ' + (STB_KN[st.k] || T2('任务', 'Task')) + '</small><b>' + st.d + '</b>' +
           ((who || wh) ? '<div class="sb6where">' + (who ? '<span>' + T2('找 ', 'Find ') + who + '</span>' : '') + (wh ? '<span>' + stbPin + wh + '</span>' : '') + '</div>' : '') +
           (n > 1 ? '<div class="sb6gp"><i style="width:' + (p / n * 100) + '%"></i><em>' + p + ' / ' + n + '</em></div>' : '') + '</div></div>' +
-          '<div class="sb6rwl">' + T2('这一步奖励', 'Step reward') + '</div>' + stbTiles(stbStepRw(cc, s), stSkinAt(cc, s)); }
+          '<div class="sb6rwl">' + T2('这一步奖励', 'Step reward') + '</div>' + stbTiles(stbStepRw(cc, s)); }
     }
     H.innerHTML = h;
     const bt = document.createElement('div'); bt.className = 'sb6bts';
@@ -47734,8 +47930,8 @@ function stbRender() {
       if (hid) return j === S.story.s + 2 ? '<div class="sb6row hid"><span class="sb6dot">' + stbIco('lv') + '</span><div><b>' + T2('还有 ' + (C.steps.length - j) + ' 步', (C.steps.length - j) + ' more steps') + '</b><small>' + T2('继续推进剧情才会解锁', 'Keep going to reveal them') + '</small></div></div>' : '';
       return '<div class="sb6row' + (ok ? ' ok' : now ? ' now' : '') + '"><span class="sb6dot">' + (ok ? '<svg viewBox="0 0 48 48"><path d="M10 25l9 9 19-20" stroke="currentColor" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>' : stbIco(s.k)) + '</span><div>' +
         '<small>' + (STB_KN[s.k] || T2('任务', 'Task')) + (who ? ' · ' + who : '') + (wh ? ' · ' + wh : '') + '</small><b>' + s.d + (now && n > 1 ? ' <em>' + Math.floor(S.story.p || 0) + '/' + n + '</em>' : '') + '</b>' +
-        (!ok && R ? '<span class="sb6sr">' + [R.coin && R.coin + T2(' 币', ' coins'), R.xp && T2('经验 ', 'XP ') + R.xp, stSkinAt(i, j) && stSkinName(stSkinAt(i, j))].filter(Boolean).join(' · ') + '</span>' : '') + '</div></div>'; }).join('') + '</div>'; }
-  h += '<div class="sb6rwl">' + T2('章节完成奖励', 'Chapter reward') + '</div>' + stbTiles(C.rw) + (stSkinAt(i) ? '<div class="sb6rwl">' + T2('打倒本章首领送皮肤（第 ' + (stSkinStep(i) + 1) + ' 步）· 点图看', 'Skin for this chapter\'s boss (step ' + (stSkinStep(i) + 1) + ') · tap to view') + '</div><div class="sb6tl">' + stbSkin(stSkinAt(i)) + '</div>' : '');
+        (!ok && R ? '<span class="sb6sr">' + [R.coin && R.coin + T2(' 币', ' coins'), R.xp && T2('经验 ', 'XP ') + R.xp].filter(Boolean).join(' · ') + '</span>' : '') + '</div></div>'; }).join('') + '</div>'; }
+  h += '<div class="sb6rwl">' + T2('章节完成奖励', 'Chapter reward') + '</div>' + stbTiles(C.rw);
   D.innerHTML = h;
   const bt = document.createElement('div'); bt.className = 'sb6bts';
   if (done || (cur && S.story.seen === i)) bt.appendChild(stbBtn(T2('重听对话', 'Replay talk'), '', () => stbReplay(i)));
@@ -47770,7 +47966,6 @@ openPanel = (o => function (id) { if (id === 'story') STB.sel = null; return o.a
   '.sb6tl{display:flex;flex-wrap:wrap;gap:6px}.sb6t{width:52px;position:relative;text-align:center}' +
   '.sb6t i{display:flex;width:46px;height:46px;margin:0 auto;border-radius:9px;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,#3a2e26,#1a1410);box-shadow:inset 0 0 0 2px var(--rc),inset 0 -12px 16px -10px var(--rc)}' +
   '.sb6t i svg,.sb6t i img{width:30px;height:30px}.sb6t b{position:absolute;right:3px;top:30px;font-size:11px;color:#fff;text-shadow:0 1px 2px #000,0 0 2px #000}.sb6t small{display:block;font-size:10px;color:#c8b898;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-  '#storyList .sb6sk{width:92px;padding:0;margin:0;min-height:0;border:0;background:none;box-shadow:none;color:inherit;clip-path:none}.sb6sk i{width:64px;height:64px}.sb6sk i svg,.sb6sk i img{width:58px;height:58px;object-fit:contain}.sb6t.sb6sk small{font-size:11px;color:var(--rc)}' +
   '.sb6bts{display:flex;gap:8px;margin-top:12px}#storyList .sb6b{margin:0;min-height:0;height:auto;line-height:1.2;letter-spacing:0;white-space:nowrap;box-shadow:none;flex:1;padding:9px 6px;border-radius:10px;border:1px solid rgba(255,224,138,.35);background:rgba(255,255,255,.06);color:#ffe8c0;font-size:13px}#storyList .sb6b.go{background:linear-gradient(180deg,#e8902a,#b8601a);border-color:#ffb04a;color:#fff;font-weight:700}' +
   '.sb6rail{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:4px 2px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch;touch-action:pan-x}.sb6rail::-webkit-scrollbar{display:none}' +
   '.sb6node{flex:0 0 66px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#c8b898}' +
@@ -53063,6 +53258,73 @@ try { icpRun(); } catch (e) { }
 setTimeout(() => { try { icpRun(); } catch (e) { } }, 4000);
 /* headless / old devices: fall back to a plain box if a 3D part cannot be built */
 ICP_KEYS.forEach(k => { const f = IMODEL[k]; IMODEL[k] = g => { try { f(g); } catch (e) { while (g.children && g.children.length) g.remove(g.children[0]); _bx(.6, .8, .2, k === 'elock' ? 0x2f7fd0 : k === 'eluck' ? 0xe8b23c : 0xc9b27a, 0, 0, 0, g); } }; });
+/* ============ 首领护体 + 后期首领伤害 (owner 22 Dec, item 5: 重新调难度) ============
+   Measured in the page (src/tests notes in CLAUDE.md): an ordinary player with a pet and a companion needs ≈ 70 s for a boss of the same level in
+   every land and loses ≈ 10% life per hit — kept. A fully built one (不朽 set, 神兽, two companions, 47 talents) needed 17-30 s and lost 4% a
+   hit from Lv.60 on: nothing to dodge. Two changes, both outside the abyss (it has its own tuning) and the arena:
+   1. BBAL.free 2% of its life a second (bucket 6%) goes through whole; damage beyond that counts BBAL.over 35%. Ordinary damage never reaches it.
+   2. bosses above Lv.50 hit harder, +.6% a level (Lv.99 ≈ +29%). */
+const BBAL = { free: .02, cap: .06, over: .35, told: 0 };
+const bbalOff = () => (typeof ABY !== 'undefined' && ABY.on) || (typeof pvpIn === 'function' && pvpIn());
+spawnBoss = (o => function () { const r = o.apply(this, arguments); try { if (boss && !boss.mirror && !boss.bbal && !bbalOff()) { boss.bbal = 1; boss.dmg *= 1 + .006 * Math.max(0, Math.min(99, boss.lv) - 50); boss.bbT = S.t; boss.bbB = boss.max * BBAL.cap; } } catch (e) { } return r; })(spawnBoss);
+hurtZombie = (o => function (z) { if (!z || !z.bbal || z.dead || z.mirror) return o.apply(this, arguments); const h = z.hp, r = o.apply(this, arguments);
+  try { z.bbB = Math.min(z.max * BBAL.cap, z.bbB + (S.t - z.bbT) * z.max * BBAL.free); z.bbT = S.t; const L = h - z.hp; if (L > 0 && !z.dead && z.hp > 0) { const f = Math.min(L, z.bbB); z.bbB -= f; const x = (L - f) * (1 - BBAL.over); if (x > 0) { z.hp = Math.min(h, z.hp + x);
+        if (!BBAL.told && x > z.max * .004) { BBAL.told = 1; feed(T2('首领护体：打得太猛时，它会硬扛掉一部分伤害', 'Boss guard: very heavy damage is partly absorbed'), '#ffd27a'); } } } } catch (e) { }
+  return r; })(hurtZombie);
+/* ============ 「接下来做什么」 (owner 22 Dec, 前 30 分钟 / 等级不够的时候没人告诉玩家该做什么) ============
+   Between two chapters (level or 区域进度 missing) the tracker used to say only "打丧尸、开箱子升级". Now it names ONE concrete thing from the
+   land's progress sheet (z_zone.js), with the gold marker, arrow and map on it, and what it pays. A commission or 老陈's tip still comes first. */
+const GD3 = { t: 0, o: null, stuck: 0, k: '' };
+function gd3Pick() { if (stDone() || !stLocked() || newQuiet()) return null; const c = S.story.c, t = Math.max(1, Math.min(10, c - 1)), I = znInfo(t), Z = znFix(), O = znObjs(t), open = id => { const o = O.find(x => x.id === id); return o && o.now < o.goal ? o : null; };
+  const px = player.pos.x, pz = player.pos.z, near = L => { let b = null, d = 1e9; for (const x of L) { const e = Math.hypot(x.x - px, x.z - pz); if (e < d) { d = e; b = x; } } return b && Object.assign({ d }, { x: b.x, z: b.z, n: b.name || b.n, r: b }); }, C = [];
+  I.vils.forEach((v, i) => { const o = open('v' + i); if (o) C.push({ o, T: near([v]), txt: T2('去「' + v.name + '」看看', 'Visit ' + v.name) }); });
+  const add = (id, L, f, lv) => { const o = open(id); if (!o || (lv && S.level < lv)) return; const T = near(L); if (T) C.push({ o, T, txt: f(T) }); };
+  add('pl', I.places.filter(x => !Z.pl[x.id]), T => T2('去「' + T.n + '」探一探', 'Explore ' + T.n));
+  add('st', I.stones.filter(x => !(S.tele && S.tele[x.id])), T => T2('点亮「' + T.n + '」石碑', 'Light the ' + T.n + ' waystone'));
+  add('wn', I.wnd.slice(0, 1), T => T2('去看奇观「' + T.n + '」', 'See ' + T.n));
+  { const o = open('vq'); if (o && !(S.vq && S.vq.a && Object.keys(S.vq.a).length)) { const T = near(I.vils); if (T) { T.d += 60; C.push({ o, T, txt: T2('去「' + T.n + '」任务板接一个任务', 'Take a quest at ' + T.n) }); } } }
+  add('pb', I.pb.filter(x => !(S.lairCd && S.lairCd['P' + x.id] != null)), T => T2('打倒「' + T.n + '」的' + T.r.P.n, 'Beat ' + T.r.P.n + ' at ' + T.n), lmxLv(t) - 2);
+  add('lr', I.lairs.filter(l => !(S.lairCd && S.lairCd[l.id] != null)), T => T2('打倒巢穴首领「' + T.n + '」', 'Beat the lair boss at ' + T.n), 10 * t - 4);
+  const keep = GD3.o && C.find(x => x.o.id === GD3.o.o.id && x.T.n === GD3.o.T.n); if (keep) return keep;                /* don't jump to another goal half way */
+  if (C.length) return C.sort((a, b) => a.T.d - b.T.d)[0];
+  for (const id of ['cr', 'sr', 'kl', 'mt', 'pb', 'lr']) { const o = open(id); if (o) return { o, T: null, txt: o.txt + ' ' + o.now + '/' + o.goal }; }
+  return { o: null, T: null, txt: T2('接村庄任务、打副本，升级最快', 'Village quests and dungeons level you up fastest') }; }
+const gd3Free = () => !st2CommLine() && !(S.tut && S.tut.c);
+stTrk = (o => function () { o(); try { if (!GD3.o || !gd3Free() || stDone() || !stLocked()) return; const e = $('storyTrk'), c = e && e.querySelector(':scope > .stcomm'); if (!c) return;
+    const G = GD3.o, d = G.T ? Math.round(Math.hypot(G.T.x - player.pos.x, G.T.z - player.pos.z)) : 0; c.classList.add('stmain');
+    c.textContent = '▸ ' + T2('接下来：', 'Next: ') + G.txt; if (G.o) c.insertAdjacentHTML('beforeend', ' <em>' + T2('经验 +', 'XP +') + znXp(Math.max(1, Math.min(10, S.story.c - 1)), G.o.w) + (d && !S.isl ? ' · ' + d + T2(' 米', ' m') : '') + '</em>'); } catch (er) { } })(stTrk);
+qmTarget = (o => function () { const r = o.apply(this, arguments); if (r) return r; try { if (S.dead || (typeof DUN !== 'undefined' && DUN.on) || !GD3.o || !GD3.o.T || !gd3Free()) return r; return S.isl ? QM_PIER() : { x: GD3.o.T.x, z: GD3.o.T.z, n: GD3.o.T.n }; } catch (e) { return r; } })(qmTarget);
+/* the tutorial never leaves you standing: the same step for 40 s without progress → the tracker flashes and says it again */
+setInterval(() => { try { if (!S.started || S.paused || S.dead || !S.story) { return; } GD3.t -= 1; if (GD3.t <= 0) { GD3.t = 3; GD3.o = gd3Pick(); }
+    if (!newQuiet() || stDone() || stLocked() || S.dun || STQ.length) { GD3.stuck = 0; return; } const st = stStep(); if (!st || st.k === 'lv') { GD3.stuck = 0; return; }
+    const k = S.story.c + ':' + S.story.s + ':' + Math.floor(S.story.p); if (k !== GD3.k) { GD3.k = k; GD3.stuck = 0; return; }
+    if (++GD3.stuck >= 40) { GD3.stuck = 0; const e = $('storyTrk'); if (e && e.classList) { e.classList.remove('tuiFl'); void e.offsetWidth; e.classList.add('tuiFl'); setTimeout(() => e.classList.remove('tuiFl'), 1500); }
+      feed('▸ ' + st.d + (QM.tg ? T2('（跟着脚下的金色箭头走）', ' (follow the gold arrow at your feet)') : ''), '#ffd27a'); } } catch (e) { } }, 1000);
+/* ============ online play switched off (owner 22 Dec: 联机可以先关闭) ============
+   Runs only while ONLINE_ON (top of i_coop.js) is false: no connection to the realtime database is ever opened (room,
+   chat, friends, presence, queue), the buttons that lead there are gone, and the arena is 1v1 against the bot.
+   Login, the leaderboard and purchase checks are not online play and stay. */
+if (!ONLINE_ON) {
+  mpInit = async function () { MP.on = false; MP.why = ''; };
+  chatToggle = function () { };
+  chatTick = function () { };                       // also holds the friends heartbeat and inbox stream
+  { const st = document.createElement('style'); st.textContent = '#bChat,#chatFeed,#chatBox,#bPartyT,#c2room,#tabMarket{display:none!important}'; document.head.appendChild(st); }
+  /* arena: the texts speak of the bot only */
+  renderPvpPage = (o => function () { o(); try { const m = $('pvpM'); if (!m) return; const q = s => m.querySelector(s);
+    if (q('.pvhd b')) q('.pvhd b').textContent = T2('竞技场', 'Arena');
+    if (q('.pvdim')) q('.pvdim').textContent = T2('用你自己的武器、装备、等级和技能，和人机 1 对 1。只为好玩：不给奖励，也不扣东西（子弹、医疗包出来会还给你）。', 'Fight a bot 1v1 with your own weapons, gear, level and skills. Just for fun: no rewards, nothing lost (ammo and medkits are given back).');
+    if (q('.pvwarn')) q('.pvwarn').remove();
+    if (q('.pvbotgo')) q('.pvbotgo').textContent = T2('开始', 'Start'); } catch (e) { } })(renderPvpPage);
+  renderPort = (o => function () { o(); try { const r = document.querySelector('#portList .dunrow'); if (!r || !/PvP/.test(r.textContent)) return; r.replaceWith((() => {
+    const n = shopRow(T2('竞技场', 'Arena'), T2('和人机 1 对 1，三局两胜 · 用自己的装备（只为好玩，不给奖励）', '1v1 against a bot, best of three, with your own gear (just for fun, no rewards)'), '#ff8a7a'); n.classList.add('dunrow');
+    const go = document.createElement('button'); go.className = 'sbtn'; go.textContent = T2('进入', 'Enter'); go.addEventListener('click', () => { closePanel('port'); openPvpPage(); }); n.appendChild(go); return n; })()); } catch (e) { } })(renderPort);
+  pvpQueue = (o => function (mode) { if (mode === 'duel' && !S.dun) { closePvpPage(); pvpBotStart(); return; } return o.apply(this, arguments); })(pvpQueue);
+  /* key lists: no Enter = chat, no 联机 */
+  try { const cut = L => { for (let i = L.length - 1; i >= 0; i--) { const r = L[i]; if (!Array.isArray(r)) continue; if (r[0] === 'Enter' || r[0] === 'key:Enter') { L.splice(i, 1); continue; }
+      for (let j = 0; j < r.length; j++) if (typeof r[j] === 'string') r[j] = r[j].replace('、联机', '').replace(', online)', ')'); } };
+    cut(PC_KEYS); cut(KEYS_OLD); for (const g of GUIDE) for (const x of g) if (Array.isArray(x)) cut(x);
+    document.querySelectorAll('#keyHint span').forEach(s => { const b = s.querySelector('b'); if (b && b.textContent === 'Enter') s.remove(); }); } catch (e) { console.warn('offline keys', e); }
+}
 /* ============ 选外观 (owner 22 Dec): the page for 男 / 女 + face + hair (data and models: shop/z_look0.js) ============
    lookOpen('new')  = a new character: name + look, opened by the 「＋」 on the character page (by itself when there is none yet).
    lookOpen('edit') = 角色页 → 改外观: first change free (S.lookN 0), afterwards LOOK_PRICE coins.
@@ -53205,7 +53467,7 @@ function t2Title() {
 function t2Go() { try { audioInit(); } catch (e) { } const first = typeof fbMode === 'function' && !fbMode();
   if (first) { $('goStart').click(); return; } if (!Acct.ready) return; const c = t2Last(); if (!c) { $('goStart').click(); return; }
   $('t2go').textContent = T2('进入中…', 'ENTERING…'); setTimeout(() => { try { startChar(c); } catch (e) { $('goStart').click(); } }, 30); }
-const T2_NEWS = [['12月22日', ['可以选男 / 女、发型、眼睛、嘴巴、胡子和脸上的图案；老角色在「角色 → 改外观」免费改一次', '首领全部重新建模，每个首领有自己的两个招式', '普通丧尸会拖着腿走、扑人', '城镇房屋、村庄加了很多细节', '海岛可以盖地下室', '小说每个地区加一章支线故事']],
+const T2_NEWS = [['12月22日', ['新任务玩法：潜入、机关、逃跑，主线和村庄悬赏都有', '等级不够时，任务栏会直接告诉你接下来去哪里、给多少经验', '区域进度给的经验变多；后期首领更耐打、打人更痛', '联机暂时关闭，竞技场先和人机打', '可以选男 / 女、发型、眼睛、嘴巴、胡子和脸上的图案；老角色在「角色 → 改外观」免费改一次', '首领全部重新建模，每个首领有自己的两个招式', '普通丧尸会拖着腿走、扑人', '城镇房屋、村庄加了很多细节', '海岛可以盖地下室', '小说每个地区加一章支线故事']],
   ['12月21日', ['界面换成末日军工风', '地图打开更快，走得快时不卡', '风景奇观的模型更省']]];
 function t2News() { const o = document.createElement('div'); o.id = 't2news'; o.setAttribute('data-modal', '1');
   o.innerHTML = '<div><h3>' + T2('更新公告', 'News') + '</h3>' + T2_NEWS.map(([d, L]) => '<b>' + d + '</b><ul style="margin:2px 0 8px;padding-left:18px">' + L.map(x => '<li>' + x + '</li>').join('') + '</ul>').join('') + '<div style="text-align:center;color:#888;font-size:11px">' + T2('点任意处关闭', 'Tap to close') + '</div></div>';
@@ -53263,7 +53525,7 @@ function t2Chars() {
   go.addEventListener('click', () => { if (!c) return; try { audioInit(); } catch (e) { } go.textContent = T2('进入中…', 'ENTERING…'); setTimeout(() => startChar(c), 30); });
   const sm = v.querySelector('#c2sm'), btn = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.addEventListener('click', f); sm.appendChild(b); return b; };
   if (typeof bkPanel === 'function') btn(T2('备份存档', 'Back up'), bkPanel);
-  btn(T2('联机房间', 'Room code'), () => o.classList.toggle('rm'));
+  if (ONLINE_ON) btn(T2('联机房间', 'Room code'), () => o.classList.toggle('rm'));
   if (c) { const d = btn(T2('删除', 'Delete'), () => { if (Date.now() - T2S.delA > 4000) { T2S.delA = Date.now(); d.textContent = T2('再点一次删除「', 'Tap again to delete "') + (cleanName(c.name) || '') + T2('」', '"'); d.classList.add('armed');
         setTimeout(() => { if (Date.now() - T2S.delA >= 4000 && d.isConnected) { d.textContent = T2('删除', 'Delete'); d.classList.remove('armed'); } }, 4100); return; }
       T2S.delA = 0; T2S.sel = null; deleteChar(c.id); }); }
@@ -54189,8 +54451,9 @@ function renderCharStats() {
     ['经验', S.level >= 99 ? '已满级' : Math.round(S.xp) + ' / ' + xpn], ['当前武器', wName(S.wp) + ' Lv.' + wLv(S.wp)], ['武器伤害', Math.round(weaponDmg()) + (W.pel > 1 ? ' × ' + W.pel : '')],
     [melee ? '每秒挥砍' : '每秒射击', (1 / fireInterval()).toFixed(1)], ['暴击率', Math.round(critChance() * 100) + '%'], ['暴击伤害', '×' + critMul().toFixed(1)],
     ['受到伤害', ts('armor') ? '-' + Math.round(Math.min(.6, ts('armor')) * 100) + '%' : '正常'], ['每秒回血', ts('regen') ? ts('regen').toFixed(1) : '0'], ['医疗包回复', medHeal()],
-    ['击败丧尸', S.kills], ['击败首领', S.bossKills], ['连杀纪录', S.bestStreak || 0], ['联机人数', S.mpn > 1 ? S.mpn + ' 人' : '单人']
+    ['击败丧尸', S.kills], ['击败首领', S.bossKills], ['连杀纪录', S.bestStreak || 0]
   ];
+  if (ONLINE_ON) st.push(['联机人数', S.mpn > 1 ? S.mpn + ' 人' : '单人']);
   $('charStats').innerHTML = st.map(x => '<div><i>' + x[0] + '</i><b>' + x[1] + '</b></div>').join('');
 }
 function buyNode(id) {
@@ -54426,4 +54689,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797914881').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797917524').catch(()=>{});</script></body></html>
