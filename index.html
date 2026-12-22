@@ -28990,151 +28990,94 @@ SKT.jian9b.line = (o => function (C, ax, az) { o(C, ax, az); if (!jxOn()) return
 /* the two weapon skins say so in their descriptions */
 for (const [k, w] of [['jian9', '步枪'], ['jian9b', '武士刀']]) { try { const W = WSKINS[k], D = Object.getOwnPropertyDescriptor(W, 'd'), base = D && D.get ? D.get : (() => { const v = W.d; return () => v; })();
     Object.defineProperty(W, 'd', { configurable: true, enumerable: true, get() { return base.call(this) + '\n【联动 · 九霄剑仙】穿上神话时装「九霄剑仙」时，这把' + w + '的普攻和技能特效会升级' + (k === 'jian9' ? '（剑阵阵图、剑光残影、技能「万剑归宗」）' : '（灵气球里的小剑、剑气、技能「剑开天门」）') + '。'; } }); } catch (e) { } }
-/* ============ 天穹神裔 3.0 (owner 23 Nov: 「天穹神裔也应该改一改」 — redo the whole outfit, wings = 水晶羽翼) ============
-   Reference written first (modelling process):
-   - silhouette: a slim ivory-and-gold sky knight with an OPEN FACE (platinum hair, gold winged circlet, halo above),
-     two big crystal wings from the shoulder blades that read as WINGS (bone + feathers), an open coat-tail skirt behind the legs
-   - proportions: wings ≈ 1.4 m out each side, top ≈ 2.7 m, primaries reach down to the knees; armour stays close to the body
-   - 3 features: (1) 水晶羽翼 = gold wing bone + three layers of pointed, faceted crystal feathers with gold edge lines,
-     cyan at the root → violet at the tips; (2) sculpted ivory plate (shield breastplate with gold rim and filigree curves,
-     domed pauldrons with lames, tassets, knee cops); (3) the halo + winged circlet over a real face
-   - materials: ivory plate (slight emissive so the back never goes dark), brushed gold, deep periwinkle under-suit,
-     glassy crystal (Phong, emissive, see-through), additive glow only for the halo and the ground ring
-   Built from Shape+Extrude / Lathe / Tube parts, each with a box fallback for the headless tests.
-   Replaces r_shop.js SKIN_BUILD.myth and the old z_myth2.js layer (that file now only animates the m2 parts z_fash2 uses). */
-const M5 = { cr: {}, edge: null };
-// glassy crystal material per colour (cached), gold edge line material (shared)
-function m5Crys(c) { if (M5.cr[c]) return M5.cr[c]; let m;
-  try { const col = new THREE.Color(c); m = new THREE.MeshPhongMaterial({ color: c, emissive: col.clone().multiplyScalar(.42), specular: 0xffffff, shininess: 90, flatShading: true, transparent: true, opacity: .88, side: THREE.DoubleSide }); }
-  catch (e) { m = mat(c); }
-  return (M5.cr[c] = m); }
-const m5Edge = () => M5.edge || (M5.edge = new THREE.LineBasicMaterial({ color: 0xffd877, transparent: true, opacity: .9 }));
-// colour between two hex colours (plain numbers: the headless Color stub has no lerp)
-const m5Mix = (a, b, t) => { const r = (a >> 16 & 255) + ((b >> 16 & 255) - (a >> 16 & 255)) * t, g = (a >> 8 & 255) + ((b >> 8 & 255) - (a >> 8 & 255)) * t, bl = (a & 255) + ((b & 255) - (a & 255)) * t; return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(bl); };
-SKIN_BUILD.myth = function (k) {
-  const { bx, cone, gem, cyl, G, both, torso, pants, put } = k;
-  const W = 0xf6f1e6, W2 = 0xe4dccb, GO = 0xe8c060, GO2 = 0xb88a2e, U = 0x3d3f7a, H = 0xf6f4ff, H2 = 0xe2dcf6, CYc = 0x8ff0ff, VIc = 0xb890ff;
-  const WB = mat(W, { emissive: 0x403c34 }), WD = mat(W, { emissive: 0x403c34, side: THREE.DoubleSide }), GB = mat(GO, { emissive: 0x3a2a08 }), GD = mat(GO, { side: THREE.DoubleSide, emissive: 0x3a2a08 });
-  const glow = (c, op) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-  const add = (geo, m, x, y, z, p, fx, ph) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); put(o, p); if (fx) { o.userData.fx = fx; o.userData.ph = ph || 0; o.userData.y0 = y; } return o; };
-  const lathe = (pts, seg, p0, pl) => { try { if (pts[0][1] > pts[pts.length - 1][1]) pts = pts.slice().reverse();   /* points must run upward or the faces point inward and get culled */
-    return new THREE.LatheGeometry(pts.map(q => new THREE.Vector2(q[0], q[1])), seg, p0 || 0, pl || 6.2832); } catch (e) { return new THREE.BoxGeometry(.3, .1, .3); } };
-  const ext = (draw, depth, bev, cs) => { try { const sh = new THREE.Shape(); draw(sh); return new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: !!bev, bevelThickness: bev || 0, bevelSize: bev || 0, bevelSegments: 1, curveSegments: cs || 6 }); } catch (e) { return new THREE.BoxGeometry(.2, .3, depth || .05); } };
-  const tube = (pts, r, seg) => { try { return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0], p[1], p[2]))), seg || 20, r, 5, false); } catch (e) { return new THREE.BoxGeometry(r * 2, r * 2, r * 2); } };
-  const grp = (p, x, y, z) => { const g = new THREE.Group(); g.position.set(x || 0, y || 0, z || 0); put(g, p); return g; };
-  const mesh = (geo, m, par, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); par.add(o); return o; };
-  const edges = (o, ang) => { try { const e = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, ang || 30), m5Edge()); o.add(e); } catch (e) { } return o; };
-  // a hinged strip that sways (cape hinges): long hair
-  const strip = (x, y, z, w, len, n, c, o) => { o = o || {}; const sh = len / n; let par = null;
-    for (let i = 0; i < n; i++) { const g = new THREE.Group(); put(g, 'b'); g.userData.fx = 'cape'; g.userData.ph = i + (o.ph || 0); g.userData.base = i ? 0 : (o.tilt || .05);
-      if (!i) g.position.set(x, y, z); else { par.add(g); g.position.set(0, -sh, 0); }
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w * (1 + i * (o.flare || 0)), sh + .01, o.th || .05), mat(c, { emissive: 0x302c3c })); m.position.y = -sh / 2; g.add(m); par = g; } };
-  /* ---------- body plate ---------- */
-  torso(WB);
-  // shield breastplate: wide at the chest with a neckline dip, narrowing to a point over the belly; gold rim = a larger copy behind
-  const shield = (sh, w, t, b) => { sh.moveTo(-w, t); sh.quadraticCurveTo(-w * .45, t + .02, 0, t - .07); sh.quadraticCurveTo(w * .45, t + .02, w, t); sh.quadraticCurveTo(w * 1.02, 0, w * .78, -t * .7);
-    sh.quadraticCurveTo(w * .4, -b * .9, 0, -b); sh.quadraticCurveTo(-w * .4, -b * .9, -w * .78, -t * .7); sh.quadraticCurveTo(-w * 1.02, 0, -w, t); };
-  add(ext(sh => shield(sh, .33, .3, .4), .05, .025), WB, 0, 1.5, .2, 'b');
-  add(ext(sh => shield(sh, .36, .33, .44), .04, .012), GB, 0, 1.5, .19, 'b');
-  // centre gem in a gold setting, gold filigree curves sweeping out from it
-  gem(.085, G(CYc), 0, 1.56, .3, 'b', 1.5); add(new THREE.TorusGeometry(.11, .02, 6, 20), GB, 0, 1.56, .285, 'b');
-  both(s => { add(tube([[s * .1, 1.6, .284], [s * .2, 1.7, .282], [s * .29, 1.72, .27]], .012, 12), GB, 0, 0, 0, 'b');
-    add(tube([[s * .09, 1.5, .286], [s * .19, 1.42, .283], [s * .21, 1.3, .275], [s * .13, 1.22, .27]], .012, 16), GB, 0, 0, 0, 'b');
-    add(tube([[s * .03, 1.42, .29], [s * .06, 1.3, .287], [s * .02, 1.18, .275]], .01, 10), mat(CYc, { emissive: 0x2a8a90 }), 0, 0, 0, 'b'); });
-  // backplate (the wings sit on it) with a gold rim and a wing-root gem
-  { const b = add(ext(sh => shield(sh, .31, .3, .34), .045, .02), WB, 0, 1.52, -.2, 'b'); b.rotation.y = Math.PI;
-    const r = add(ext(sh => shield(sh, .34, .33, .38), .035, .01), GB, 0, 1.52, -.19, 'b'); r.rotation.y = Math.PI;
-    gem(.07, G(CYc), 0, 1.62, -.29, 'b'); add(new THREE.TorusGeometry(.09, .018, 6, 18), GB, 0, 1.62, -.275, 'b'); }
-  // gorget (round gold collar) and the belt with a winged buckle
-  { const c = add(lathe([[.27, 0], [.29, .05], [.25, .1], [.24, .1]], 16), GD, 0, 1.82, 0, 'b'); c.scale.z = .78; }
-  { const b = add(lathe([[.375, -.06], [.385, 0], [.375, .06]], 18), GB, 0, 1.03, 0, 'b'); b.scale.z = .66; }
-  gem(.06, G(VIc), 0, 1.03, .27, 'b');
-  both(s => { const wgl = add(ext(sh => { sh.moveTo(0, 0); sh.quadraticCurveTo(.08, .07, .17, .05); sh.lineTo(.12, .02); sh.lineTo(.16, -.01); sh.lineTo(.1, -.02); sh.lineTo(.12, -.05); sh.quadraticCurveTo(.05, -.04, 0, 0); }, .02, .006), GB, s * .04, 1.03, .26, 'b'); wgl.scale.x = s; });
-  /* ---------- shoulders + arms ---------- */
-  const feather = (sh, L, w) => { sh.moveTo(0, 0); sh.quadraticCurveTo(w * .62, -L * .22, w * .5, -L * .55); sh.lineTo(0, -L); sh.lineTo(-w * .5, -L * .55); sh.quadraticCurveTo(-w * .62, -L * .22, 0, 0); };
-  both((s, L, a) => { const g = grp(a, s * .03, .02, 0);
-    const PS = [.95, .82, 1];
-    mesh(lathe([[.001, .13], [.13, .11], [.2, .05], [.225, -.04], [.22, -.1]], 8, Math.PI / 8), WB, g).scale.set(...PS);
-    mesh(lathe([[.226, -.09], [.236, -.14]], 8, Math.PI / 8), GB, g).scale.set(...PS);
-    mesh(lathe([[.212, -.14], [.226, -.22]], 8, Math.PI / 8), WB, g).scale.set(...PS);
-    mesh(lathe([[.227, -.215], [.233, -.25]], 8, Math.PI / 8), GB, g).scale.set(...PS);
-    // a little crystal feather standing on each shoulder, pointing up and out
-    const f = mesh(ext(sh => feather(sh, .34, .09), .012, .014, 3), m5Crys(CYc), g, s * .12, .08, 0); f.rotation.set(0, 0, Math.PI + s * .55); edges(f);
-    // under-suit sleeve (covers the arm box), ivory vambrace with gold rims, gauntlet
-    bx(.27, .5, .27, U, 0, -.28, 0, a);
-    mesh(lathe([[.196, -.46], [.2, -.6], [.21, -.74], [.228, -.8]], 8, Math.PI / 8), WB, g);
-    mesh(lathe([[.2, -.44], [.208, -.48]], 8, Math.PI / 8), GB, g); mesh(lathe([[.23, -.79], [.236, -.825]], 8, Math.PI / 8), GB, g);
-    mesh(new THREE.OctahedronGeometry(.04), G(CYc), g, 0, -.62, .205).scale.y = 1.6;
-    bx(.21, .14, .21, W2, 0, -.9, 0, a); });
-  /* ---------- skirt: open coat-tails behind (swing with the legs), plate tassets in front on the legs ---------- */
-  const legP = ['L', 'R'].map(p => { const o = new THREE.Object3D(); put(o, p); return o; });   // markers: their parents are the legs (z_jxian.js 'jxskb' animator)
-  { const g = grp('b', 0, 1.0, 0); g.scale.z = .74; g.userData.fx = 'jxskb'; g.userData.lp = legP; const p0 = Math.PI * .58, pl = Math.PI * .84;
-    const SK = [[.39, .03], [.42, -.15], [.48, -.42], [.55, -.68], [.6, -.86]];
-    mesh(lathe(SK, 12, p0, pl), WD, g);
-    const ln = mesh(lathe(SK.map(q => [q[0] - .025, q[1]]), 12, p0, pl), mat(U, { side: THREE.DoubleSide }), g); ln.scale.set(.99, .99, .99);
-    mesh(lathe([[.598, -.84], [.612, -.9]], 12, p0, pl), GD, g);
-    mesh(lathe([[.57, -.74], [.585, -.765]], 12, p0, pl), mat(CYc, { emissive: 0x2a8a90, side: THREE.DoubleSide }), g); }
-  const tasset = (sh, w, l) => { sh.moveTo(-w / 2, 0); sh.lineTo(w / 2, 0); sh.lineTo(w / 2 - .01, -l * .78); sh.quadraticCurveTo(w * .25, -l * .9, 0, -l); sh.quadraticCurveTo(-w * .25, -l * .9, -w / 2 + .01, -l * .78); sh.lineTo(-w / 2, 0); };
-  pants(U, null);
-  both((s, L) => { const g = grp(L, 0, 0, 0);
-    // front tasset (gold rim behind) and a side one, both tilted out a little so they clear the thigh
-    const t1 = mesh(ext(sh => tasset(sh, .3, .44), .03, .012), WB, g, 0, .02, .19); t1.rotation.x = -.12;
-    const r1 = mesh(ext(sh => tasset(sh, .33, .48), .02, .006), GB, g, 0, .03, .18); r1.rotation.x = -.12;
-    const t2 = mesh(ext(sh => tasset(sh, .26, .36), .03, .012), WB, g, s * .17, 0, .02); t2.rotation.set(0, s * Math.PI / 2, s * .12);
-    const r2 = mesh(ext(sh => tasset(sh, .29, .4), .02, .006), GB, g, s * .165, .01, .02); r2.rotation.set(0, s * Math.PI / 2, s * .12);
-    // greave + pointed knee cop + sabaton with a gold toe
-    mesh(lathe([[.2, -.5], [.205, -.68], [.198, -.84], [.22, -.95]], 8, Math.PI / 8), WB, g);
-    mesh(ext(sh => { sh.moveTo(0, .1); sh.lineTo(.1, .02); sh.lineTo(.07, -.08); sh.lineTo(0, -.13); sh.lineTo(-.07, -.08); sh.lineTo(-.1, .02); sh.lineTo(0, .1); }, .035, .015), GB, g, 0, -.5, .18);
-    gem(.03, G(CYc), 0, -.5, .25, L);
-    bx(.3, .08, .42, W2, 0, -.97, .05, L); cone(.07, .16, GO, 0, -.97, .3, L, Math.PI / 2, 0, 0, 4); });
-  /* ---------- head: open face, platinum hair, gold winged circlet ---------- */
-  const HM = mat(H, { emissive: 0x302c3c }); bx(.48, .1, .48, HM, 0, 2.3, 0); bx(.48, .42, .1, HM, 0, 2.1, -.24); both(s => bx(.07, .4, .14, HM, s * .255, 2.03, .08));
-  for (let i = 0; i < 5; i++) { const x = (i - 2) * .085; cone(.05, .13 + (i % 2) * .04, i % 2 ? H2 : H, x, 2.2, .225, 'b', Math.PI, 0, (i - 2) * .12, 4); }
-  strip(0, 2.18, -.27, .44, 1.0, 5, H, { flare: -.09, th: .07, tilt: .06 });
-  both(s => strip(s * .2, 2.06, -.22, .12, .62, 3, H2, { flare: -.25, th: .05, tilt: .1, ph: s > 0 ? 1 : 2.3 }));
-  // face: calm brows, cyan glowing eyes with a light glint, small mouth, a gold star mark on the forehead
-  both(s => { bx(.11, .022, .012, 0xb8aed8, s * .1, 2.13, .226, 'b', 0, 0, s * .12);
-    bx(.1, .05, .01, 0xf8f6f0, s * .1, 2.075, .224); bx(.05, .055, .012, 0x2a9fb8, s * .095, 2.073, .228); bx(.022, .03, .01, 0x8ff8ff, s * .095, 2.068, .233); bx(.016, .016, .01, 0xffffff, s * .095 + .012, 2.09, .235);
-    bx(.11, .014, .012, 0x3a2c44, s * .1, 2.103, .229, 'b', 0, 0, s * .08); });
-  bx(.028, .045, .02, 0xd8a684, 0, 2.02, .228); bx(.07, .014, .01, 0xc0706c, 0, 1.955, .225);
-  gem(.022, G(0xffe08a), 0, 2.185, .232, 'b', 1.6);
-  // circlet: a square-cut gold band round the head, two swept gold wings at the temples, a crest spike with a gem
-  add(lathe([[.333, -.03], [.342, .03]], 4, Math.PI / 4), GB, 0, 2.21, 0, 'b');
-  both(s => { const w = add(ext(sh => { sh.moveTo(0, 0); sh.quadraticCurveTo(.1, .1, .26, .17); sh.lineTo(.17, .09); sh.lineTo(.24, .08); sh.lineTo(.14, .03); sh.lineTo(.19, .0); sh.quadraticCurveTo(.08, -.02, 0, 0); }, .02, .008), GB, s * .25, 2.2, .02, 'b');
-    w.rotation.set(0, Math.PI / 2 - s * .35, 0); });
-  cone(.035, .16, GO, 0, 2.31, .23, 'b', -.15, 0, 0, 4); gem(.035, G(CYc), 0, 2.24, .245, 'b');
-  // halo: a thin gold ring with eight gold nodes, a soft glow ring
-  const halo = add(new THREE.TorusGeometry(.3, .02, 6, 40), new THREE.MeshBasicMaterial({ color: 0xffe08a }), 0, 2.66, -.08, 'b', 'halo'); halo.rotation.x = Math.PI / 2 - .3;
-  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283, d = new THREE.Mesh(new THREE.OctahedronGeometry(i % 2 ? .025 : .04), new THREE.MeshBasicMaterial({ color: i % 2 ? CYc : 0xfff0b0 })); d.position.set(Math.cos(a) * .3, Math.sin(a) * .3, 0); d.scale.set(1, 1, .5); halo.add(d); }
-  const hg = add(new THREE.TorusGeometry(.3, .07, 6, 40), glow(0xffd060, .25), 0, 2.66, -.08, 'b', 'halo'); hg.rotation.x = Math.PI / 2 - .3;
-  /* ---------- 水晶羽翼 ---------- */
-  // per side: a gold bone curving up-out from the shoulder blade, then three layers of crystal feathers hung along it
-  both(s => { const w = grp('b', s * .14, 1.66, -.3); w.userData.fx = 'm5wing'; w.userData.side = s;
-    const P = [[0, 0, 0], [s * .3, .36, -.06], [s * .64, .74, -.12], [s * .98, .98, -.16]];
-    mesh(tube(P, .034, 24), GB, w); mesh(new THREE.SphereGeometry(.05, 8, 6), GB, w, P[2][0], P[2][1], P[2][2]); mesh(new THREE.OctahedronGeometry(.05), G(CYc), w, P[2][0], P[2][1], P[2][2] + .05).scale.y = 1.6;
-    mesh(new THREE.ConeGeometry(.03, .22, 4), GB, w, s * 1.04, 1.07, -.17).rotation.z = -s * .6;
-    let crv = null; try { crv = new THREE.CatmullRomCurve3(P.map(p => new THREE.Vector3(p[0], p[1], p[2]))); } catch (e) { }
-    const at = t => { if (crv) { const v = crv.getPoint(t); return [v.x, v.y, v.z]; } return [s * .98 * t, .98 * t, -.16 * t]; };
-    // layer: count, t from-to, length from-to, angle from-to (0 = hanging down, + = fanned out), width, z offset, colour tint
-    const layer = (n, t0, t1, l0, l1, a0, a1, wd, dz, light) => { for (let i = 0; i < n; i++) { const u = n > 1 ? i / (n - 1) : 0, t = t0 + (t1 - t0) * u, L = l0 + (l1 - l0) * u, A = a0 + (a1 - a0) * u, p = at(t);
-        const c = m5Mix(m5Mix(CYc, VIc, u * .9), 0xffffff, light), f = new THREE.Mesh(ext(sh => feather(sh, L, wd), .012, .016, 3), m5Crys(c));
-        f.position.set(p[0], p[1] + .02, p[2] + dz); f.rotation.set(0, 0, s * A); w.add(edges(f, 25)); } };
-    layer(8, .45, 1, .95, 1.3, .1, .78, .18, .0, 0);        // primaries: long, fanning out at the tip
-    layer(7, .05, .5, .62, .9, -.04, .08, .17, -.025, .15);   // secondaries: hang straight down along the inner bone
-    layer(9, .04, .96, .28, .4, .05, .55, .13, -.05, .35);    // coverts: short, pale, over the roots
-  });
-  /* ---------- 天女飘带 + ground ring + motes ---------- */
-  // two long see-through ribbons from the back of the belt, flowing behind (m2chain animator in z_myth2.js)
-  const RB = [glow(0x8ff4ff, .55), glow(0xa8d8ff, .5), glow(0xc8b0ff, .5), glow(0xb894ff, .55)];
-  both(s => { let par = null; const n = 12, sl = .15;
-    for (let i = 0; i < n; i++) { const g = new THREE.Group(); g.userData = { fx: 'm2chain', i, n, side: -s, amp: .26 }; put(g, 'b');
-      if (!i) { g.position.set(s * .3, 1.0, -.28); g.rotation.set(.45, 0, s * .2); g.userData.b = [.45, 0, s * .2]; } else { par.add(g); g.position.set(0, -sl, 0); }
-      const pl = new THREE.Mesh(new THREE.PlaneGeometry(.1 * (1 - i / n * .4), sl + .01), RB[i % 4]); pl.position.y = -sl / 2; g.add(pl);
-      if (i === n - 1) { const t = new THREE.Mesh(new THREE.OctahedronGeometry(.04), G(0xffe08a)); t.position.y = -sl; t.scale.y = 1.6; g.add(t); }
-      par = g; } });
-  const ring = add(new THREE.RingGeometry(.62, .7, 40), glow(0x7ff0ff, .45), 0, .05, 0, 'g', 'aura'); ring.rotation.x = -Math.PI / 2;
-  const ring2 = add(new THREE.RingGeometry(.4, .43, 8), glow(0xe8c060, .5), 0, .06, 0, 'g', 'aura2'); ring2.rotation.x = -Math.PI / 2;
-  for (let i = 0; i < 2; i++) add(new THREE.OctahedronGeometry(.045), G(i ? VIc : 0xffffff), 0, 1.2, 0, 'g', 'orbit', i * 3.14);
+/* skins/z_myth5.js — SKINS.myth 天穹神裔: the only build of this outfit */
+/* ============ 天穹神裔 4.0 (owner 22 Dec: 不好看 → 你去改吧) ============
+   What was wrong with 3.0: everything blown-out white with no contrast, candy-coloured feather wings, a doughnut halo, a slab of hair,
+   two stick-like ribbons. New language = the 天穹 guns he liked (3.3): pearl plate + deep azure enamel + dark gold + crystals that FLOAT.
+   - silhouette: slim sky god; two wings made of separate faceted crystal blades hovering round a gold wing root (nothing touches),
+     a crown of upright crystals floating over the head, swept layered shoulders, pointed star-sky coat behind
+   - contrast: azure / navy under everything, pearl only on the armour plates, gold only as rims, light only in the crystals
+   Uses mrKit (z_sk18.js) and sk19Bake (z_sk19.js: one mesh per material); both are hoisted functions. */
+const M5 = { tex: {}, m: {} };
+function m5Tex(k, w, h, f) { if (M5.tex[k] !== undefined) return M5.tex[k]; M5.tex[k] = null; try { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.clearRect(0, 0, w, h); f(x, w, h); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; M5.tex[k] = t; } catch (e) { } return M5.tex[k]; }
+/* coat cloth: night blue at the waist → azure → dawn light at the hem, gold cloud scrolls and stars */
+const m5Sky = () => m5Tex('sky', 512, 512, (x, w, h) => { const g = x.createLinearGradient(0, 0, 0, h); [[0, '#0f1a4a'], [.45, '#1b3f96'], [.78, '#2f7fd0'], [1, '#9adcf6']].forEach(q => g.addColorStop(q[0], q[1])); x.fillStyle = g; x.fillRect(0, 0, w, h);
+  let s = 31; const R = () => (s = (s * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 120; i++) { x.fillStyle = 'rgba(230,244,255,' + (.25 + R() * .6) + ')'; const q = 1 + R() * 2.4; x.fillRect(R() * w, R() * h * .7, q, q); }
+  x.strokeStyle = '#d9a94a'; x.lineCap = 'round'; const cloud = (cx, cy, k) => { x.lineWidth = 5 * k; x.beginPath(); x.moveTo(cx - 62 * k, cy + 16 * k); x.quadraticCurveTo(cx - 40 * k, cy + 18 * k, cx - 30 * k, cy); x.arc(cx - 12 * k, cy - 4 * k, 18 * k, Math.PI, 0); x.arc(cx + 22 * k, cy + 2 * k, 14 * k, Math.PI, .2); x.quadraticCurveTo(cx + 52 * k, cy + 18 * k, cx + 74 * k, cy + 12 * k); x.stroke(); x.beginPath(); x.arc(cx - 12 * k, cy - 2 * k, 8 * k, .4, 5); x.stroke(); };
+  for (let i = 0; i < 4; i++) { cloud(64 + i * 128, 400, .9); cloud(i * 128 + 10, 300, .62); } x.lineWidth = 4; x.beginPath(); x.moveTo(0, 462); x.lineTo(w, 462); x.stroke(); });
+/* a soft tongue of light, root at the bottom */
+const m5Fl = () => m5Tex('fl', 64, 256, (x, w, h) => { for (let y = 0; y < h; y++) { const v = 1 - y / h, a = Math.pow(1 - v, 1.3) * Math.min(1, v * 9), r = w * .46 * (1 - v * .8), c = w / 2 + Math.sin(v * 7) * 5 * v; const g = x.createLinearGradient(c - r, 0, c + r, 0); g.addColorStop(0, 'rgba(120,200,255,0)'); g.addColorStop(.5, 'rgba(220,245,255,' + a * .85 + ')'); g.addColorStop(1, 'rgba(120,200,255,0)'); x.fillStyle = g; x.fillRect(0, y, w, 1); } });
+/* one crystal blade along +y: faceted, deep blue at the root → cyan → pale tip. Vertex colours, so all blades share one material */
+function m5Blade(L, w, tint) { try { const pr = [[.001, 0], [w * .62, L * .1], [w, L * .34], [w * .62, L * .7], [.001, L]], g = new THREE.LatheGeometry(pr.map(q => new THREE.Vector2(q[0], q[1])), 6).toNonIndexed(), p = g.attributes.position, C = []; g.scale(1, 1, .36);
+    const st = tint ? [[0, .16, .12, .5], [.4, .42, .34, .9], [1, .86, .8, 1]] : [[0, .05, .16, .55], [.42, .14, .56, .95], [1, .78, .97, 1]];
+    for (let i = 0; i < p.count; i++) { const v = Math.max(0, Math.min(1, p.getY(i) / L)), k = v < st[1][0] ? 0 : 1, a = st[k], b = st[k + 1], t = (v - a[0]) / (b[0] - a[0]); C.push(a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t); }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); return g; } catch (e) { return new THREE.BoxGeometry(w, L, w * .3); } }
+const m5CrM = () => { if (M5.m.cr) return M5.m.cr; let m; try { m = new THREE.MeshPhongMaterial({ vertexColors: true, emissive: 0x0a2450, specular: 0xbfe6ff, shininess: 80, flatShading: true, side: THREE.DoubleSide }); } catch (e) { m = mat(0x3fa8f0); } return (M5.m.cr = m); };
+SKIN_BUILD.myth = function (k0) {
+  const roots = [], k = Object.assign({}, k0, { put: (m, p) => { roots.push(m); return k0.put(m, p); } }), Q = mrKit(k), { bx, G, both, torso, pants, put } = k, { met, cloth, glow, grp, mesh, lathe, ext, horn, plate } = Q, PI = Math.PI;
+  const NVc = 0x111c4c, AZc = 0x1d469e, PE = met(0xa8a8bd, 0x12121c, 40), PE2 = met(0x858aa8, 0x0c0d18, 40), AZ = met(AZc, 0x06123a, 60), NV = met(NVc, 0x04081e, 50), GO = met(0xb5822c, 0x241604, 60), GO2 = met(0xdcae58, 0x33220a, 70), CY = G(0x8fe8ff), WH = G(0xeafbff), CR = m5CrM();
+  if (PE.specular) { PE.specular.setHex(0x5a6078); PE2.specular.setHex(0x4a5068); }
+  const st = m5Sky(), sky = st ? new THREE.MeshLambertMaterial({ map: st, emissive: 0x0a1230, side: THREE.DoubleSide }) : cloth(AZc, 0x06123a), blade = (par, L, w, x, y, z, rx, ry, rz, t) => mesh(m5Blade(L, w, t), CR, par, x, y, z, rx, ry, rz);
+  /* ---- body: navy suit, split pearl breastplates over azure enamel, an open middle with the core ---- */
+  torso(NVc, .66); const T = grp('b', 0, 0, 0);
+  plate([[-.27, .22], [0, .12], [.27, .22], [.25, -.12], [.1, -.4], [0, -.48], [-.1, -.4], [-.25, -.12]], .04, AZ, null, T, 0, 1.56, .222);
+  both(s => { plate([[.045, .1], [.2, .2], [.345, .15], [.33, -.08], [.2, -.24], [.07, -.16]].map(p => [p[0] * s, p[1]]), .06, PE, GO, T, 0, 1.6, .25, -.05, s * .13, 0, 1.09);
+    plate([[.05, .06], [.24, .14], [.29, .02], [.16, -.12], [.05, -.16]].map(p => [p[0] * s, p[1]]), .04, PE2, GO, T, 0, 1.32, .245, .04, s * .1, 0, 1.1);
+    mesh(horn([[s * .07, 1.66, .315], [s * .17, 1.73, .305], [s * .29, 1.7, .26]], .011, .006, 10, 4), GO2, T); mesh(new THREE.BoxGeometry(.05, .74, .42), AZ, T, s * .335, 1.42, 0);
+    mesh(horn([[s * .345, 1.74, .16], [s * .366, 1.5, .1], [s * .366, 1.24, .16], [s * .34, 1.08, .2]], .014, .008, 12, 4), GO2, T); });
+  { const c = grp('b', 0, 1.56, .3); mesh(ext([[0, .15], [.075, .03], [0, -.2], [-.075, .03]], .03, .012), GO2, c); const o = mesh(new THREE.OctahedronGeometry(.075), CY, c, 0, 0, .04); o.scale.set(.7, 1.6, .5); mesh(new THREE.OctahedronGeometry(.036), WH, c, 0, .01, .075).scale.y = 1.8; }
+  // back: azure plate, gold spine, the light core the wings hang round
+  plate([[-.3, .22], [0, .12], [.3, .22], [.27, -.14], [0, -.46], [-.27, -.14]], .05, PE, GO, T, 0, 1.56, -.232, 0, PI, 0, 1.08); plate([[-.13, .14], [.13, .14], [.1, -.1], [0, -.36], [-.1, -.1]], .035, AZ, GO2, T, 0, 1.57, -.27, 0, PI, 0, 1.1);
+  { const c = grp('b', 0, 1.62, -.36); mesh(new THREE.TorusGeometry(.12, .02, 6, 24), GO2, c); mesh(new THREE.OctahedronGeometry(.085), CY, c).scale.set(.9, 1.25, .6); for (let i = 0; i < 6; i++) { const a = i * PI / 3; mesh(new THREE.ConeGeometry(.022, .1, 4), GO, c, Math.sin(a) * .16, Math.cos(a) * .16, 0, 0, 0, -a); } }
+  // collar: two swept pearl blades, open at the throat
+  both(s => { plate([[0, -.05], [.16, .0], [.25, .22], [.1, .13], [-.02, .08]].map(p => [p[0] * s, p[1]]), .03, PE, GO, T, s * .13, 1.86, .1, -.15, s * -.9, 0, 1.1); });
+  { const c = mesh(lathe([[.21, 0], [.235, .09]], 12), NV, T, 0, 1.8, 0); c.scale.z = .85; const r = mesh(lathe([[.236, .08], [.244, .105]], 12), GO, T, 0, 1.8, 0); r.scale.z = .85; }
+  /* ---- belt + pointed waist plates ---- */
+  { const b = mesh(lathe([[.37, -.06], [.385, 0], [.37, .06]], 10), NV, T, 0, 1.04, 0); b.scale.z = .7; for (const y of [.975, 1.105]) { const r = mesh(lathe([[.378, -.012], [.386, .012]], 10), GO, T, 0, y, 0); r.scale.z = .705; } }
+  plate([[0, .13], [.09, .04], [.06, -.06], [0, -.2], [-.06, -.06], [-.09, .04]], .035, GO2, null, T, 0, 1.04, .285); { const o = mesh(new THREE.OctahedronGeometry(.045), CY, T, 0, 1.04, .325); o.scale.set(.8, 1.5, .5); }
+  /* ---- coat behind, narrow star-sky panel in front ---- */
+  const legP = ['L', 'R'].map(p => { const o = new THREE.Object3D(); k0.put(o, p); return o; });
+  { const g = grp('b', 0, 1.02, 0, 'jxskb'); g.scale.z = .76; g.userData.lp = legP; const p0 = PI * .42, pl = PI * 1.16, SK = [[.385, .02], [.43, -.16], [.5, -.42], [.57, -.66], [.61, -.8]]; mesh(lathe(SK, 24, p0, pl), sky, g); mesh(lathe(SK.map(q => [q[0] - .018, q[1]]), 24, p0, pl), cloth(NVc, 0x04081e), g);
+    for (let i = 0; i < 7; i++) { const a = p0 + pl * (i + .5) / 7, q = i % 2 ? .16 : .25; mesh(ext([[-.145, .02], [.145, .02], [0, -q]], .014, 0), cloth(0x8fd4f0, 0x14304a), g, Math.sin(a) * .612, -.8, Math.cos(a) * .612, 0, a, 0); for (const f of [-1, 1]) { const u = [f * .145, .02], L = Math.hypot(.145, q + .02); mesh(new THREE.BoxGeometry(.016, L, .022), GO2, g, Math.sin(a) * .615 + Math.cos(a) * u[0] / 2, -.8 + (.02 - q) / 2, Math.cos(a) * .615 - Math.sin(a) * u[0] / 2, 0, a, -f * Math.atan2(.145, q + .02)); } } }
+  { const g = grp('b', 0, 1.0, 0, 'jxskf'); g.scale.z = .78; g.userData.lp = legP; const p0 = -PI * .1, pl = PI * .2, SK = [[.375, .02], [.4, -.16], [.44, -.42], [.465, -.6]]; mesh(lathe(SK, 6, p0, pl), sky, g); for (const a of [p0, p0 + pl]) mesh(horn(SK.map(q => [Math.sin(a) * q[0] * 1.01, q[1], Math.cos(a) * q[0] * 1.01]), .012, .012, 10, 4), GO2, g); mesh(ext([[-.14, .01], [.14, .01], [0, -.17]], .014, 0), GO2, g, 0, -.6, .46); }
+  /* ---- arms: three swept shoulder blades (the left ones carry crystals), azure sleeves, pearl vambrace with a crystal fin ---- */
+  both((s, L, a) => { const g = grp(a, 0, 0, 0); bx(.25, .8, .25, AZc, 0, -.38, 0, a);
+    mesh(lathe([[.2, -.16], [.235, -.06], [.19, .06], [.08, .12]], 8, PI / 8), NV, g, s * .02, .02, 0);
+    for (let i = 0; i < 3; i++) { const q = 1 - i * .16; const p = plate([[-.02, -.13], [.17, -.12], [.4, .13], [.2, .08], [-.02, .1]].map(v => [v[0] * s * q, v[1] * q]), .24 - i * .03, i === 1 ? AZ : PE, null, g, s * (.03 + i * .02), .13 - i * .115, 0, 0, 0, s * (.16 - i * .3)); for (const f of [-1, 1]) mesh(horn([[s * .16 * q, -.13 * q, 0], [s * .29 * q, -.0 * q, 0], [s * .42 * q, .145 * q, 0]], .016, .01, 6, 4), GO2, p, 0, 0, f * (.135 - i * .015)); }
+    if (s < 0) for (let i = 0; i < 3; i++) blade(g, .42 - i * .09, .05, s * (.12 + i * .1), .2 - i * .06, -.02 + (i - 1) * .06, -.1, 0, -s * (.25 + i * .38), i === 1);
+    mesh(lathe([[.175, -.42], [.195, -.52], [.17, -.8]], 8, PI / 8), PE, g); for (const y of [-.43, -.79]) mesh(lathe([[y < -.6 ? .176 : .186, y - .016], [y < -.6 ? .182 : .192, y + .016]], 8, PI / 8), GO, g); mesh(ext([[0, .13], [.05, 0], [0, -.16], [-.05, 0]], .02, .008), AZ, g, 0, -.6, .185); mesh(new THREE.OctahedronGeometry(.03), CY, g, 0, -.6, .21).scale.y = 1.7;
+    blade(g, .4, .045, s * .19, -.74, -.02, 0, 0, -s * .16); bx(.205, .18, .205, NVc, 0, -.88, 0, a); mesh(ext([[-.09, .06], [.09, .06], [.07, -.06], [-.07, -.06]], .02, .008), PE2, g, 0, -.85, .11); });
+  /* ---- legs ---- */
+  pants(NVc, null);
+  both((s, L) => { const g = grp(L, 0, 0, 0); plate([[-.12, .03], [.12, .03], [.13, -.2], [0, -.42], [-.13, -.2]], .035, PE, GO, g, s * .02, 0, .2, -.12, 0, 0, 1.1); plate([[-.13, .03], [.13, .03], [.13, -.22], [0, -.46], [-.13, -.22]], .035, AZ, GO, g, s * .19, 0, .0, 0, s * PI / 2, s * .14, 1.1);
+    mesh(lathe([[.178, -.5], [.196, -.64], [.172, -.86], [.2, -.95]], 8, PI / 8), PE, g); mesh(lathe([[.202, -.93], [.208, -.96]], 8, PI / 8), GO, g); mesh(ext([[0, .1], [.045, 0], [0, -.26], [-.045, 0]], .025, .01), AZ, g, 0, -.68, .185);
+    plate([[0, .16], [.1, .03], [.06, -.09], [0, -.13], [-.06, -.09], [-.1, .03]], .04, GO2, null, g, 0, -.48, .195); mesh(new THREE.OctahedronGeometry(.028), CY, g, 0, -.47, .235).scale.y = 1.5; both(q => mesh(ext([[0, 0], [q * .07, .06], [q * .16, .24], [q * .03, .12]], .02, .006), GO2, g, s * .0 + q * .17, -.62, -.04));
+    bx(.26, .1, .36, NVc, 0, -.95, .04, L); mesh(ext([[-.13, 0], [.13, 0], [.06, .13], [-.06, .13]], .05, .015), PE, g, 0, -.99, .2, -1.0); bx(.275, .025, .39, 0xb5822c, 0, -.992, .045, L); });
+  /* ---- head: swept silver-blue hair in locks, a calm face, thin gold brow band ---- */
+  const HR = mat(0x96a4d2, { emissive: 0x10142c }), HR2 = mat(0x7787c4, { emissive: 0x0c1028 });
+  { const H = grp('b', 0, 0, 0); bx(.47, .08, .47, HR, 0, 2.3, 0); bx(.36, .05, .36, HR, 0, 2.355, -.03); bx(.48, .36, .1, HR2, 0, 2.12, -.235); both(s => { bx(.06, .3, .2, HR2, s * .25, 2.14, -.1); bx(.06, .2, .1, HR, s * .253, 2.18, .1); mesh(horn([[s * .25, 2.2, .17], [s * .285, 2.04, .2], [s * .25, 1.86, .19]], .042, .004, 8, 5), HR, H); });
+    [[-.17, .5, -.1], [-.09, .75, .0], [.0, .85, .03], [.09, .75, .04], [.17, .5, .12], [-.13, .62, -.16], [.13, .62, .16]].forEach(([x, l, b], i) => mesh(horn([[x, 2.26, -.24], [x * 1.15, 2.26 - l * .35, -.34 - (i % 2) * .03], [x * 1.1 + b * .5, 2.26 - l * .75, -.33], [x + b, 2.26 - l, -.4]], .085, .006, 12, 5), i % 2 ? HR : HR2, H));
+    [[-.18, .13], [-.1, .19], [-.02, .13], [.07, .2], [.16, .12]].forEach(([x, l], i) => mesh(horn([[x, 2.31, .2], [x + .03, 2.27, .255], [x + .05, 2.29 - l, .25]], .05, .004, 7, 4), i % 2 ? HR2 : HR, H)); }
+  both(s => { bx(.11, .02, .012, 0x5a669c, s * .1, 2.125, .226, 'b', 0, 0, s * .16); bx(.1, .05, .01, 0xf4f6fc, s * .1, 2.07, .224); bx(.05, .054, .012, 0x1f78d0, s * .095, 2.068, .228); bx(.022, .032, .01, 0x9feaff, s * .095, 2.063, .233); bx(.016, .016, .01, 0xffffff, s * .095 + .012, 2.086, .235); bx(.115, .015, .012, 0x20244a, s * .1, 2.1, .229, 'b', 0, 0, s * .12); });
+  bx(.026, .045, .02, 0xd2a080, 0, 2.015, .228); bx(.072, .014, .01, 0xb06a66, 0, 1.952, .225);
+  { const H = grp('b', 0, 2.2, 0); for (const [w, d, x, z] of [[.025, .3, .29, .06], [.025, .3, -.29, .06]]) mesh(new THREE.BoxGeometry(w, .03, d), GO, H, x, 0, z); both(s => mesh(ext([[0, -.03], [s * .27, .0], [s * .27, .035], [s * .06, .03], [0, .11]], .018, .005), GO2, H, 0, 0, .285)); mesh(new THREE.OctahedronGeometry(.032), CY, H, 0, .03, .31).scale.y = 1.6;
+    both(s => { mesh(ext([[0, 0], [.1, .05], [.3, .2], [.16, .15], [.24, .28], [.06, .14], [-.04, .06]], .018, .006), GO2, H, s * .3, -.01, .0, 0, PI / 2, 0); blade(H, .2, .03, s * .33, .04, -.05, -.75, 0, -s * .12); }); }
+  /* ---- floating crystal crown ---- */
+  { const C = grp('b', 0, 2.64, -.04, 'm5crown'); C.userData.y0 = 2.64; const ti = new THREE.Group(); C.add(ti); const r = mesh(new THREE.TorusGeometry(.27, .012, 5, 40), GO2, ti); r.rotation.x = PI / 2; for (let i = 0; i < 10; i++) { const a = i * PI / 5, b = i % 5 === 0 ? 1.45 : i % 2 ? .7 : 1; const h = new THREE.Group(); h.position.set(Math.sin(a) * .3, .015, Math.cos(a) * .3); h.rotation.set(0, a, 0); ti.add(h); blade(h, .2 * b, .034, 0, 0, 0, .28, 0, 0, i % 2); mesh(new THREE.ConeGeometry(.018, .06, 4), GO, h, 0, -.03, 0, PI); } }
+  /* ---- wings: gold root + pearl arm, then separate crystal blades hovering along the wing line. Every blade slides along its own direction ---- */
+  const ft = m5Fl(), FM = c => ft ? new THREE.MeshBasicMaterial({ map: ft, color: c, transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }) : glow(c, .2), F1 = FM(0x4fb4ff), F2 = FM(0x9a8cff);
+  both(s => { const w = grp('b', s * .15, 1.66, -.36, 'm5wing'); w.userData.side = s; const sl = w.userData.sl = [];
+    mesh(horn([[0, 0, 0], [s * .16, .2, -.05], [s * .4, .42, -.08], [s * .66, .54, -.1]], .055, .012, 16, 6), GO2, w); plate([[.03, -.05], [.2, .08], [.5, .4], [.74, .62], [.42, .5], [.14, .28]].map(p => [p[0] * s, p[1]]), .05, PE, GO, w, 0, 0, -.06, 0, 0, 0, 1.1); mesh(new THREE.OctahedronGeometry(.055), CY, w, s * .3, .3, -.13).scale.set(.7, 1.3, .5);
+    const line = t => [.16 + .78 * t, .06 + .82 * t - .22 * t * t], add = (t, ang, L, wd, gap, z, ph, tint, fl) => { const p = line(t), h = new THREE.Group(), d = [Math.cos(ang) * s, Math.sin(ang)]; h.userData = { dyn: 1, d, ph, g: gap, x: p[0] * s, y: p[1], z }; h.rotation.z = Math.atan2(-d[0], d[1]); w.add(h); sl.push(h);
+      mesh(m5Blade(L, wd, tint), CR, h, 0, .05, 0); mesh(lathe([[.003, -.09], [wd * .3, .0], [wd * .5, .1], [wd * .3, .13]], 6), GO2, h).scale.z = .5; const o = mesh(new THREE.OctahedronGeometry(1), WH, h, 0, L * .42, -wd * .34); o.scale.set(wd * .1, L * .26, .012);
+      if (fl) for (const y of [0, PI / 2]) mesh(new THREE.PlaneGeometry(wd * 5.5, L * 1.5), tint ? F2 : F1, h, 0, L * .8, .0, 0, y, 0); };
+    const N = 8; for (let i = 0; i < N; i++) { const u = i / (N - 1); add(1 - u * .93, .98 - u * 2.15, 1.18 - u * .46 - (i === 0 ? .1 : 0), .088, .1, -.02 - i * .012, i * .7, i % 3 === 2, i % 2 === 0); }
+    for (let i = 0; i < 6; i++) { const u = i / 5; add(.95 - u * .8, .85 - u * 1.95, .46 - u * .12, .062, .02, -.13, 2 + i * .8, i % 2 === 1, 0); }
+    [[1.5, 1.42, .16], [1.86, .86, .13], [1.5, -.2, .12]].forEach(([x, y, L], i) => { const h = new THREE.Group(); h.userData = { dyn: 1, d: [s * .7, .7], ph: i * 2, g: 0, x: x * s, y, z: -.12, f: 1 }; h.rotation.z = -s * .8; w.add(h); sl.push(h); mesh(m5Blade(L, .03, i === 1), CR, h, 0, -L / 2, 0); }); });
+  for (const w of roots) for (const h of (w.userData && w.userData.sl) || []) { const q = h.userData; h.position.set(q.x + q.d[0] * q.g, q.y + q.d[1] * q.g, q.z); }   // icons never run the animator
+  /* ---- ground: gold star ring ---- */
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.64, .675, 44), glow(0x5ab4ff, .5)); ring.position.y = .05; k0.put(ring, 'g'); ring.userData.fx = 'aura'; ring.rotation.x = -PI / 2; for (let i = 0; i < 8; i++) { const a = i * PI / 4, m = new THREE.Mesh(new THREE.CircleGeometry(i % 2 ? .035 : .07, 4), glow(0xffdf90, .75)); m.position.set(Math.cos(a) * .66, Math.sin(a) * .66, .004); m.rotation.z = a; m.scale.x = 1.8; ring.add(m); }
+  for (const g of roots) if (g.isGroup) try { sk19Bake(g); } catch (e) { }
 };
 // the wings breathe at rest, sweep back when you run, beat big while flying over water (WFLY, same clock as every other wing)
 skinAnimate = (o => function (out, T) { o(out, T); let mv = -1;
@@ -29142,12 +29085,14 @@ skinAnimate = (o => function (out, T) { o(out, T); let mv = -1;
     if (mv < 0) { mv = 0; try { mv = Math.min(1, Math.hypot(input.mx || 0, input.mz || 0)); } catch (e) { } }
     const fl = (typeof wFlap === 'function' ? wFlap() : typeof WFLY !== 'undefined' && WFLY.on), s = u.side;
     if (fl) { const f = Math.sin(performance.now() / 1000 * WFLAP_SP); w.rotation.set(0, s * (.25 - f * .2), s * f * .45); }
-    else { const b = Math.sin(T * 1.6); w.rotation.set(0, s * (.18 + mv * .35 + b * .06), s * (b * .05 - mv * .08)); } } })(skinAnimate);
+    else { const b = Math.sin(T * 1.6); w.rotation.set(0, s * (.18 + mv * .35 + b * .06), s * (b * .05 - mv * .08)); }
+    // 天穹神裔: the blades drift along their own lines; running / beating opens the gaps
+    if (u.sl) { u.o = (u.o || 0) + ((fl ? 1 : mv * .35) - (u.o || 0)) * .12; for (const h of u.sl) { const q = h.userData, g = q.g + Math.sin(T * 1.5 + q.ph) * (q.f ? .06 : .022) + u.o * (q.f ? .3 : .11); h.position.set(q.x + q.d[0] * g, q.y + q.d[1] * g, q.z); } } }
+  for (const c of out || []) if (c.userData && c.userData.fx === 'm5crown') { c.position.y = c.userData.y0 + Math.sin(T * 1.8) * .025; c.rotation.y = T * .45; } })(skinAnimate);
 try { SKIN_P.myth = [
-  { pts: 'body', rate: 10, life: 1.5, v: [0, .6, 0], sp: .3, col: [0xffe08a, 0x8ff4ff, 0xffffff], sz: .04 },
-  { pts: [[-1.25, 2.2, -.5], [1.25, 2.2, -.5], [-1.4, 1.3, -.6], [1.4, 1.3, -.6], [-.7, .9, -.5], [.7, .9, -.5]], rate: 26, life: .8, v: [0, .25, -.5], sp: .3, col: [0x8ff4ff, 0xc8b0ff, 0xffe08a], sz: .05, moving: 1 },
-  { pts: [[-1, 1.9, -.45], [1, 1.9, -.45]], rate: 5, life: 1.4, v: [0, .4, -.1], sp: .5, col: [0xc8b0ff, 0x8ff4ff], sz: .035 }]; } catch (e) { }
-try { SKINS.myth.d = '象牙白与金色的天穹神铠：盾形胸甲描着金纹，圆肩甲上立着小水晶羽，白金长发配金色羽冠，头顶旋转的光环；背后一对水晶羽翼——金色翼骨挂着三层带金边的多面水晶羽毛，从青色渐变到紫色，会呼吸；两条天女飘带随风飞舞，脚下光圈流转。'; } catch (e) { }
+  { pts: [[-1.3, 2.4, -.5], [1.3, 2.4, -.5], [-1.5, 1.6, -.5], [1.5, 1.6, -.5], [-.7, 1.0, -.5], [.7, 1.0, -.5]], rate: 24, life: .8, v: [0, .25, -.5], sp: .3, col: [0x6fd0ff, 0xb8a8ff, 0xeafbff], sz: .05, moving: 1 },
+  { pts: [[-1.2, 2.2, -.45], [1.2, 2.2, -.45], [0, 2.7, 0], [-.8, 1.3, -.45], [.8, 1.3, -.45]], rate: 7, life: 1.5, v: [0, .3, -.05], sp: .35, col: [0x8fe8ff, 0xffdf90], sz: .035 }]; } catch (e) { }
+try { SKINS.myth.d = '珍珠白的胸甲叠在深蓝珐琅上，暗金描边，肩甲一层层向上扬起。背后一对悬浮的水晶羽翼：每一片水晶都不碰在一起，绕着金色翼骨飘着，跑起来会张开；头顶浮着一圈会转的水晶冠，长衣从夜空蓝渐变到黎明的光。'; } catch (e) { }
 /* ============ 神话时装「天穹机神」(owner 23 Nov: 「本来的（旧天穹神裔）可以做成一个新的皮肤，改动一下变成机甲皮肤」) ============
    Built from the old 天穹神裔 layout (box plate armour, shard-fan wings, rear ring, spinning ring over the head), turned into a mecha:
    - white + gunmetal armour plates, gold trim, cyan energy lines; a hexagonal arc reactor in the chest that pulses
@@ -45656,8 +45601,8 @@ function sk19Bake(node) { const by = new Map(), dyn = [], dead = [];
   const walk = (o, M) => { for (const c of o.children.slice()) { const u = c.userData || {}; if (u.fx || u.dyn) { dyn.push(c); if (o !== node) return false; continue; } c.updateMatrix(); const W = new THREE.Matrix4().multiplyMatrices(M, c.matrix);
       if (c.isMesh) { if (!by.has(c.material)) by.set(c.material, []); by.get(c.material).push([c.geometry, W]); } else if (!c.isGroup) { if (o !== node) return false; continue; }
       if (c.children.length && walk(c, W) === false) return false; if (o === node) dead.push(c); } return true; };
-  if (walk(node, new THREE.Matrix4()) !== false) { const add = []; for (const [m, L] of by) { const P = [], N = [], U = []; const v = new THREE.Vector3(); for (const [g0, W] of L) { const g = g0.index ? g0.toNonIndexed() : g0, p = g.attributes.position, n = g.attributes.normal, t = g.attributes.uv, nm = new THREE.Matrix3().getNormalMatrix(W); for (let i = 0; i < p.count; i++) { v.set(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(W); P.push(v.x, v.y, v.z); v.set(n.getX(i), n.getY(i), n.getZ(i)).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); U.push(t ? t.getX(i) : 0, t ? t.getY(i) : 0); } }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); add.push(new THREE.Mesh(g, m)); }
+  if (walk(node, new THREE.Matrix4()) !== false) { const add = []; for (const [m, L] of by) { const P = [], N = [], U = [], K = m.vertexColors ? [] : null; const v = new THREE.Vector3(); for (const [g0, W] of L) { const g = g0.index ? g0.toNonIndexed() : g0, p = g.attributes.position, n = g.attributes.normal, t = g.attributes.uv, nm = new THREE.Matrix3().getNormalMatrix(W); for (let i = 0; i < p.count; i++) { v.set(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(W); P.push(v.x, v.y, v.z); v.set(n.getX(i), n.getY(i), n.getZ(i)).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); U.push(t ? t.getX(i) : 0, t ? t.getY(i) : 0); if (K) { const c = g.attributes.color; K.push(c ? c.getX(i) : 1, c ? c.getY(i) : 1, c ? c.getZ(i) : 1); } } }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); if (K) g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); add.push(new THREE.Mesh(g, m)); }
     for (const c of dead) { c.traverse(q => { if (q.isMesh) q.geometry.dispose(); }); node.remove(c); } for (const m of add) node.add(m); }
   for (const d of dyn) if (!d.isMesh) sk19Bake(d); }
 for (const key of ['astral', 'thunder']) SKIN_BUILD[key] = (o => function (k) { const L = [], pt = k.put; o(Object.assign({}, k, { put: (m, p) => { L.push(m); return pt(m, p); } })); for (const g of L) if (g.isGroup && !(g.parent && g.parent.userData && g.parent.userData.fx === 'm2chain')) try { sk19Bake(g); } catch (e) { } })(SKIN_BUILD[key]);
@@ -54882,4 +54827,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797918532').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797920070').catch(()=>{});</script></body></html>
