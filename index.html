@@ -52749,13 +52749,14 @@ setTimeout(() => { try { icpRun(); } catch (e) { } }, 4000);
 ICP_KEYS.forEach(k => { const f = IMODEL[k]; IMODEL[k] = g => { try { f(g); } catch (e) { while (g.children && g.children.length) g.remove(g.children[0]); _bx(.6, .8, .2, k === 'elock' ? 0x2f7fd0 : k === 'eluck' ? 0xe8b23c : 0xc9b27a, 0, 0, 0, g); } }; });
 /* ===== 首页 + 选角色 2.0 (owner 22 Dec, OK'd the sketch: 「继续游戏」 straight into the last character, 3D figure on the
    character page, the small things at the bottom) =====
-   TITLE (#start): the 3D dusk scene + poster of z_cover stay. At the bottom a card 「上次玩的」 (name · Lv · 战力 · 第几章 · when)
-   and ONE big button: 继续游戏 (startChar of the last character) / 开始游戏 (first start: login → list) / 读取中…
-   A row under it: 换角色 · 设置 · 公告. The old #goStart stays in the page (hidden) — other code clicks it (z_swfast).
-   CHARACTERS (#chars): the old list (#charList, z_fb / z_backup add to it) is hidden; t2Chars draws a 3D turning figure of the
-   chosen character (12 frames rendered once with the main renderer into a target), its numbers, a row of character tiles
+   TITLE (#start): the 3D dusk scene + poster of z_cover stay. At the bottom the 换角色 bar (#t2card: name · Lv · 战力 · 第几章,
+   tap = character page; owner 22 Dec, it used to be a dead 「上次玩的」 card) and ONE big button: 继续游戏 (startChar of the last
+   character) / 开始游戏 (first start: login → list) / 读取中… 设置 and 公告 are two small icon buttons in the top-right corner.
+   The old #goStart stays in the page (hidden) — other code clicks it (z_swfast).
+   CHARACTERS (#chars): the old list (#charList, z_fb / z_backup add to it) is hidden; t2Chars draws a LIVE 3D figure of the
+   chosen character (t2Fig + t2Loop: turns by itself, drag to spin; the island behind the page is not drawn meanwhile = COVER.still), its numbers, a row of character tiles
    + 「＋」 (opens the name box), 进入游戏, and small 备份存档 / 联机房间 / 删除 (two taps) / 登录方式 at the bottom. */
-const T2S = { sel: null, fr: [], fi: 0, key: '', iv: 0, tmr: 0, delA: 0, newOpen: false };
+const T2S = { sel: null, key: '', delA: 0, R: null, sc: null, cam: null, h: null, raf: 0, t: 0, last: 0, yaw: .35, v: .55, drag: null };
 function t2Last() { try { if (!Acct.ready || !Acct.chars.length) return null; let id = ''; try { const r = JSON.parse(lsGet('ember_live') || 'null'); id = r && r.id; } catch (e) { }
   return Acct.chars.find(c => c.id === id) || Acct.chars.slice().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0]; } catch (e) { return null; } }
 function t2Ch(c) { try { const sy = c.d && c.d.sh && c.d.sh.sy, k = sy ? sy[0] | 0 : 0; if (k <= 0) return T2('新手教学', 'Tutorial'); if (k >= STORY.length) return T2('第一部完', 'Part 1 done');
@@ -52764,17 +52765,17 @@ function t2Meta(c) { return 'Lv.' + (c.level | 0) + ' · ' + T2('战力', 'Power
 function t2Css() { if ($('t2Css')) return; const s = document.createElement('style'); s.id = 't2Css'; s.textContent =
   '#start #goStart,#start .cvTip{display:none!important}#start .keys,#start>p{display:none!important}' +
   '#t2box{position:absolute;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(340px,86vw);display:flex;flex-direction:column;gap:9px;z-index:5;pointer-events:auto}' +
-  '#t2card{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:rgba(12,10,14,.62);border:1px solid rgba(255,190,120,.28);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}' +
+  '#t2card{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;text-align:left;font:inherit;width:100%;box-sizing:border-box;touch-action:manipulation;background:rgba(12,10,14,.62);border:1px solid rgba(255,190,120,.28);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}' +
   '#t2card .av{width:38px;height:38px;border-radius:50%;flex:0 0 38px;background:radial-gradient(circle at 50% 38%,#ffcf8a,#b85a1e 70%);display:flex;align-items:center;justify-content:center;font:700 17px sans-serif;color:#2a1306}' +
-  '#t2card .tx{flex:1;min-width:0}#t2card small{display:block;color:#ffcf9a;font-size:10px;letter-spacing:.1em}#t2card b{display:block;color:#fff;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#t2card span{display:block;color:#cdbdb0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '#t2card .tx{flex:1;min-width:0}#t2card .sw{flex:none;display:flex;align-items:center;gap:4px;color:#ffcf9a;font-size:13px;font-weight:700}#t2card .sw svg{width:16px;height:16px}#t2card:active{background:rgba(60,34,18,.8)}#t2card b{display:block;color:#fff;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#t2card span{display:block;color:#cdbdb0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
   '#t2go{font:700 19px sans-serif;letter-spacing:.3em;padding:14px 0;border:0;border-radius:9px;color:#1e0c02;background:linear-gradient(180deg,#ffb35a,#f07a2c);box-shadow:0 0 24px rgba(255,140,40,.5);clip-path:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%)}' +
-  '#t2go.wait{opacity:.6}#t2row{display:flex;justify-content:space-around}#t2row button{background:none;border:0;color:#e8d6c6;font-size:13px;padding:6px 10px;text-shadow:0 1px 3px #000}' +
+  '#t2go.wait{opacity:.6}#t2top{position:absolute;top:max(12px,calc(env(safe-area-inset-top) + 6px));right:max(12px,calc(env(safe-area-inset-right) + 6px));display:flex;gap:10px;z-index:6;pointer-events:auto}#t2top button{width:40px;height:40px;padding:0;border-radius:50%;border:1px solid rgba(255,210,160,.4);background:rgba(12,10,14,.55);color:#ffe6cc;display:flex;align-items:center;justify-content:center;touch-action:manipulation}#t2top svg{width:21px;height:21px}#t2top button:active{background:rgba(90,50,24,.8)}' +
   '#t2news{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}#t2news>div{width:min(360px,88vw);max-height:70vh;overflow:auto;background:#141618;border:1px solid #3a3d42;border-radius:10px;padding:14px 16px;color:#ddd;font-size:13px;line-height:1.6}#t2news h3{margin:0 0 6px;color:#ffb35a}#t2news li{margin:3px 0}' +
   '@media (max-height:500px){#t2box{left:50%;transform:translateX(-50%);width:290px;bottom:10px;gap:6px}#t2go{padding:10px 0;font-size:17px}}' +
   /* characters */
   '#chars.c2 #charList,#chars.c2 .newrow,#chars.c2>.snote:not(#acctNote),#chars.c2>h2{display:none!important}#chars.c2.nw #c2new,#chars.c2.rm #c2room{display:flex!important}#c2new,#c2room{width:min(420px,100%);margin:0 auto}' +
   '#chars.c2{padding-top:max(10px,env(safe-area-inset-top));background:radial-gradient(ellipse at 50% 28%,#3a2416 0%,#141012 55%,#0b0a0c 100%)!important}#c2{width:min(420px,100%);margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:8px}' +
-  '#c2fig{width:220px;height:280px;position:relative}#c2fig img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 8px 10px rgba(0,0,0,.6))}#c2fig .flr{position:absolute;left:20%;right:20%;bottom:6px;height:16px;border-radius:50%;background:radial-gradient(rgba(255,150,60,.35),transparent 70%)}' +
+  '#c2fig{width:220px;height:280px;position:relative}#c2fig canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab}#c2fig .flr{position:absolute;left:20%;right:20%;bottom:6px;height:16px;border-radius:50%;background:radial-gradient(rgba(255,150,60,.35),transparent 70%)}' +
   '#c2nm{font-size:20px;font-weight:700;color:#fff}#c2mt{font-size:12px;color:#cdbdb0;text-align:center}' +
   '#c2tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;width:100%}#c2tiles button{height:52px;border-radius:8px;background:#1a1c1f;border:1px solid #33363b;color:#ddd;font-size:12px;line-height:1.25;padding:2px;overflow:hidden}#c2tiles button.on{border-color:#f07a2c;box-shadow:0 0 0 1px #f07a2c inset;color:#fff}#c2tiles button small{display:block;color:#9a8f86;font-size:10px}#c2tiles .add{font-size:22px;color:#9a8f86;border-style:dashed}' +
   '#c2go{width:100%;font:700 18px sans-serif;letter-spacing:.25em;padding:13px 0;border:0;border-radius:9px;color:#1e0c02;background:linear-gradient(180deg,#ffb35a,#f07a2c);clip-path:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%)}#c2go:disabled{opacity:.5}' +
@@ -52786,13 +52787,17 @@ function t2Css() { if ($('t2Css')) return; const s = document.createElement('sty
 function t2Title() {
   const st = $('start'); if (!st || !st.querySelector) return; t2Css();
   let box = $('t2box'); if (!box) { box = document.createElement('div'); box.id = 't2box';
-    box.innerHTML = '<div id="t2card"><div class="av"></div><div class="tx"><small>' + T2('上次玩的', 'LAST PLAYED') + '</small><b></b><span></span></div></div><button id="t2go"></button>'
-      + '<div id="t2row"><button data-a="ch">' + T2('换角色', 'Characters') + '</button><button data-a="set">' + T2('设置', 'Settings') + '</button><button data-a="news">' + T2('公告', 'News') + '</button></div>';
+    const ic = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
+    box.innerHTML = '<button id="t2card"><div class="av"></div><div class="tx"><b></b><span></span></div><div class="sw">' + ic('<path d="M4 8h14l-4-4M20 16H6l4 4"/>') + T2('换角色', 'Switch') + '</div></button><button id="t2go"></button>';
     st.appendChild(box);
+    const top = document.createElement('div'); top.id = 't2top';
+    top.innerHTML = '<button data-a="news" aria-label="' + T2('公告', 'News') + '">' + ic('<path d="M4 10v4h3l8 4V6l-8 4zM18.5 9.5a4 4 0 0 1 0 5M8 14.5l1.2 4.5h2"/>') + '</button><button data-a="set" aria-label="' + T2('设置', 'Settings') + '">'
+      + ic('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.85 1.85M16.65 16.65l1.85 1.85M18.5 5.5l-1.85 1.85M7.35 16.65L5.5 18.5"/><circle cx="12" cy="12" r="6.6"/>') + '</button>';
+    st.appendChild(top);
     $('t2go').addEventListener('click', t2Go);
-    box.querySelectorAll('#t2row button').forEach(b => b.addEventListener('click', () => { const a = b.dataset.a;
-      if (a === 'ch') { try { audioInit(); } catch (e) { } $('goStart').click(); }
-      else if (a === 'set') { try { openPanel('settings', renderSettings); } catch (e) { feed(T2('进入游戏后再打开设置', 'Open settings after entering the game'), '#ffc94a'); } }
+    $('t2card').addEventListener('click', () => { if (!Acct.ready) return; try { audioInit(); } catch (e) { } $('goStart').click(); });
+    top.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.a === 'set') { try { openPanel('settings', renderSettings); } catch (e) { feed(T2('进入游戏后再打开设置', 'Open settings after entering the game'), '#ffc94a'); } }
       else t2News(); })); }
   const card = $('t2card'), go = $('t2go'), c = t2Last(), first = typeof fbMode === 'function' && !fbMode();
   if (first) { card.style.display = 'none'; go.textContent = T2('开始游戏', 'START'); go.className = ''; return; }
@@ -52800,7 +52805,7 @@ function t2Title() {
     go.textContent = T2('读取中', 'LOADING'); go.className = 'wait'; return; }
   if (!c) { card.style.display = 'none'; go.textContent = T2('创建角色', 'NEW CHARACTER'); go.className = ''; return; }
   card.style.display = 'flex'; const nm = cleanName(c.name) || T2('幸存者', 'Survivor');
-  card.querySelector('.av').textContent = nm.slice(0, 1); card.querySelector('b').textContent = nm; card.querySelector('span').textContent = t2Meta(c) + ' · ' + t2Ch(c) + ' · ' + timeAgo(c.savedAt);
+  card.querySelector('.av').textContent = nm.slice(0, 1); card.querySelector('b').textContent = nm; card.querySelector('span').textContent = t2Meta(c) + ' · ' + t2Ch(c);
   go.textContent = T2('继续游戏', 'CONTINUE'); go.className = '';
 }
 function t2Go() { try { audioInit(); } catch (e) { } const first = typeof fbMode === 'function' && !fbMode();
@@ -52813,24 +52818,35 @@ function t2News() { const o = document.createElement('div'); o.id = 't2news'; o.
   o.addEventListener('click', () => o.remove()); document.body.appendChild(o); }
 setInterval(() => { try { if ($('start') && $('start').classList.contains('show')) t2Title(); } catch (e) { } }, 300);
 /* ---------- characters ---------- */
+/* live figure: drawn every frame (it used to be 12 still pictures swapped 4 times a second = jerky) */
+function t2FigFree() { if (T2S.h) { T2S.sc.remove(T2S.h.g); try { memFree(T2S.h.g); } catch (e) { } T2S.h = null; } T2S.key = ''; }
 function t2Fig(c) {
-  // 12 frames of the character turning, rendered once with the main renderer (a new WebGL context can fail on iPhone)
-  const key = c ? c.id + '|' + (c.savedAt || 0) : 'new'; if (T2S.key === key && T2S.fr.length) return; T2S.key = key; T2S.fr = []; T2S.fi = 0;
-  if (!c || typeof makeHuman !== 'function' || typeof renderer === 'undefined') return;
-  const W = 330, H = 420, R = renderer, RT = new THREE.WebGLRenderTarget(W, H), cc0 = new THREE.Color(), ca0 = R.getClearAlpha ? R.getClearAlpha() : 1; if (R.getClearColor) R.getClearColor(cc0);
-  const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xfff0e0, 0x302018, .75));
-  const l1 = new THREE.DirectionalLight(0xffe0c0, 1.15); l1.position.set(2, 4, 3); sc.add(l1); const l2 = new THREE.DirectionalLight(0x9fb8ff, .7); l2.position.set(-3, 2, -3); sc.add(l2);
+  const key = c ? c.id + '|' + (c.savedAt || 0) : ''; if (T2S.key === key && (T2S.h || !c)) return;
+  t2FigFree(); T2S.key = key;
+  if (!T2S.R) { const W = 220, H = 280, cv = document.createElement('canvas'), R = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true });
+    R.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); R.setSize(W, H, false); if (R.setClearColor) R.setClearColor(0x000000, 0);
+    const sc = new THREE.Scene(); sc.add(new THREE.HemisphereLight(0xfff0e0, 0x302018, .75));
+    const l1 = new THREE.DirectionalLight(0xffe0c0, 1.15); l1.position.set(2, 4, 3); sc.add(l1); const l2 = new THREE.DirectionalLight(0x9fb8ff, .7); l2.position.set(-3, 2, -3); sc.add(l2);
+    T2S.R = R; T2S.sc = sc; T2S.cam = new THREE.PerspectiveCamera(30, W / H, .05, 100);
+    /* sideways drag spins, up / down still scrolls the page (touch-action pan-y) */
+    cv.addEventListener('pointerdown', e => { T2S.drag = { x: e.clientX, t: performance.now() }; T2S.v = 0; try { cv.setPointerCapture(e.pointerId); } catch (er) { } });
+    cv.addEventListener('pointermove', e => { const d = T2S.drag; if (!d) return; const n = performance.now(), k = (e.clientX - d.x) * .013; T2S.yaw += k; T2S.v = T2S.v * .6 + .4 * k / Math.max(.008, (n - d.t) / 1000); d.x = e.clientX; d.t = n; });
+    const up = () => { if (T2S.drag && performance.now() - T2S.drag.t > 90) T2S.v = 0; T2S.drag = null; T2S.v = Math.max(-9, Math.min(9, T2S.v)); }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); }
+  if (!c) return;
   const s0 = S.skin, g0 = S.gear; let h = null;
   try { const d = c.d || {}; h = makeHuman({ skin: 0xe0b090, shirt: 0x2d6f7a, pants: 0x2a2a33 }); S.skin = (d.sh && d.sh.s) || ''; S.gear = d.gear || {}; dressPlayer(h); outfitOn(h, d.gear || {}); }
   catch (e) { } finally { S.skin = s0; S.gear = g0; }
-  if (!h) return; sc.add(h.g); h.g.updateMatrixWorld(true);
-  const bb = new THREE.Box3().setFromObject(h.g), cy = (bb.min.y + bb.max.y) / 2, hh = Math.max(2.2, bb.max.y - bb.min.y) * 1.08;
-  const cam = new THREE.PerspectiveCamera(30, W / H, .05, 100), dist = (hh / 2) / Math.tan(15 * Math.PI / 180); cam.position.set(0, cy + .15, dist); cam.lookAt(0, cy, 0);
-  try { R.setRenderTarget(RT); R.setClearColor(0x000000, 0);
-    for (let i = 0; i < 12; i++) { h.g.rotation.y = -.5 + i / 12 * Math.PI * 2; h.g.updateMatrixWorld(true); R.clear(true, true, true); R.render(sc, cam);
-      const px = new Uint8Array(W * H * 4); R.readRenderTargetPixels(RT, 0, 0, W, H, px); const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'), im = x.createImageData(W, H);
-      for (let y = 0; y < H; y++) im.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); x.putImageData(im, 0, 0); T2S.fr.push(cv.toDataURL('image/png')); }
-  } catch (e) { } finally { R.setRenderTarget(null); R.setClearColor(cc0, ca0); try { RT.dispose(); } catch (e) { } try { memFree && memFree(h.g); } catch (e) { } }
+  if (!h) return; T2S.h = h; T2S.yaw = .35; T2S.v = .55; T2S.sc.add(h.g); h.g.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(h.g), cy = (bb.min.y + bb.max.y) / 2, hh = Math.max(2.2, bb.max.y - bb.min.y) * 1.08, cam = T2S.cam;
+  cam.position.set(0, cy + .15, (hh / 2) / Math.tan(15 * Math.PI / 180)); cam.lookAt(0, cy, 0);
+}
+function t2Loop() {
+  const o = $('chars'), on = o && o.classList.contains('show') && !S.started; if (typeof COVER !== 'undefined') COVER.still = !!on;
+  if (!on) { T2S.raf = 0; t2FigFree(); return; }
+  T2S.raf = requestAnimationFrame(t2Loop); const n = performance.now(), dt = Math.min(.05, (n - T2S.last) / 1000 || 0), h = T2S.h; T2S.last = n; if (!h || document.hidden) return;
+  T2S.t += dt; if (!T2S.drag) { T2S.v += (.55 - T2S.v) * Math.min(1, dt * 2.2); T2S.yaw += T2S.v * dt; }
+  h.g.rotation.y = T2S.yaw; try { skinAnimate(h._outfit, T2S.t); } catch (e) { }
+  try { T2S.R.render(T2S.sc, T2S.cam); } catch (e) { }
 }
 function t2Chars() {
   const o = $('chars'); if (!o || !o.querySelector) return; t2Css(); o.classList.add('c2');
@@ -52838,7 +52854,7 @@ function t2Chars() {
   let v = $('c2'); if (!v) { v = document.createElement('div'); v.id = 'c2'; const note = $('acctNote'); o.insertBefore(v, note ? note.nextSibling : o.firstChild); }
   const L = Acct.ready ? Acct.chars.slice() : []; if (!T2S.sel || !L.find(c => c.id === T2S.sel)) { const l = t2Last(); T2S.sel = l ? l.id : null; }
   const c = L.find(x => x.id === T2S.sel) || null;
-  v.innerHTML = '<div id="c2fig"><div class="flr"></div><img alt=""></div><div id="c2nm"></div><div id="c2mt"></div><div id="c2tiles"></div><button id="c2go"></button><div id="c2sm"></div>';
+  v.innerHTML = '<div id="c2fig"><div class="flr"></div></div><div id="c2nm"></div><div id="c2mt"></div><div id="c2tiles"></div><button id="c2go"></button><div id="c2sm"></div>';
   if (c) { v.querySelector('#c2nm').textContent = cleanName(c.name) || T2('幸存者', 'Survivor'); v.querySelector('#c2mt').textContent = t2Meta(c) + ' · ' + t2Ch(c) + ' · ' + timeAgo(c.savedAt); }
   else { v.querySelector('#c2nm').textContent = Acct.ready ? T2('还没有角色', 'No characters yet') : T2('正在读取存档…', 'Loading saves…'); v.querySelector('#c2mt').textContent = Acct.ready ? T2('点下面的「＋」起个名字', 'Tap + below to name one') : ''; }
   const tiles = v.querySelector('#c2tiles');
@@ -52856,10 +52872,9 @@ function t2Chars() {
         setTimeout(() => { if (Date.now() - T2S.delA >= 4000 && d.isConnected) { d.textContent = T2('删除', 'Delete'); d.classList.remove('armed'); } }, 4100); return; }
       T2S.delA = 0; T2S.sel = null; deleteChar(c.id); }); }
   if (typeof loginShow === 'function') btn(T2('登录方式', 'Sign-in'), loginShow);
-  // figure: draw now (a few ms), then turn it
-  try { t2Fig(c); } catch (e) { }
-  const img = v.querySelector('#c2fig img'); if (T2S.fr.length) img.src = T2S.fr[T2S.fi % T2S.fr.length]; else img.style.visibility = 'hidden';
-  if (!T2S.iv) T2S.iv = setInterval(() => { const im = document.querySelector('#c2fig img'); if (!im || !T2S.fr.length || !$('chars').classList.contains('show')) return; T2S.fi = (T2S.fi + 1) % T2S.fr.length; im.src = T2S.fr[T2S.fi]; }, 260);
+  try { t2Fig(c); if (T2S.R) v.querySelector('#c2fig').appendChild(T2S.R.domElement); } catch (e) { console.warn('t2Fig', e); }
+  if (T2S.R) T2S.R.domElement.style.visibility = T2S.h ? 'visible' : 'hidden';
+  if (!T2S.raf && o.classList.contains('show')) { T2S.last = performance.now(); T2S.raf = requestAnimationFrame(t2Loop); }
 }
 renderChars = (o => function () { o.apply(this, arguments); try { t2Chars(); } catch (e) { console.warn('t2Chars', e); } })(renderChars);
 /* ============ 末日军工风 · 统一界面风格（owner 21 Dec: 金色版看起来奇怪 → 参考末日/射击手游） ============
@@ -53994,6 +54009,8 @@ window.addEventListener('unhandledrejection', ev => { const r = ev.reason; if (r
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(.05, clock.getDelta());
+  /* the character page covers the island completely: don't draw it, the turning figure gets the time */
+  if (!S.started && typeof COVER !== 'undefined' && COVER.still) return;
   if (S.started) { try { update(dt); } catch (e) { showErr(e); } } else if (typeof COVER !== 'undefined' && COVER.on) { S.t += dt; coverCam(dt); } else { S.t += dt; camPos.set(Math.sin(S.t * .12) * 26, 10 + Math.sin(S.t * .2) * 2, HOME.z + 22 + Math.cos(S.t * .12) * 8); camera.position.copy(camPos); camera.lookAt(HOME.x, 2, HOME.z); updateFx(dt); placeSky(camera); waterTick(dt); }
   // each of these on its own: one that breaks (audio or network after the app comes back from the background) must never stop the picture
   SF(dayNightTick, dt);
@@ -54013,4 +54030,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797907085').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797908562').catch(()=>{});</script></body></html>
