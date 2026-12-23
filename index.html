@@ -1141,7 +1141,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798003734";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798005149";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -1310,7 +1310,16 @@ const fillLight = new THREE.DirectionalLight(0x8a8ac0, 0.4); fillLight.position.
 
 /* ============ graphics quality: 高 = sharp + 2048 soft shadows, 中 = 1024 shadows, 低 = no shadows, 1x pixels ============ */
 const QUALITY = { high: { n: '高', pr: 2, sh: 2048 }, mid: { n: '中', pr: 1.5, sh: 1024 }, low: { n: '低', pr: 1, sh: 0 } };
-let gq = (() => { try { const v = localStorage.getItem('ember_q'); if (QUALITY[v]) return v; } catch (e) { } try { return (navigator.maxTouchPoints > 0 || /Mobi/.test(navigator.userAgent || '')) ? 'mid' : 'high'; } catch (e) { return 'mid'; } })();
+/* which 画质 a device starts with (23 Dec, owner: 8 GB / 4 GB phones must not lag). Memory says little (cheap 8 GB phones have a weak graphics chip),
+   so the chip's name counts first. A choice made by hand in Settings (ember_qm) is never changed; 高 saved on a phone was always chosen by hand. */
+const QWEAK = /Adreno[^\d]*([345]\d\d|6[01]\d)\b|Mali-(T|4\d\d|G31|G51|G52|G57|G68)|PowerVR|VideoCore|SwiftShader|llvmpipe/i;
+function qualityTouch() { try { return navigator.maxTouchPoints > 0 || /Mobi/.test(navigator.userAgent || ''); } catch (e) { return true; } }
+function qualityPick() {
+  let gpu = ''; try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); gpu = String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER) || ''); } catch (e) { }
+  try { if (QWEAK.test(gpu) || (navigator.deviceMemory && navigator.deviceMemory <= 4)) return 'low'; } catch (e) { }
+  return qualityTouch() || /Intel/i.test(gpu) ? 'mid' : 'high'; }
+function qualityManual() { try { return localStorage.getItem('ember_qm') === '1' || (localStorage.getItem('ember_q') === 'high' && qualityTouch()); } catch (e) { return false; } }
+let gq = (() => { let v = null; try { v = localStorage.getItem('ember_q'); } catch (e) { } if (QUALITY[v] && (v === 'low' || qualityManual())) return v; const p = qualityPick(); return QUALITY[v] && p !== 'low' ? v : p; })();
 if (sunLight.target) scene.add(sunLight.target);
 function applyQuality(q) {
   gq = QUALITY[q] ? q : 'mid'; const Q = QUALITY[gq];
@@ -26157,26 +26166,32 @@ function perfSetPr(p) { APERF.pr = p; try { renderer.setPixelRatio(p); resize();
 /* 23 Dec: the old rule only woke up under 25 FPS. Now: two seconds under 80% of the wanted rate → ¼ step fewer pixels (½ when it is very slow), never under
    PERF_MIN (the picture must stay sharp) unless it really crawls. Up again only after a long smooth stretch, and every time going up failed the next try waits
    twice as long, so it never swings to and fro. If fewer pixels don't help (battery saver holds a phone at 30, or the time goes elsewhere) they are given back. */
-const PERF_MIN = { high: 1.75, mid: 1.25, low: 1 }, PST = { hold: 0, need: 12, up: 0, seq: [] };
+const PERF_MIN = { high: 1.75, mid: 1.25, low: .75 }, PST = { hold: 0, need: 12, up: 0, seq: [] };
 function perfStart() { const m = perfMaxPr(); return m > 2.5 ? 2.5 : m; }   // 3× is 44% more pixels than 2.5× and nobody sees it on a phone: only used when there is time left
 function perfAuto(live) { const max = perfMaxPr(), cur = APERF.pr != null ? APERF.pr : renderer.getPixelRatio(), want = typeof FPSC !== 'undefined' && FPSC.cap === 30 ? 30 : 60, f = APERF.fps / want, P = PST;
   if (!APERF.auto) { if (APERF.pr != null && APERF.pr < max) perfSetPr(max); APERF.pr = null; return; }
   if (APERF.pr == null) { perfSetPr(perfStart()); APERF.cool = 3; return; }
   if (APERF.pr > max) { perfSetPr(max); return; }
   if (!live) { APERF.low = APERF.high = 0; return; } if (APERF.cool > 0) { APERF.cool--; return; } if (P.up > 0) P.up--; if (P.hold > 0) { P.hold--; return; }
-  const min = Math.min(max, APERF.fps < 22 ? 1.25 : PERF_MIN[gq] || 1);
+  const min = Math.min(max, gq === 'low' ? PERF_MIN.low : APERF.fps < 22 ? 1.25 : PERF_MIN[gq] || 1);
   if (f < .8) { APERF.high = 0; if (++APERF.low < 2) return; APERF.low = 0; if (P.up > 0) { P.need = Math.min(180, P.need * 2); P.up = 0; }
     P.seq.push([cur, APERF.fps]); if (P.seq.length > 2) { const a = P.seq[P.seq.length - 3]; if (APERF.fps < a[1] * 1.08) { P.seq = []; P.hold = 90; APERF.cool = 3; if (a[0] > cur) perfSetPr(Math.min(max, a[0])); return; } }
     if (cur > min) { perfSetPr(Math.max(min, Math.round((cur - (f < .5 ? .5 : .25)) * 4) / 4)); APERF.cool = 2; } }
   else if (f > .93) { APERF.low = 0; P.seq = []; if (++APERF.high >= P.need && cur < max) { APERF.high = 0; P.up = 12; APERF.cool = 2; perfSetPr(Math.min(max, Math.round((cur + .25) * 4) / 4)); } }
   else { APERF.low = APERF.high = 0; } }
+/* fewer pixels were not enough: 12 slow seconds (net) in real play → one 画质 step down (高 → 中 → 低), kept for the next start. A 画质 chosen by hand stays; the player only gets one hint. */
+const PDROP = { bad: 0, told: 0 };
+function perfDrop(live) { if (!APERF.auto || !live || gq === 'low') { PDROP.bad = 0; return; }
+  const cap = typeof FPSC !== 'undefined' && FPSC.cap === 30; PDROP.bad = APERF.fps < (cap ? 22 : 26) ? PDROP.bad + 1 : Math.max(0, PDROP.bad - 2); if (PDROP.bad < 12) return; PDROP.bad = 0;
+  if (qualityManual()) { if (!PDROP.told) { PDROP.told = 1; feed(T2('手机有点吃力，可以在「设置 → 画面」把画质调低', 'Your phone is struggling: lower the graphics in Settings'), '#ffd089'); } return; }
+  applyQuality(gq === 'high' ? 'mid' : 'low'); feed(T2('为了不卡，画质自动调到「' + QUALITY[gq].n + '」，设置里可以改回来', 'Graphics lowered to keep the game smooth (Settings to change)'), '#7de0ff'); }
 function perfLoop(now) { if (!PERF_ON) return;
   if (!APERF.t0) { APERF.t0 = now; return; } APERF.n++; const el = now - APERF.t0; if (el > 2500) { APERF.t0 = now; APERF.n = 0; return; }   // the game was paused: not a slow frame
   if (el < 1000) return;
   APERF.fps = APERF.n * 1000 / el; APERF.n = 0; APERF.t0 = now;
   const live = typeof S !== 'undefined' && S.started && !S.paused && document.visibilityState === 'visible';
   // automatic resolution
-  try { perfAuto(live); } catch (e) { }
+  try { perfAuto(live); perfDrop(live); } catch (e) { }
   // the numbers
   if (!APERF.show) { if (APERF.el) APERF.el.style.display = 'none'; return; }
   if (!APERF.el) { APERF.el = document.createElement('div'); APERF.el.id = 'perfHud'; document.body.appendChild(APERF.el); }
@@ -51687,7 +51702,7 @@ function set2TabOf(r) {
 }
 function set2Reset(tab) {
   const rm = k => { try { localStorage.removeItem(k); } catch (e) { } };
-  if (tab === 'gfx') { applyQuality((navigator.maxTouchPoints > 0 || /Mobi/.test(navigator.userAgent || '')) ? 'mid' : 'high'); rm('ember_fps'); FPSC.cap = 60; rm('ember_autopr'); APERF.auto = true; rm('ember_perf'); APERF.show = false; rm('ember_nlight'); try { fxReset(); } catch (e) { } }
+  if (tab === 'gfx') { rm('ember_qm'); applyQuality(qualityPick()); rm('ember_fps'); FPSC.cap = 60; rm('ember_autopr'); APERF.auto = true; rm('ember_perf'); APERF.show = false; rm('ember_nlight'); try { fxReset(); } catch (e) { } }
   else if (tab === 'snd') { VOL.all = .8; VOL.sfx = 1; VOL.amb = .7; VOL.musOn = true; VOL.mus = .4; try { applyVol(); } catch (e) { } }
   else if (tab === 'ctl') { rm('ember_garw'); rm('ember_fpsens'); FPX.sens = 100; rm('ember_fpwx'); rm('ember_fpws'); FPX.wx = 0; FPX.ws = 1; }
   else if (tab === 'game') { rm('ember_dmgn'); DMGN_OFF = NUM.full = false; }
@@ -57163,7 +57178,7 @@ function renderSettings() {
   const row = (label) => { const r = document.createElement('div'); r.className = 'setrow'; const s = document.createElement('span'); s.textContent = label; r.appendChild(s); box.appendChild(r); return r; };
   const q = row('画质'), o = document.createElement('div'); o.className = 'opts';
   [['low', '低（省电）'], ['mid', '中'], ['high', '高（耗电）']].forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'sbtn' + (gq === k ? ' on' : ''); b.textContent = n;
-    b.addEventListener('click', () => { applyQuality(k); renderSettings(); feed('画质已切换为「' + QUALITY[gq].n + '」', '#7de0ff'); }); o.appendChild(b); });
+    b.addEventListener('click', () => { try { localStorage.setItem('ember_qm', '1'); } catch (e) { } applyQuality(k); renderSettings(); feed('画质已切换为「' + QUALITY[gq].n + '」', '#7de0ff'); }); o.appendChild(b); });
   q.appendChild(o);
   [['all', '总音量'], ['sfx', '音效'], ['amb', '环境音']].forEach(([k, n]) => {
     const r = row(n), inp = document.createElement('input'), v = document.createElement('b'); inp.type = 'range'; inp.min = 0; inp.max = 100; inp.value = Math.round(VOL[k] * 100); v.className = 'val'; v.textContent = inp.value;
@@ -57382,4 +57397,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798003734').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798005149').catch(()=>{});</script></body></html>
