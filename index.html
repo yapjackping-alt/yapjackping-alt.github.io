@@ -1141,7 +1141,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798001503";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798003632";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -1537,7 +1537,8 @@ function viewCalc(cam) {
   for (let i = 0; i < 4; i++) { const j = (i + 1) % 4, ex = P[j * 2] - P[i * 2], ez = P[j * 2 + 1] - P[i * 2 + 1], l = Math.hypot(ex, ez) || 1, nx = ez / l * s, nz = -ex / l * s; VIEW.e.push([nx, nz, -(nx * P[i * 2] + nz * P[i * 2 + 1])]); }
   VIEW.x0 = Math.min(P[0], P[2], P[4], P[6]); VIEW.x1 = Math.max(P[0], P[2], P[4], P[6]); VIEW.z0 = Math.min(P[1], P[3], P[5], P[7]); VIEW.z1 = Math.max(P[1], P[3], P[5], P[7]);
   VIEW.cx = (P[0] + P[2] + P[4] + P[6]) / 4; VIEW.cz = (P[1] + P[3] + P[5] + P[7]) / 4; VIEW.ok = isFinite(VIEW.area) && VIEW.area > 1; }
-renderer.render = (o => function (sc, cam) { const r = o.apply(this, arguments); if (sc === scene && cam && cam.isPerspectiveCamera && !(this.getRenderTarget && this.getRenderTarget())) try { viewCalc(cam); } catch (e) { } return r; })(renderer.render);
+renderer.render = (o => function (sc, cam) { if (sc === scene && typeof terCull === 'function' && islandG.visible && TER.mesh) try { terCull(cam); } catch (e) { if (!VIEW.tcE) { VIEW.tcE = 1; console.warn('terCull', e); } }
+  const r = o.apply(this, arguments); if (sc === scene && cam && cam.isPerspectiveCamera && !(this.getRenderTarget && this.getRenderTarget())) try { viewCalc(cam); } catch (e) { } return r; })(renderer.render);
 /* how many rings of chunks the picture needs around (px, pz) */
 /* (a whole village hangs on its middle chunk: near one, a bit more) */
 function viewRing(px, pz, max) { if (!VIEW.ok) return 2; const d = Math.max(px - VIEW.x0, VIEW.x1 - px, pz - VIEW.z0, VIEW.z1 - pz); if (!(d < 3000)) return 2; return Math.max(2, Math.min(max, Math.ceil((d + 6 + (typeof vil3All === 'function' && !S.isl && vil3All().some(v => Math.hypot(v.x - px, v.z - pz) < 190) ? 40 : 0)) / 48))); }
@@ -21818,15 +21819,16 @@ function bY(b) { return (b.gy || 0) + (b.lv | 0) * UPY + (b.dy | 0) * RH_STEP + 
 const terKey = b => b.type + '|' + (+b.x).toFixed(2) + '|' + (+b.z).toFixed(2) + '|' + (b.lv | 0);
 
 /* ---- the mesh ---- */
+const TER_GE = 3;
 const TER_ALP = new THREE.Color(0x6f7a4c), TER_SAND = new THREE.Color(0xbfa070), TER_WET = new THREE.Color(0xb69a6c), TER_GRASS = new THREE.Color(0x3f5a2e), TER_GRASS2 = new THREE.Color(0x486634), TER_DIRT = new THREE.Color(0x8a6a48), TER_ROCK = new THREE.Color(0x77706a);
 function terInit() {
   if (TER.mesh) return; const N = TER_N;
   // the ground points (1.5 m) keep the heights and colours; the mesh is drawn twice as fine (0.75 m) with a smooth curve through them
-  TER.dp = new Float32Array(N * N); TER.dc = new Float32Array(N * N * 3);
-  const M = TER_M, RN = (N - 1) * M + 1, pos = new Float32Array(RN * RN * 3), col = new Float32Array(RN * RN * 3), nor = new Float32Array(RN * RN * 3), idx = new Uint32Array((RN - 1) * (RN - 1) * 6);
+  TER.dp = new Float32Array(N * N); TER.dc = new Float32Array(N * N * 3); TER.dg = new Float32Array(N * N * 2);   /* dg: how much natural grass / how much grass of any kind (z_turf.js paints it) */
+  const M = TER_M, RN = (N - 1) * M + 1, pos = new Float32Array(RN * RN * 3), col = new Float32Array(RN * RN * 3), nor = new Float32Array(RN * RN * 3), grs = new Float32Array(RN * RN * 2), idx = new Uint32Array((RN - 1) * (RN - 1) * 6);
   for (let J = 0; J < RN; J++) for (let I = 0; I < RN; I++) { const k = J * RN + I; pos[k * 3] = I * TER_S / M - TER_O; pos[k * 3 + 2] = J * TER_S / M - TER_O; nor[k * 3 + 1] = 1; }
   { let q = 0; for (let J = 0; J < RN - 1; J++) for (let I = 0; I < RN - 1; I++) { const a = J * RN + I, b = a + 1, c = a + RN, d = c + 1; idx[q++] = a; idx[q++] = c; idx[q++] = b; idx[q++] = b; idx[q++] = c; idx[q++] = d; } }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('aGr', new THREE.BufferAttribute(grs, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
   const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })); m.receiveShadow = true; m.userData.ter = 1; m.frustumCulled = false; islandG.add(m); TER.mesh = m; TER.RN = RN;
   // height lines while sculpting (地形 tab): a thin line every 0.5 m, a stronger one every 2 m, so you can see slopes and how high things are from above (not on flat ground: flat ground exactly at a line height turned all dark)
   m.material.extensions = { derivatives: true }; TER.cont = { value: 0 };
@@ -21852,21 +21854,23 @@ function terVert(i, j) {
   const nb = (a, b) => (a < 0 || b < 0 || a >= N || b >= N) ? y : H[b * N + a], sl = Math.max(Math.abs(nb(i + 1, j) - nb(i - 1, j)), Math.abs(nb(i, j + 1) - nb(i, j - 1))) / (2 * TER_S);
   // grass shade varies in soft, large patches (the old one changed every vertex and looked like a checkerboard)
   const nz = .5 + .25 * Math.sin(x * .11 + z * .07) + .17 * Math.sin(x * .05 - z * .13 + 1.7) + .08 * Math.sin((x + z) * .19 + .4);
-  const c = r > ISL_R + 7.5 ? TER_WET.clone() : r > ISL_R - .3 ? TER_SAND.clone() : TER_GRASS.clone().lerp(TER_GRASS2, clamp(nz, 0, 1)); if (r <= ISL_R - .3) { if (sl > .6) c.lerp(TER_DIRT, Math.min(.8, (sl - .6) * 2)); if (sl > .95) c.lerp(TER_ROCK, Math.min(1, (sl - .95) * 2.2)); if (y < -.15) c.lerp(TER_DIRT, Math.min(.85, -y * .8)); if (y > 12) c.lerp(TER_ALP, Math.min(.6, (y - 12) / 9)); }   // under water the shader tints the sand by depth (wnGround)
+  const gz = ISL_R + TER_GE, c = r > ISL_R + 7.5 ? TER_WET.clone() : r > gz ? TER_SAND.clone() : TER_GRASS.clone().lerp(TER_GRASS2, clamp(nz, 0, 1)); { const e = r > gz ? 0 : 1; TER.dg[k * 2] = e; TER.dg[k * 2 + 1] = e * (1 - clamp((sl - .6) * 2.5, 0, 1)) * (1 - clamp(-(y + .15) * 1.6, 0, 1)) * (1 - clamp((y - 13) / 12, 0, .6)); }   /* the grass runs a little under the sand: the shader draws the ragged edge between them */
+  if (r <= gz) { if (sl > .6) c.lerp(TER_DIRT, Math.min(.8, (sl - .6) * 2)); if (sl > .95) c.lerp(TER_ROCK, Math.min(1, (sl - .95) * 2.2)); if (y < -.15) c.lerp(TER_DIRT, Math.min(.85, -y * .8)); if (y > 12) c.lerp(TER_ALP, Math.min(.6, (y - 12) / 9)); }   // under water the shader tints the sand by depth (wnGround)
   C[k * 3] = c.r; C[k * 3 + 1] = c.g; C[k * 3 + 2] = c.b;
 }
 function terMeshAll() { for (let j = 0; j < TER_N; j++) for (let i = 0; i < TER_N; i++) terVert(i, j); terMeshDone(true); }
 // redraw the part of the mesh round the ground points that changed: smooth heights (Catmull-Rom), blended colours, normals from the slope
 function terMeshDone(norm) { const bb = TER.bb; if (!bb || bb.i1 < 0) return; TER.bb = null;
-  const g = TER.mesh.geometry, M = TER_M, RN = TER.RN, N = TER_N, P = g.attributes.position.array, C = g.attributes.color.array, NR = g.attributes.normal.array, D = TER.dc, S = TER_S / M;
+  const g = TER.mesh.geometry, M = TER_M, RN = TER.RN, N = TER_N, P = g.attributes.position.array, C = g.attributes.color.array, NR = g.attributes.normal.array, D = TER.dc, S = TER_S / M, GA = g.attributes.aGr.array, G2 = TER.dg;
   const I0 = Math.max(0, (bb.i0 - 2) * M), I1 = Math.min(RN - 1, (bb.i1 + 2) * M), J0 = Math.max(0, (bb.j0 - 2) * M), J1 = Math.min(RN - 1, (bb.j1 + 2) * M);
   for (let J = J0; J <= J1; J++) for (let I = I0; I <= I1; I++) { const k = J * RN + I, x = P[k * 3], z = P[k * 3 + 2], r = Math.hypot(x, z), fx = I / M, fz = J / M;
     P[k * 3 + 1] = r > ISL_R + 16.5 ? -6 : terBase(r) + (TER.any ? terCR(fx, fz) : 0);
     const i = Math.min(N - 2, fx | 0), j = Math.min(N - 2, fz | 0), u = fx - i, v = fz - j, a = (j * N + i) * 3, b = a + 3, c = a + N * 3, d = c + 3;
-    for (let q = 0; q < 3; q++) C[k * 3 + q] = (D[a + q] * (1 - u) + D[b + q] * u) * (1 - v) + (D[c + q] * (1 - u) + D[d + q] * u) * v; }
+    for (let q = 0; q < 3; q++) C[k * 3 + q] = (D[a + q] * (1 - u) + D[b + q] * u) * (1 - v) + (D[c + q] * (1 - u) + D[d + q] * u) * v;
+    { const e = (j * N + i) * 2, w = N * 2; for (let q = 0; q < 2; q++) GA[k * 2 + q] = (G2[e + q] * (1 - u) + G2[e + 2 + q] * u) * (1 - v) + (G2[e + w + q] * (1 - u) + G2[e + w + 2 + q] * u) * v; } }
   for (let J = J0; J <= J1; J++) for (let I = I0; I <= I1; I++) { const k = J * RN + I, yl = P[(J * RN + Math.max(0, I - 1)) * 3 + 1], yr = P[(J * RN + Math.min(RN - 1, I + 1)) * 3 + 1], yu = P[(Math.max(0, J - 1) * RN + I) * 3 + 1], yd = P[(Math.min(RN - 1, J + 1) * RN + I) * 3 + 1];
     let nx = -(yr - yl) / (2 * S), nz = -(yd - yu) / (2 * S); const l = Math.hypot(nx, 1, nz); NR[k * 3] = nx / l; NR[k * 3 + 1] = 1 / l; NR[k * 3 + 2] = nz / l; }
-  g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true; g.attributes.normal.needsUpdate = true; }
+  g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true; g.attributes.aGr.needsUpdate = true; g.attributes.normal.needsUpdate = true; }
 // whatever stands on the ground follows it
 function terProps() {
   for (const p of TER.props) p.o.position.y = p.y0 + terD(HOME.x + (p.cx != null ? p.cx : p.o.position.x), HOME.z + (p.cz != null ? p.cz : p.o.position.z));
@@ -22197,6 +22201,28 @@ if (vLh.w > .5 && uTq.w > .5) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), 
 try { treeWind(chunkMatL); treeWind(PR_MAT()); } catch (e) { console.warn('tree wind', e); }
 petsTick = (o => function () { const r = o.apply(this, arguments); TWND.u.uTw.value = gq === 'low' ? 0 : 1; TWND.u.uTk.value.copy(camera.position); const p = pm.g.position;   /* (three only hands the camera's place to Phong / shader materials) */
   TWND.u.uTq.value.set(p.x, p.y + 1.1, p.z, (typeof GV !== 'undefined' && GV.on) || S.boat || fpOn() ? 0 : 1); return r; })(petsTick);
+/* ============ 只画镜头里的海岛地面 (owner 23 Dec: 低画质就是不卡) ============
+   The island's ground is one mesh of 115 000 triangles and was drawn whole in every frame. Its faces are now sorted into 15 m tiles and only
+   the tiles the picture touches go into the index (`terCull`, before each draw of the scene, inside the wrappers that move the camera).
+   Positions, colours, normals and everything that reads them are untouched. A low camera (first person, photo mode) that sees the horizon,
+   or any other camera: the whole ground, as before. */
+const TCL = { q: 20, T: null, sig: '', full: null, buf: null, n: 0 };
+function terCullInit() { const g = TER.mesh.geometry, RN = TER.RN, W = Math.ceil((RN - 1) / TCL.q), T = [], P = g.attributes.position.array;
+  for (let b = 0; b < W; b++) for (let a = 0; a < W; a++) { const I0 = a * TCL.q, J0 = b * TCL.q, I1 = Math.min(RN - 1, I0 + TCL.q), J1 = Math.min(RN - 1, J0 + TCL.q), X = new Uint32Array((I1 - I0) * (J1 - J0) * 6); let q = 0;
+    for (let J = J0; J < J1; J++) for (let I = I0; I < I1; I++) { const k = J * RN + I; X[q++] = k; X[q++] = k + RN; X[q++] = k + 1; X[q++] = k + 1; X[q++] = k + RN; X[q++] = k + RN + 1; }
+    const k0 = (J0 * RN + I0) * 3, k1 = (J1 * RN + I1) * 3; T.push({ X, x: (P[k0] + P[k1]) / 2, z: (P[k0 + 2] + P[k1 + 2]) / 2, I0, J0, I1, J1 }); }
+  TCL.T = T; TCL.full = g.index.array; const at = new THREE.BufferAttribute(TCL.full.slice(), 1); at.setUsage && at.setUsage(THREE.DynamicDrawUsage); g.setIndex(at); TCL.sig = 'all'; }
+function terCull(cam) { const g = TER.mesh.geometry; if (!TCL.T) terCullInit(); const at = g.index; let all = !(cam && cam.isPerspectiveCamera), L = null, sig = 'all';
+  if (!all) { if (!cam.parent) cam.updateMatrixWorld(); viewCalc(cam); const E = cam.matrixWorld.elements, V = VIEW; if (!V.ok) all = true; else { const far = Math.max(V.cap, (E[13] - V.y) * 2.2) - .5; for (let i = 0; i < 4; i++) if (Math.hypot(V.p[i * 2] - E[12], V.y - E[13], V.p[i * 2 + 1] - E[14]) >= far) { all = true; break; } } }
+  if (!all) { const P = g.attributes.position.array, RN = TER.RN, V = VIEW; L = []; sig = '';
+    for (let i = 0; i < TCL.T.length; i++) { const t = TCL.T[i]; let d = Math.abs(V.y); if (TER.any) { let hi = -9, lo = 9; for (let J = t.J0; J <= t.J1; J += 4) for (let I = t.I0; I <= t.I1; I += 4) { const y = P[(J * RN + I) * 3 + 1]; if (y > hi) hi = y; if (y < lo) lo = y; } d = Math.max(Math.abs(hi - V.y), Math.abs(V.y - Math.max(lo, -3))); }
+      if (V.has(t.x + HOME.x, t.z + HOME.z, 13 + d * 1.7)) { L.push(t); sig += i + ','; } } }
+  /* the sea round the island: 30 000 triangles nobody sees while the picture is all land; the small islands' water only when they are in the picture */
+  if (S.isl && !S.dun && SURF.sea) { let r = 1e9; if (!all) { r = 0; for (let i = 0; i < 4; i++) r = Math.max(r, Math.hypot(VIEW.p[i * 2] - HOME.x, VIEW.p[i * 2 + 1] - HOME.z)); r += 5 + Math.abs(VIEW.y) * 1.7; } SURF.sea.visible = SURF.far.visible = r > ISL_R;
+    if (!TCL.w && ISLT.w && SURF.mk) { TCL.w = 1; for (const m of islandG.children) if (m.isMesh && m.userData.noCast && m.userData.keep && !m.frustumCulled && m !== SURF.sea && m !== SURF.far && m !== TER.mesh) { m.geometry.computeBoundingSphere(); m.geometry.boundingSphere.radius += 3; m.frustumCulled = true; } } }
+  if (sig === TCL.sig) return; TCL.sig = sig;
+  if (all) { at.array.set(TCL.full); at.updateRange.offset = 0; at.updateRange.count = -1; at.needsUpdate = true; g.setDrawRange(0, Infinity); return; }
+  let n = 0; for (const t of L) { at.array.set(t.X, n); n += t.X.length; } at.updateRange.offset = 0; at.updateRange.count = Math.max(6, n); at.needsUpdate = true; g.setDrawRange(0, n); }
 /* ============ painting the ground: 草皮 / 花草皮 / 石板路 with the same round brush as the terrain ============
    In the 地形 tab: 草皮 (lush grass with blades), 花草皮 (grass with little flowers), 石板路 (flat stones), 擦掉 (back to plain
    ground). The colour goes into the terrain mesh, the blades / flowers / stones are drawn as instanced meshes (cheap), each
@@ -22250,7 +22276,8 @@ terVert = (o => function (i, j) { o(i, j); if (!TER.mesh) return; const N = TER_
   let t = 0; for (let q = 1; q < 7; q++) if (w[q] > w[t]) t = q; if (v) t = v; if (!t || !w[t]) return;
   let f = w[t] / 10; f = v ? .55 + .45 * f : f * .6;
   const C = TER.dc, c = t === 3 ? _tpC.copy(TP_COL[3]).lerp(TP_COL2, tpHash(k, 77)).multiplyScalar(.92 + tpHash(k, 78) * .12) : _tpC.copy(TP_COL[t]);
-  _tpB.setRGB(C[k * 3], C[k * 3 + 1], C[k * 3 + 2]).lerp(c, f); C[k * 3] = _tpB.r; C[k * 3 + 1] = _tpB.g; C[k * 3 + 2] = _tpB.b; })(terVert);
+  _tpB.setRGB(C[k * 3], C[k * 3 + 1], C[k * 3 + 2]).lerp(c, f); C[k * 3] = _tpB.r; C[k * 3 + 1] = _tpB.g; C[k * 3 + 2] = _tpB.b;
+  { const G = TER.dg; G[k * 2] *= 1 - f; G[k * 2 + 1] = G[k * 2 + 1] * (1 - f) + (t === 1 || t === 2 || t === 5 ? f : 0); } })(terVert);
 // the blades, flowers and stones on top
 function tpHash(k, s) { let h = (k * 374761393 + s * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 /* the painted lawn: all clumps are kept in TPL (place, size, colour); the ones inside the picture (z_view.js) are drawn, all alike */
@@ -22306,7 +22333,7 @@ function tpRebuild() {
     const nb = Math.max(1, Math.round((v === 1 ? 4 : 3) * (.45 + .14 * nn))), sp = nn >= 4 ? 1.65 : 1.25;
     for (let s = 0; s < nb; s++) { const x = x0 + (tpHash(k, s * 7 + 1) - .5) * sp, z = z0 + (tpHash(k, s * 7 + 2) - .5) * sp, sc = .5 + tpHash(k, s * 7 + 3) * .45, t = tpHash(k, s * 7 + 6);
       if (TPL.n < 14000) { TPL.A.set([x, terH(x, z) - .03, z, tpHash(k, s * 7 + 4) * 6.283, sc * (.9 + tpHash(k, s * 7 + 8) * .3), sc * (.75 + tpHash(k, s * 7 + 9) * .45), sc, .2 + t * .05, .36 + t * .06, .14 + t * .035, s & 1 ? 0 : 1], TPL.n * 11); TPL.n++; } }
-    if (v === 2) for (let s = 0; s < 4; s++) { const x = x0 + (tpHash(k, s * 5 + 40) - .5) * 1.45, z = z0 + (tpHash(k, s * 5 + 41) - .5) * 1.45, sc = .75 + tpHash(k, s * 5 + 42) * .45;
+    if (v === 2) for (let s = 0; s < (gq === 'low' ? 2 : 4); s++) { const x = x0 + (tpHash(k, s * 5 + 40) - .5) * 1.45, z = z0 + (tpHash(k, s * 5 + 41) - .5) * 1.45, sc = .75 + tpHash(k, s * 5 + 42) * .45;
       put('flower', x, terH(x, z) - .02, z, sc, sc * (.8 + tpHash(k, s * 5 + 44) * .5), sc, tpHash(k, s) * 6.283, (tpHash(k, s * 5 + 45) - .5) * .25, fls[(tpHash(k, s * 5 + 43) * fls.length) | 0]); }
   }
   // whatever changed the water (brush, 圈池塘, loading, an old save), every joined pond is levelled before it is drawn
@@ -40352,7 +40379,7 @@ dayNightTick = (o => function (dt) {
    no light far version and no ring any more. Tiles a bit outside the picture are prepared in quiet moments, so scoping or running never
    shows bare ground. grsMat(o) = the one shader of everything that grows (o.flower: parts with aTint take the instance colour).
    Wind: one moving gust field (z_wind.js). */
-Object.assign(QUALITY.high, { gd: 1.9, gm: 15000 }); Object.assign(QUALITY.mid, { gd: 1.15, gm: 8000 }); Object.assign(QUALITY.low, { gd: 0, gm: 0 });
+Object.assign(QUALITY.high, { gd: 1.9, gm: 15000 }); Object.assign(QUALITY.mid, { gd: 1.15, gm: 8000 }); Object.assign(QUALITY.low, { gd: 0, gm: 0 });   /* 低: no blades at all, the painted turf (z_turf.js) is the grass */
 const GRS_C = 2, GRS_T = 12, GRS_N = GRS_T / GRS_C;
 const GRS = { mesh: null, geo: null, sp: {}, cell: new Map(), tile: new Map(), sig: '', lms: [], lx: 1e9, lz: 1e9, on: false, u: { uT: { value: 0 }, uP: { value: new THREE.Vector2() }, uR: { value: 90 } } };
 function grsBlades(n, wk, lk, seed) { const P = [], C = [], I = [], R = mulberry32(seed);
@@ -40450,7 +40477,8 @@ function grsAll() { GRS.tile.clear(); GRS.sig = ''; if (!gfxQ().gd) grsVis(false
 /* forget what was worked out in a box (a chunk just loaded, something was built) */
 function grsForget(x0, z0, x1, z1) { for (let i = Math.floor(x0 / GRS_C); i <= Math.floor(x1 / GRS_C); i++) for (let j = Math.floor(z0 / GRS_C); j <= Math.floor(z1 / GRS_C); j++) GRS.cell.delete(i * 100003 + j);
   for (let i = Math.floor(x0 / GRS_T); i <= Math.floor(x1 / GRS_T); i++) for (let j = Math.floor(z0 / GRS_T); j <= Math.floor(z1 / GRS_T); j++) GRS.tile.delete('m' + i + ',' + j); GRS.sig = ''; }
-function grsTick() { const Q = gfxQ(); if (!(Q.gd > 0 && S.started && !S.dun && VIEW.ok && !(S.isl && typeof TER !== 'undefined' && TER.down))) { grsVis(false); return; }
+function grsTick() { const Q = gfxQ(); if (VIEW.ok && !(Q.gd > 0)) { const c = camera.position; GRS.u.uP.value.set(c.x, c.z); GRS.u.uR.value = Math.max(VIEW.cap, (c.y - VIEW.y) * 2.2) - 2; }   /* the lawn and flowers you planted yourself use the same shader: without this they were invisible on 低 */
+  if (!(Q.gd > 0 && S.started && !S.dun && VIEW.ok && !(S.isl && typeof TER !== 'undefined' && TER.down))) { grsVis(false); return; }
   const c = camera.position; GRS.u.uP.value.set(c.x, c.z); GRS.u.uR.value = Math.max(VIEW.cap, (c.y - VIEW.y) * 2.2) - 2;
   const L = [], miss = [], H = GRS_T * .71, i0 = Math.floor((VIEW.x0 - 26) / GRS_T), i1 = Math.floor((VIEW.x1 + 26) / GRS_T), j0 = Math.floor((VIEW.z0 - 26) / GRS_T), j1 = Math.floor((VIEW.z1 + 26) / GRS_T); let sig = '', skip = 0; if ((i1 - i0) * (j1 - j0) > 1500) { grsVis(false); return; }
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const x = (i + .5) * GRS_T, z = (j + .5) * GRS_T, see = VIEW.has(x, z, H + 4); if (!see && !VIEW.has(x, z, H + 22)) continue;
@@ -40553,7 +40581,7 @@ CVG.bulb = () => { const B = cvB(), R = mulberry32(51); for (let k = 0; k < 5; k
    - not in your own water, on dug dirt, steep slopes, drawn paths, or under / right next to anything built or fixed,
    - meadow patches (slow noise) are thick, some bare spots in between, thinner toward the beach,
    - island green (darker than the mainland's), lighter tips; flowers in soft colours in a few patches.
-   Off on 低画质. Laid in tiles wherever the picture shows (z_gfx.js); flowers + pebbles = COVER_LAND.isl (z_cover.js). The
+   Off on 低画质 (there the painted turf of z_turf.js is all). Laid in tiles wherever the picture shows (z_gfx.js); flowers + pebbles = COVER_LAND.isl (z_cover.js). The
    cells are re-checked when builds / terrain / paths change. */
 const ISG = { sig: '', t: 0 };
 const ISG_GRASS = [.33, .5, .2];
@@ -47058,7 +47086,7 @@ function mkiFairy(G, W, L) {
 }
 /* every frame while you are on (or near) the market island: butterflies, petals, mist, twinkle */
 function mkiFairyTick(dt, near) {
-  if (MKI.grass) for (const m of MKI.grass) m.visible = near;
+  if (MKI.grass) for (const m of MKI.grass) m.visible = near && gq !== 'low';
   if (MKI.pt) MKI.pt.visible = near; if (MKI.bf) for (const b of MKI.bf) b.visible = near;
   if (!near) return; const T = MKI.t, ob = mkiFairyTick.ob || (mkiFairyTick.ob = new THREE.Object3D());
   if (MKI.bf) for (const b of MKI.bf) { const u = b.userData, a = T * u.sp + u.ph, x = u.hx + Math.sin(a) * 2.2 + Math.sin(a * 2.3) * .8, z = u.hz + Math.cos(a * .8) * 2 + Math.cos(a * 1.7) * .6, [px, pz] = [MKI.lx + x, MKI.lz + z];
@@ -49184,6 +49212,63 @@ void gnLand(inout vec3 c, inout vec3 glow, vec2 L, float dist, float dry) {
   if (vL2.w > .004) { float cr = 1. - smoothstep(.05, .24, k.g), hot = smoothstep(.62, .8, m.b * .55 + m2 * .45); vec3 g = mix(vec3(.33, .27, .235), vec3(.21, .15, .13), smoothstep(.35, .7, a.b * .5 + m.b * .5)); g = mix(g, base, .25); g = gnMul(g, b.r, .42); g = gnMul(g, a.r, .25); g = mix(g, vec3(.42, .38, .35), smoothstep(.72, .86, 1. - m.b) * .55); g = mix(g, g * .42, cr * .7); gl += vec3(1., .3, .05) * cr * hot * (.62 + .25 * sin(wT * .8 + m.b * 18.)) * .7 * vL2.w; o += g * vL2.w; }
   c = mix(c, o, .15 + .85 * dry); glow += gl * dry; }
 `;
+/* ============ 海岛草皮 (owner 23 Dec: 海岛低画质的地面太丑了) ============
+   The island's ground under the grass used to be ONE flat green on every quality; on 低 (no blades) nothing else was there. Now the
+   turf itself is painted: `turfTex` = 512² tile of ≈ 7000 single grass strokes in tufts (R blades light / dark, G clover + broad leaves,
+   B little stones and dry stalks, A tiny flowers), laid at two sizes, + the soft blotches of gnTex (lush, dry, worn spots). Costs four
+   texture look-ups, no geometry. vGr = TER.dg: x natural grass (its ragged edge to the beach is drawn here, per pixel; the corners of the
+   1.5 m ground grid used to show as stairs), y grass of any kind (painted lawn too; 0 on sand, earth, rock, paths). */
+const turfTex = (() => { if (typeof THREE.DataTexture !== 'function') return null; const N = 512, D = new Uint8Array(N * N * 4); let sd = 4711; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < N * N; i++) { D[i * 4] = 62 + rnd() * 16; }
+  const put = (x, y, c, v, a) => { const o = (((y | 0) & 511) * N + ((x | 0) & 511)) * 4 + c; D[o] = D[o] + (v - D[o]) * a; };
+  for (let t = 0; t < 860; t++) { const cx = rnd() * N + N, cy = rnd() * N + N, big = .7 + rnd() * .7, to = rnd() * 6.283, tone = 118 + rnd() * 74;
+    for (let r = 0; r < 60; r++) { const a = rnd() * 6.283, d = Math.sqrt(rnd()) * 9 * big; put(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 0, 34, .5); }          /* shade at the foot of the tuft */
+    for (let b = 0; b < 8; b++) { let a = to + b * .785 + (rnd() - .5) * .7, x = cx, y = cy; const len = (11 + rnd() * 15) * big, bend = (rnd() - .5) * .07, q = tone * (.85 + rnd() * .3);
+      for (let s = 0; s < len; s++) { const k = s / len, w = 1.7 * (1 - k * .8), v = Math.min(255, q * (.62 + .75 * k)), px = -Math.sin(a), py = Math.cos(a); for (let e = -w; e <= w; e += .7) put(x + px * e, y + py * e, 0, v * (e > 0 ? 1.08 : .86), .85); x += Math.cos(a); y += Math.sin(a); a += bend; } } }
+  for (let t = 0; t < 46; t++) { const cx = rnd() * N + N, cy = rnd() * N + N; for (let l = 0; l < 7; l++) { const x0 = cx + (rnd() - .5) * 34, y0 = cy + (rnd() - .5) * 34, a0 = rnd() * 6.283; for (let k = 0; k < 3; k++) { const a = a0 + k * 2.094, lx = x0 + Math.cos(a) * 3.6, ly = y0 + Math.sin(a) * 3.6; for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) { const d = Math.hypot(x, y) / 3.6; if (d < 1) put(lx + x, ly + y, 1, 255 * (1 - .45 * d), .95); } } } }
+  for (let t = 0; t < 120; t++) { const x0 = rnd() * N + N, y0 = rnd() * N + N, r = 1.6 + rnd() * 2.6; for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++) { const d = Math.hypot(x, y * 1.35) / r; if (d < 1) put(x0 + x, y0 + y, 2, 255 * (1 - .4 * d) * (x + y > 1 ? .75 : 1), 1); } }
+  for (let t = 0; t < 26; t++) { const x0 = rnd() * N + N, y0 = rnd() * N + N, v = 110 + rnd() * 145; for (let k = 0; k < 5; k++) { const a = k * 1.2566, lx = x0 + Math.cos(a) * 2.9, ly = y0 + Math.sin(a) * 2.9; for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) if (Math.hypot(x, y) < 2.1) put(lx + x, ly + y, 3, v, 1); } }
+  const t = new THREE.DataTexture(D, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = gq === 'high' ? 4 : 1; t.needsUpdate = true; return t; })();
+/* 低: one mip level, no anisotropy = half the work per look-up, on the mainland's ground too */
+if (gq === 'low') for (const t of [gnTex, turfTex]) if (t) { t.minFilter = THREE.LinearMipmapNearestFilter; t.anisotropy = 1; t.needsUpdate = true; }
+const TURF_U = { gT: { value: gnTex }, tfT: { value: turfTex } };
+/* 低 must never lag (owner 23 Dec): there the same turf is drawn with TWO look-ups and hardly any arithmetic (`turfDef()` puts the switch into the shader; changing the quality compiles it again) */
+const turfDef = () => '\n#define TF_LO ' + (gq === 'low' ? 1 : 0) + '\n';
+const TURF_GLSL = `
+uniform sampler2D gT; uniform sampler2D tfT;
+#define ISL_E ${(ISL_R + .5).toFixed(1)}
+#define SAND_C vec3(${TER_SAND.r.toFixed(3)}, ${TER_SAND.g.toFixed(3)}, ${TER_SAND.b.toFixed(3)})
+#if TF_LO
+void turfPaint(inout vec3 c, vec2 L, vec2 w, float dist) {
+  vec4 m = texture2D(gT, L * .03125 + .17), a = texture2D(tfT, L * .21);
+  vec3 g = c * mix(vec3(.70, .82, .70), vec3(1.06, 1.02, .92), smoothstep(.22, .72, m.b)) * (.62 + 1.45 * a.r) * (.72 + .3 * m.r);
+  g = mix(g, vec3(.33, .29, .19) * (.7 + a.r), smoothstep(.72, .92, m.b) * .4); g = mix(g, vec3(.9, .86, .72), smoothstep(.3, .45, a.a) * smoothstep(.56, .66, m.b * .6 + m.r * .4) * .7);
+  c = mix(c, g, w.y);
+  float e = ISL_E + (m.b - .5) * 2.6 + (a.r - .4) * 2., s = smoothstep(e - .15, e + .35, length(L)); c = mix(c, SAND_C, s * w.x); }
+#else
+void turfPaint(inout vec3 c, vec2 L, vec2 w, float dist) {
+  vec4 m = texture2D(gT, L * .03125 + .17), a = texture2D(tfT, L * .25), b = texture2D(tfT, vec2(-L.y, L.x) * .0917 + .31); float m2 = texture2D(gT, L.yx * .0117 + .4).b;
+  if (w.x + w.y < .004) return; float ml = m.b * .55 + m2 * .45, near = 1. - smoothstep(22., 60., dist);
+  vec3 g = c; g = mix(g, vec3(.34, .39, .16), smoothstep(.54, .78, ml) * .4); g = mix(g, c * vec3(.62, .80, .66), smoothstep(.48, .28, ml) * .8);
+  g *= .56 + .90 * b.r; g *= mix(1., .52 + 1.28 * a.r, .85); g = mix(g, vec3(.20, .36, .13) * (.6 + .6 * a.g), smoothstep(.25, .6, a.g) * .75 * smoothstep(.62, .45, ml));
+  float wo = smoothstep(.70, .84, m.b * .8 + m2 * .2 + (.4 - b.r) * .25); g = mix(g, vec3(.33, .29, .19) * (.75 + .6 * m.r), wo * .42); g = mix(g, vec3(.50, .47, .40) * (.55 + .5 * a.b), step(.3, a.b) * (.25 + wo) * .7);
+  vec3 fc = a.a < .6 ? vec3(.92, .72, .25) : a.a < .8 ? vec3(.86, .55, .68) : vec3(.93, .92, .86); g = mix(g, fc, smoothstep(.3, .42, a.a) * near * smoothstep(.62, .5, abs(ml - .45) * 4.));
+  c = mix(c, g, w.y);
+  float r = length(L), e = ISL_E + (m.b - .5) * 2.6 + (b.r - .4) * 1.5 + (a.r - .4) * .9, s = smoothstep(e - .12, e + .3, r);
+  c *= 1. - .22 * smoothstep(e - 1., e, r) * (1. - s) * w.y;                                     /* the turf ends in a small dark lip */
+  c = mix(c, SAND_C, s * w.x); }
+#endif
+`;
+/* the same turf on the market island and the five small islets: any plain or vertex-coloured Lambert ground, wherever it is green */
+const TURF_M = [];
+applyQuality = (o => { let was = gq; return function () { const r = o.apply(this, arguments); if ((was === 'low') !== (gq === 'low')) { for (const m of TURF_M) m.needsUpdate = true; try { TPAINT.dirty = true; } catch (e) { } } was = gq; return r; }; })(applyQuality);
+function turfMat(m) { if (!m || m.userData.turf) return; m.userData.turf = 1; const old = m.onBeforeCompile, ck = m.customProgramCacheKey;
+  m.onBeforeCompile = sh => { if (old) old(sh); Object.assign(sh.uniforms, TURF_U); const V = '\nvarying vec3 vTfW;varying float vTfD;';
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + V).replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec4 q = modelMatrix * vec4(transformed, 1.); vTfW = q.xyz - vec3(${HOME.x.toFixed(1)}, 0., ${HOME.z.toFixed(1)}); vTfD = distance(q.xyz, cameraPosition); }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + V + turfDef() + TURF_GLSL).replace('#include <color_fragment>', '#include <color_fragment>\nturfPaint(diffuseColor.rgb, vTfW.xz, vec2(0., smoothstep(-.01, .07, diffuseColor.g - diffuseColor.r)), vTfD);'); };
+  m.customProgramCacheKey = () => (ck ? ck.call(m) : '') + '_turf' + (gq === 'low' ? 1 : 0); TURF_M.push(m); m.needsUpdate = true; }
+petsTick = (o => { let t = 0, n = 0; return function (dt) { const r = o.apply(this, arguments); if (n < 40 && S.isl && !S.dun && (t -= dt) <= 0) { t = .5; n++;
+  try { for (const I of ISLT.L) if (I.G && I.G.children[0]) turfMat(I.G.children[0].material); islandG.traverse(q => { if (q.isMesh && q.geometry && q.geometry.type === 'ShapeGeometry' && q.material.color && q.material.color.getHex() === 0x4f7e38) turfMat(q.material); }); } catch (e) { } } return r; }; })(petsTick);
 /* ============ 沙漠 · 沙滩 · 雪原 有辨识度 (owner 14 Dec: 不是一个普通的颜色来代表而已) ============
    The owner picked:
    - 沙漠 (流沙原, land 3): wind ripples + dune light/shade on the ground, tumbleweeds rolling with the wind, cattle skulls /
@@ -49257,7 +49342,7 @@ float b2Spark = 0., wCaus = 0.; vec3 gnGlow = vec3(0.);
   if (wB > .01) { float wet = smoothstep(-.5, -.34, wd) * (1. - cz), tide = cz * (1. - smoothstep(0., .03 + .04 * b2n(L / 4., vec2(64.)), abs(wd + .55 + (b2n(L / 8., vec2(32.)) - .5) * .1)));
     diffuseColor.rgb = mix(diffuseColor.rgb, b2Beach(diffuseColor.rgb, L, wet, tide, dist), wB);
   }
-  wnGround(diffuseColor.rgb, wCaus, vWq, vSh, 0.); }`)
+  if (fwidth(vSh.w) < .1) wnGround(diffuseColor.rgb, wCaus, vWq, vSh, 0.); }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(b2Spark) + gnGlow + diffuseColor.rgb * wSunC * wCaus;');
   };
   m.customProgramCacheKey = () => 'b2ground3';
@@ -49376,20 +49461,21 @@ function b2Island() {
   if (typeof TER === 'undefined' || !TER.mesh || TER.mesh.userData.b2) return; TER.mesh.userData.b2 = 1;
   const m = TER.mesh.material, old = m.onBeforeCompile, R0 = ISL_R.toFixed(1);
   m.extensions = { derivatives: true };
-  m.onBeforeCompile = sh => { if (old) old(sh); Object.assign(sh.uniforms, BIO2.u, WU);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aSh;\nvarying vec4 vSh;\nvarying vec2 vWq;\nuniform vec2 wOrg;\nvarying vec2 vB2L;\nvarying vec3 vB2V;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvB2L = position.xz; vSh = vec4(position.y, aSh.yzw); vWq = (modelMatrix * vec4(transformed, 1.0)).xz - wOrg; vB2V = cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vB2L;\nvarying vec3 vB2V;\nvarying vec4 vSh;\nvarying vec2 vWq;' + B2_GLSL + WN_GROUND)
+  m.onBeforeCompile = sh => { if (old) old(sh); Object.assign(sh.uniforms, BIO2.u, WU, TURF_U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aGr;\nvarying vec2 vGr;\nattribute vec4 aSh;\nvarying vec4 vSh;\nvarying vec2 vWq;\nuniform vec2 wOrg;\nvarying vec2 vB2L;\nvarying vec3 vB2V;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGr = aGr; vB2L = position.xz; vSh = vec4(position.y, aSh.yzw); vWq = (modelMatrix * vec4(transformed, 1.0)).xz - wOrg; vB2V = cameraPosition - (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vGr;\nvarying vec2 vB2L;\nvarying vec3 vB2V;\nvarying vec4 vSh;\nvarying vec2 vWq;' + turfDef() + TURF_GLSL + B2_GLSL + WN_GROUND)
       .replace('#include <color_fragment>', `#include <color_fragment>
 float b2Spark = 0., wCaus = 0.;
+turfPaint(diffuseColor.rgb, vB2L, vGr, length(vB2V));
 { float r = length(vB2L), sandy = smoothstep(-.02, .03, diffuseColor.r - diffuseColor.g) * smoothstep(${R0} - 1.2, ${R0} + .2, r);
   if (sandy > .01) { vec2 L = vB2L + 128.; float dist = length(vB2V);
     float tide = 1. - smoothstep(.0, .3 + .45 * b2n(L / 4., vec2(64.)), abs(r - ${R0} - 3.0 - (b2n(L / 8., vec2(32.)) - .5) * 1.8));
     diffuseColor.rgb = mix(diffuseColor.rgb, b2Beach(diffuseColor.rgb, L, 0., tide, dist), sandy); }
   /* your own ponds and rivers: a sandy rim and bed instead of green under the water */
-  if (vSh.w > -50. && vSh.z < .02) { float n = texture2D(tW, vWq * .109375).a; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.60, .52, .38) * (.9 + .2 * n), 1. - smoothstep(.05, .20, vSh.x - vSh.w + (n - .4) * .12)); }
-  wnGround(diffuseColor.rgb, wCaus, vWq, vSh, 0.); }`)
+  if (vSh.w > -50. && vSh.z < .02 && fwidth(vSh.w) < .1) { float n = texture2D(tW, vWq * .109375).a; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.60, .52, .38) * (.9 + .2 * n), 1. - smoothstep(.05, .20, vSh.x - vSh.w + (n - .4) * .12)); }
+  if (fwidth(vSh.w) < .1) wnGround(diffuseColor.rgb, wCaus, vWq, vSh, 0.); }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(b2Spark) + diffuseColor.rgb * wSunC * wCaus;'); };
-  const ck = m.customProgramCacheKey; m.customProgramCacheKey = () => (ck ? ck.call(m) : '') + '_b2s3'; m.needsUpdate = true;
+  const ck = m.customProgramCacheKey; m.customProgramCacheKey = () => (ck ? ck.call(m) : '') + '_b2s4' + (gq === 'low' ? 1 : 0); TURF_M.push(m); m.needsUpdate = true;
   // shells, starfish, driftwood and weed on the island beach (fixed places; they follow the ground like the other beach props)
   try { if (!prOk()) return; const D = new Batch(); let sd = 4242; const R = () => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; };
     for (let k = 0; k < 46; k++) { const a = R() * 6.283, r = ISL_R + 2 + R() * 6, x = Math.cos(a) * r, z = Math.sin(a) * r;
@@ -49706,7 +49792,7 @@ function sefPlace(q, first) { const dp = sefDeep(player.pos.x, player.pos.z), bi
 const _sefM = new THREE.Matrix4(), _sefQ = new THREE.Quaternion(), _sefE = new THREE.Euler(0, 0, 0, 'YXZ'), _sefP = new THREE.Vector3(), _sefS = new THREE.Vector3();
 function sefTick(dt) { const show = S.started && S.isl && !S.dun && sefDeep(player.pos.x, player.pos.z) > -34; if (!show) { if (SEF.L) for (const q of SEF.L) { q.on = false; q.m.visible = false; } SEF.was = false; return; }
   if (!SEF.L) sefMake(); const first = !SEF.was; SEF.was = true; dt = Math.min(dt, .06); const boat = S.boat, scare = boat ? 6.5 : 4;
-  for (const q of SEF.L) { const night = q.id === 'squid' && DN.night < .35; const dp = Math.hypot(q.x - player.pos.x, q.z - player.pos.z); if (q.on && (dp > SEF.far + 6 || night)) q.on = false; if (!q.on) { q.m.visible = false; q.q = null; q.wt -= dt; if (!night && (first || q.wt <= 0)) { q.wt = 1.5 + Math.random() * 3; sefPlace(q, first); } if (!q.on) continue; } q.m.visible = true;
+  for (const q of SEF.L) { const night = q.id === 'squid' && DN.night < .35; const dp = Math.hypot(q.x - player.pos.x, q.z - player.pos.z); if (q.on && (dp > SEF.far + 6 || night)) q.on = false; if (!q.on) { q.m.visible = false; q.q = null; q.wt -= dt; if (!night && (first || q.wt <= 0)) { q.wt = 1.5 + Math.random() * 3; sefPlace(q, first); } if (!q.on) continue; } q.m.visible = !VIEW.ok || VIEW.has(q.x, q.z, 13);   /* a school outside the picture swims on but is not drawn */
     sefLead(q, dt, dp, dp < scare && (SWN.on || boat)); sefFish(q, dt, dp); } }
 /* ---------- the school as a whole ---------- */
 function sefLead(q, dt, dp, fright) { const big = q.L > 2; q.boost = Math.max(0, q.boost - dt * .6); q.mt -= dt; q.ht -= dt;
@@ -51546,6 +51632,24 @@ function fshMesh() { const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI
 const _fshM = new THREE.Matrix4(), _fshE = new THREE.Euler(), _fshQ = new THREE.Quaternion(), _fshP = new THREE.Vector3(), _fshS = new THREE.Vector3();
 function fshAdd(x, bed, z, L, a, up) { if (up > 2.4 || gq === 'low') return; if (!WRF.sh) try { WRF.sh = fshMesh(); } catch (e) { return; } if (WRF.n >= 140) return; const k = L * (1 + up * .35); _fshE.set(0, a, 0); _fshQ.setFromEuler(_fshE); _fshP.set(x + up * .3, bed + .03, z + up * .2); _fshS.set(k * .48, 1, k * 1.15); WRF.sh.setMatrixAt(WRF.n++, _fshM.compose(_fshP, _fshQ, _fshS)); }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { wrfTick(dt || 0); if (WRF.sh) { WRF.sh.count = WRF.n; WRF.sh.visible = WRF.n > 0; if (WRF.n) WRF.sh.instanceMatrix.needsUpdate = true; } WRF.n = 0; } catch (e) { } return r; })(petsTick);
+/* ============ 没有阴影时的地面影子 (owner 23 Dec: 低画质太丑了) ============
+   Without real shadows (低, or 阴影 switched off) trees, stalls and rocks floated on the ground. One InstancedMesh of soft dark ovals lies
+   under everything that stands in the picture (the obstacles know where: circles = trunks and rocks, boxes = walls, stalls, cars), pushed
+   away from the sun, on the slope of the ground. Laid again when the picture has moved 4 m or every 2 s; one draw call. */
+const LSH = { m: null, max: 420, x: 1e9, z: 0, t: 0, w: 0 };
+const lshTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 2, 32, 32, 31); r.addColorStop(0, 'rgba(8,16,10,.5)'); r.addColorStop(.5, 'rgba(8,16,10,.46)'); r.addColorStop(.8, 'rgba(8,16,10,.2)'); r.addColorStop(1, 'rgba(8,16,10,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+function lshMake() { const g = new THREE.PlaneGeometry(2, 2); g.rotateX(-Math.PI / 2); g.userData.keep = 1; const m = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ map: lshTex, transparent: true, depthWrite: false, opacity: .8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), LSH.max); m.frustumCulled = false; m.count = 0; m.renderOrder = -6; m.userData.noCast = 1; scene.add(m); return LSH.m = m; }
+function lshH(x, z) { if (S.isl) return terH(x, z); return typeof hillH === 'function' ? hillH(x, z) : 0; }
+function lshLay() { const A = LSH.m.instanceMatrix.array, V = VIEW, R = Math.min(70, Math.max(V.x1 - V.x0, V.z1 - V.z0) / 2 + 4); let n = 0;
+  for (const o of queryObstacles(V.cx, V.cz, R)) { if (n >= LSH.max) break; if (o.open || !V.has(o.x, o.z, 6)) continue; const wood = o.g === 'wood', box = o.t === 1; if (!box && o.r > 7) continue;
+    const rx = box ? o.hw * 1.35 + .75 : wood ? Math.min(6, o.r * 4.4) : o.pass ? o.r * 2.2 : o.r * 1.6 + .2, rz = box ? o.hd * 1.35 + .75 : rx, k = wood ? rx * .5 : .6, x = o.x + k * .83, z = o.z + k * .55, y = lshH(x, z), gx = (lshH(x + .8, z) - lshH(x - .8, z)) / 1.6, gz = (lshH(x, z + .8) - lshH(x, z - .8)) / 1.6;
+    if (Math.abs(gx) + Math.abs(gz) > 1.4 || (S.isl ? islWaterLevel(x, z) != null : waterAt(x, z) > -.1)) continue; const q = n++ * 16;
+    A[q] = rx; A[q + 1] = gx * rx; A[q + 2] = 0; A[q + 3] = 0; A[q + 4] = 0; A[q + 5] = 1; A[q + 6] = 0; A[q + 7] = 0; A[q + 8] = 0; A[q + 9] = gz * rz; A[q + 10] = rz; A[q + 11] = 0; A[q + 12] = x; A[q + 13] = y + .035; A[q + 14] = z; A[q + 15] = 1; }
+  LSH.m.count = n; LSH.m.instanceMatrix.needsUpdate = true; }
+petsTick = (o => function (dt) { const r = o.apply(this, arguments);
+  try { const on = S.started && !S.dun && VIEW.ok && !fxOn('shadow') && !GV.on; if (!on) { if (LSH.m) LSH.m.visible = false; return r; }
+    if (!LSH.m) lshMake(); LSH.t -= dt; const w = VIEW.x1 - VIEW.x0; if (LSH.t <= 0 || Math.hypot(VIEW.cx - LSH.x, VIEW.cz - LSH.z) > 4 || Math.abs(w - LSH.w) > 4) { LSH.t = 2; LSH.x = VIEW.cx; LSH.z = VIEW.cz; LSH.w = w; lshLay(); }
+    LSH.m.visible = LSH.m.count > 0; LSH.m.material.opacity = 1 - .5 * (DN.night || 0); } catch (e) { if (!LSH.err) { LSH.err = 1; console.warn('lowsh', e); } } return r; })(petsTick);
 /* Settings 2.0: tabs, search, icons, per-tab reset. Runs LAST, regroups the rows other files added (their listeners stay). */
 const SET2 = { tab: 'gfx', q: '' };
 const SET2_TABS = [['gfx', '画面', 'Graphics'], ['snd', '声音', 'Sound'], ['ctl', '操作', 'Controls'], ['game', '游戏', 'Game'], ['acc', '账号', 'Account']];
@@ -57264,4 +57368,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798001503').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798003632').catch(()=>{});</script></body></html>
