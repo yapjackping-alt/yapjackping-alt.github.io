@@ -1141,7 +1141,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1797997384";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1797997662";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -1545,7 +1545,7 @@ function viewRing(px, pz, max) { if (!VIEW.ok) return 2; const d = Math.max(px -
    Every species has its own outline (KF_SP[id]: back line, belly line, thickness from nose to tail), its own painted pattern, ribbed fins, gill cover,
    eyes with a glint, and swims: the body bends from the head to the tail in the vertex shader. ONE mesh per fish, geometry cached per species.
    kfGeo(id, lite) = geometry, length 1 (nose at z +.5, tail fin end ≈ -.62); kfMat(v, w) = shared materials: 8 different beats (one uniform each),
-   w = seen through water. kfMesh(id, L, {lite, water}) = a fish. Instanced schools (island/z_seafish.js) carry their beat in the attribute aPh. */
+   w = seen through water. kfMesh(id, L, {lite, water}) = a fish. Instanced schools (island/z_seafish.js) carry beat, bend and fade in the attribute aMv. */
 const KF = { g: {}, m: {}, n: 0, t: { value: 0 } };
 const kfC = h => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255], kfMix = (a, b, k) => { k = k < 0 ? 0 : k > 1 ? 1 : k; return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; };
 const kfS = (a, b, x) => { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }, kfN = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -1657,12 +1657,24 @@ function kfOcto(lite) { const q = kfPen(), A = kfC(0xc8485a), D = kfC(0x7a2238),
 function kfGeo(id, lite) { const k = id + (lite ? 'l' : ''); if (KF.g[k]) return KF.g[k]; const g = id === 'squid' ? kfSquid(lite) : id === 'octo' ? kfOcto(lite) : kfFish(id, KF_SP[id], lite); return KF.g[k] = g; }
 /* the swimming bend: nothing at the nose, most at the tail; octopus and still pictures: amp 0 */
 function kfMat(v, w, still) { const k = (still ? 's' : v & 7) + (w ? 'w' : ''); if (KF.m[k]) return KF.m[k]; const m = KF.m[k] = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true, shininess: 55, specular: 0x3a444a }); if (w) { m.transparent = true; m.opacity = w === true ? .86 : w; }
-  if (!still) { m.onBeforeCompile = sh => { sh.uniforms.kfT = KF.t; sh.uniforms.kfP = { value: v * 1.7 }; sh.vertexShader = 'uniform float kfT;uniform float kfP;\n#ifdef USE_INSTANCING\nattribute float aPh;\n#endif\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-float kfa = kfP;
-#ifdef USE_INSTANCING
-kfa += aPh;
+  if (!still) { m.onBeforeCompile = sh => kfPatch(sh, { kfT: KF.t, kfP: { value: v * 1.7 }, kfA: { value: 1 }, kfB: { value: 0 }, kfO: { value: 1 } }); m.customProgramCacheKey = () => 'kfish3'; } m.userData.keep = true; return m; }
+/* kfT time of the beat, kfP its phase, kfA how wide, kfB bend of the whole body into a turn, kfO how visible (used under water); schools: aMv = (time, wide, bend, visible) */
+function kfPatch(sh, U) { Object.assign(sh.uniforms, U); sh.vertexShader = `#ifdef USE_INSTANCING
+attribute vec4 aMv;
+#define kfT aMv.x
+#define kfP 0.
+#define kfA aMv.y
+#define kfB aMv.z
+#define kfO aMv.w
+#else
+uniform float kfT; uniform float kfP; uniform float kfA; uniform float kfB; uniform float kfO;
 #endif
-float kfk = clamp(.5 - transformed.z, 0., 1.15); transformed.x += sin(kfT * (7. + fract(kfa * .37) * 3.) + kfa - kfk * 4.6) * (.012 + .1 * kfk * kfk);`); }; m.customProgramCacheKey = () => 'kfish2'; } m.userData.keep = true; return m; }
+` + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+float kfa = kfP, kfk = clamp(.5 - transformed.z, 0., 1.15);
+transformed.x += sin(kfT * (7. + fract(kfa * .37) * 3.) + kfa - kfk * 4.6) * (.012 + .1 * kfk * kfk) * kfA + kfB * transformed.z * transformed.z;`); }
+/* a fish that is steered (core/k_fishmove.js): its own beat, bend and fade in mesh.userData.mv */
+let _kfoN = 0; function kfOwn(mesh) { return mesh.userData.mv = { kfT: { value: 0 }, kfP: { value: (_kfoN++ & 7) * 1.7 }, kfA: { value: 1 }, kfB: { value: 0 }, kfO: { value: 1 } }; }
+function kfSolo(mesh) { try { const o = mesh.material, m = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true, shininess: 55, specular: 0x3a444a }), U = kfOwn(mesh); m.transparent = o.transparent; m.opacity = o.opacity; m.onBeforeCompile = sh => kfPatch(sh, U); m.customProgramCacheKey = () => 'kfish3'; mesh.material = m; } catch (e) { } return mesh; }
 function kfMesh(id, L, o) { o = o || {}; const m = new THREE.Mesh(kfGeo(id, o.lite), kfMat(o.still ? 0 : KF.n++, o.water, o.still || id === 'octo')); m.scale.setScalar(L || 1); m.userData.noCast = 1; return m; }
 /* ============ water: shiny rippling surfaces, waterfalls with foam and mist ============
    One tileable normal map (rolling ripples) is shared by every pond and scrolled each frame, so the sun's
@@ -1711,10 +1723,15 @@ const causMat = new THREE.MeshBasicMaterial({ map: causTex, transparent: true, o
 // little fish that circle under the surface
 /* every water keeps its own kinds; far smaller geometry (lite) because a lake has many */
 const FISH_KIND = ['cruc', 'carp', 'grass', 'trout', 'koi', 'cruc', 'snake'];
-function makeFish(parent, cx, cz, r, y, dark) {
-  const id = dark ? 'cat' : FISH_KIND[Math.floor(Math.random() * FISH_KIND.length)], s = (.7 + Math.random() * .5) * .62, g = new THREE.Group();
-  g.add(kfWet(kfMesh(id, s, { lite: 1 }), parent === scene && !S.isl ? WATER_Y : .17)); parent.add(g);
-  const f = { g, cx, cz, rx: r * (.35 + Math.random() * .45), rz: r * (.3 + Math.random() * .4), a: Math.random() * 6.28, sp: (.35 + Math.random() * .5) * (Math.random() < .5 ? 1 : -1), y, ph: Math.random() * 6 };
+let _mfG = null;   // fish made at the same spot know each other (they chase)
+function makeFish(parent, cx, cz, r, y, dark, pond) {
+  const id = dark ? 'cat' : FISH_KIND[Math.floor(Math.random() * FISH_KIND.length)], s = (.7 + Math.random() * .5) * .62, g = new THREE.Group(), m = kfMesh(id, s, { lite: 1 });
+  g.add(kfWet(m, pond ? .17 : WATER_Y)); g.userData.fish = m; parent.add(g);
+  if (!_mfG || _mfG.cx !== cx || _mfG.cz !== cz) { _mfG = { cx, cz, r, list: [], ox: 0, oz: 0, lv: pond ? .17 : WATER_Y,
+    ok: pond ? (x, z) => Math.hypot(x - cx, z - cz) < r * .72 : (x, z) => Math.hypot(x - cx, z - cz) < r * 2 + 2 && waterAt(x, z) > .42,
+    lim: o => { o.lv = o.E.lv; if (pond) { o.lo = .06; o.hi = .11; return; } const w = waterAt(o.x, o.z); o.lo = bedY(w) + .06 + s * .16; o.hi = Math.max(o.lo + .02, WATER_Y - .1 - s * .16); },
+    pick: o => { const E = o.E; for (let k = 0; k < 7; k++) { const a = Math.random() * 6.283, d = Math.sqrt(Math.random()) * r * (pond ? .7 : 1.7); o.tx = cx + Math.cos(a) * d; o.tz = cz + Math.sin(a) * d; if (E.ok(o.tx, o.tz)) return; } o.tx = cx; o.tz = cz; } }; }
+  const f = fmNew({ g, E: _mfG, x: cx + (Math.random() - .5) * r * .6, z: cz + (Math.random() - .5) * r * .6, r }, s); _mfG.list.push(f);
   WATER.fish.push(f); return g;
 }
 // pond: sandy rim, a floor that gets darker toward the middle, dancing caustics, fish, and a clear surface on top
@@ -1727,7 +1744,7 @@ function makePond(x, z, r, opt) {
   lay(r * .45, sw ? 0x161c0c : 0x1f5466, .04);
   for (let i = 0, n = Math.round(r * 2); i < n; i++) { const a = Math.random() * 6.28, d = Math.random() * r * .85; const st = new THREE.Mesh(new THREE.DodecahedronGeometry(.08 + Math.random() * .12), mat(sw ? 0x4a4a34 : [0x9a9080, 0x7a7468, 0xb0a890][i % 3])); st.position.set(x + Math.cos(a) * d, .05, z + Math.sin(a) * d); st.scale.y = .5; P.add(st); out.push(st); }
   if (!sw) lay(r * .95, 0, .046, 1, causMat);
-  for (let i = 0, n = sw ? 2 : Math.max(2, Math.round(r * 1.1)); i < n; i++) out.push(makeFish(P, x, z, r, .1 + Math.random() * .05, sw));
+  for (let i = 0, n = sw ? 2 : Math.max(2, Math.round(r * 1.1)); i < n; i++) out.push(makeFish(P, x, z, r, .1, sw, 1));
   { const w = lay(r, 0, .17, 3, wnMat('isl')); try { wnAttr(w.geometry, .55, { murk: sw ? 1 : 0 }); } catch (e) { } }
   return out;
 }
@@ -1761,10 +1778,10 @@ function waterTick(dt) {
   WATER.t += dt; KF.t.value = (KF.t.value + dt) % 3600; waterNrm.offset.x = (waterNrm.offset.x + dt * .018) % 1; waterNrm.offset.y = (waterNrm.offset.y + dt * .03) % 1;
   fallTex.offset.y = (fallTex.offset.y + dt * 1.3) % 1; rippleTex.offset.x = (rippleTex.offset.x + dt * .02) % 1; rippleTex.offset.y = (rippleTex.offset.y + dt * .035) % 1;
   causTex.offset.x = (causTex.offset.x + dt * .03) % 1; causTex.offset.y = (causTex.offset.y + Math.sin(WATER.t * .4) * dt * .02 + 1) % 1; causMat.opacity = .26 + Math.sin(WATER.t * 1.7) * .06;
+  WATER.sc = fmScare(dt);
   for (let i = WATER.fish.length - 1; i >= 0; i--) { const f = WATER.fish[i]; if (!f.g.parent) { WATER.fish.splice(i, 1); continue; }
-    if (_fpx != null) { const dx = f.cx - _fpx, dz = f.cz - _fpz; const far = dx * dx + dz * dz > (f.rx + 55) * (f.rx + 55); if (far) { f.g.visible = false; continue; } f.g.visible = true; }
-    f.a += f.sp * dt * (1 + .4 * Math.sin(WATER.t * .7 + f.ph)); const px = f.cx + Math.cos(f.a) * f.rx, pz = f.cz + Math.sin(f.a) * f.rz;
-    const vx = -Math.sin(f.a) * f.rx * f.sp, vz = Math.cos(f.a) * f.rz * f.sp; f.g.position.set(px, f.y + Math.sin(WATER.t * 2 + f.ph) * .015, pz); f.g.rotation.y = Math.atan2(vx, vz); }
+    if (_fpx != null) { const dx = f.x - _fpx, dz = f.z - _fpz; if (dx * dx + dz * dz > 3364) { f.g.visible = false; continue; } }
+    f.E.sc = WATER.sc; fmTick(f, Math.min(dt, .06), f.E); fmShow(f, f.g, 0, 0, 0); }
   for (const d of WATER.drops) { d.k += dt * d.sp * (12 / Math.max(4, d.drop)); if (d.k > 1) { d.k -= 1; d.u = (Math.random() - .5) * d.w * .9; } const fall = d.k * d.k * d.drop;
     d.s.position.set(d.x0 + d.ux * d.u, d.y0 - fall, d.z0 + d.uz * d.u); d.s.material.opacity = .55 * (1 - d.k * .6); }
   for (const f of WATER.foam) { const k = Math.sin(WATER.t * 3 + f.p); f.s.scale.setScalar(1.3 + k * .35); f.s.material.opacity = .45 + k * .2; f.s.position.y = f.b + k * .12; }
@@ -1910,27 +1927,84 @@ void wnGround(inout vec3 c, inout float caus, vec2 q, vec4 h, float mk){ float y
 /* a ring on the water at a world place */
 function wnRing(x, z, a) { const q = WNS.rp[WNS.ri = (WNS.ri + 1) % (gq === 'low' ? 5 : 10)] || (WNS.rp[WNS.ri] = {}); q.x = x; q.z = z; q.t = 0; q.a = a; }
 /* ---------- fish seen through the water (see core/z_refract.js) ---------- */
-const KFW_V = `uniform sampler2D tW; uniform float wT; uniform vec2 wOrg; uniform float kfL; varying vec3 kfV; varying vec3 kfW;
+const KFW_V = `uniform sampler2D tW; uniform float wT; uniform vec2 wOrg; uniform float kfL; varying float kfOv; varying vec3 kfV; varying vec3 kfW;
 #if __VERSION__ >= 300
 vec2 kfT4(vec2 u){ return textureLod(tW, u, 3.2).rg - .5; }
 #else
 vec2 kfT4(vec2 u){ return texture2D(tW, u).rg - .5; }
 #endif
 `, KFW_VB = `#include <project_vertex>
+kfOv = kfO;
 { vec4 kp = vec4(transformed, 1.);
 #ifdef USE_INSTANCING
 kp = instanceMatrix * kp;
 #endif
 kp = modelMatrix * kp; float kd = kfL - kp.y; vec3 kv = cameraPosition - kp.xyz; if (kd > 0.) { vec3 k1 = normalize(kv); vec2 ks = kp.xz + k1.xz / max(k1.y, .2) * kd - wOrg; vec2 ka = kfT4(ks * .09375 + vec2(wT * .016, wT * .010)), kb = kfT4(ks.yx * .1484375 + vec2(-wT * .021, wT * .017)); kp.xz -= (ka * 1.5 + kb.yx * 1.2) * .77 * min(kd, 1.5); }
 kfV = cameraPosition - kp.xyz; kfW = vec3(kp.x - wOrg.x, kd, kp.z - wOrg.y); mvPosition = viewMatrix * kp; gl_Position = projectionMatrix * mvPosition; }`;
-const KFW_F = `if (kfW.y > 0.) { float kd = kfW.y, kl = length(kfV); vec3 V = kfV / kl; vec2 s = kfW.xz + V.xz / max(V.y, .15) * kd;
-  vec3 f = gl_FragColor.rgb * exp(-kd * vec3(.95, .2, .12)); float kc = texture2D(tW, s * .171875 + wT * .012).b; f *= .86 + kc * .7 * smoothstep(.05, .3, kd) * wLit;
-  vec4 c = wnSurf(s, s, V, kl, max(kd, .22), vec2(0.), vec2(0.), 0., 0., vec4(1., 0., 0., 1.)); gl_FragColor.rgb = mix(f, c.rgb, c.a * .86); }
+const KFW_F = `gl_FragColor.a *= kfOv * (1. - smoothstep(2.1, 3.6, kfW.y)); if (gl_FragColor.a < .01) discard;
+if (kfW.y > 0.) { float kd = kfW.y, kl = length(kfV); vec3 V = kfV / kl; vec2 s = kfW.xz + V.xz / max(V.y, .15) * kd;
+  vec3 f = gl_FragColor.rgb * exp(-kd * vec3(.7, .18, .1)); float kc = texture2D(tW, s * .171875 + wT * .012).b; f *= .86 + kc * .7 * smoothstep(.05, .3, kd) * wLit;
+  vec4 c = wnSurf(s, s, V, kl, max(kd, .22), vec2(0.), vec2(0.), 0., 0., vec4(1., 0., 0., 1.)); gl_FragColor.rgb = mix(f, c.rgb, c.a * mix(.3, .95, smoothstep(.15, 2.4, kd))); }   /* near the top you see it well, on its way down it melts into the water */
 #include <fog_fragment>`;
-function kfWetPatch(sh, L) { Object.assign(sh.uniforms, WU); sh.uniforms.kfL = L; sh.vertexShader = KFW_V + sh.vertexShader.replace('#include <project_vertex>', KFW_VB); sh.fragmentShader = WN_HEAD + WN_SURF + 'varying vec3 kfV; varying vec3 kfW;\n' + sh.fragmentShader.replace('#include <fog_fragment>', KFW_F); }
+function kfWetPatch(sh, L) { Object.assign(sh.uniforms, WU); sh.uniforms.kfL = L; sh.vertexShader = KFW_V + sh.vertexShader.replace('#include <project_vertex>', KFW_VB); sh.fragmentShader = WN_HEAD + WN_SURF + 'varying float kfOv; varying vec3 kfV; varying vec3 kfW;\n' + sh.fragmentShader.replace('#include <fog_fragment>', KFW_F); }
 /* a fish mesh of its own (ponds, lakes): lv = where its water stands; change it with mesh.userData.lv.value */
-let _kfwN = 0; function kfWet(mesh, lv) { try { if (!wnTex) return mesh; const b = kfMat(_kfwN++, 0).onBeforeCompile, L = { value: lv }, m = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true, shininess: 55, specular: 0x3a444a, transparent: true });
-  m.onBeforeCompile = sh => { b(sh); kfWetPatch(sh, L); }; m.customProgramCacheKey = () => 'kfwet1'; mesh.material = m; mesh.renderOrder = 0; mesh.userData.lv = L; } catch (e) { } return mesh; }
+function kfWet(mesh, lv) { try { if (!wnTex) return mesh; const U = kfOwn(mesh), L = { value: lv }, m = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true, shininess: 55, specular: 0x3a444a, transparent: true });
+  m.onBeforeCompile = sh => { kfPatch(sh, U); kfWetPatch(sh, L); }; m.customProgramCacheKey = () => 'kfwet3'; mesh.material = m; mesh.renderOrder = 0; mesh.userData.lv = L; } catch (e) { } return mesh; }
+/* ============ how fish move (owner 23 Dec: 鱼会浮上来、往下慢慢消失、追前面的、突然加速) ============
+   ONE brain for every single fish: your ponds, the fish that swam out to sea, lakes / rivers of the mainland, the glass tanks. (The schools in
+   island/z_seafish.js have their own, with the same tail, bend and fade.)
+   A fish swims like a real one: a few strokes, then it glides; it bends into a turn and beats faster the faster it goes. What it does next (o.m):
+   go · rest · rise (sips at the surface: a ring) · sink (goes down and slowly vanishes, comes up again elsewhere) · graze (nose to the ground)
+   · chase / flee (one hunts the other, both shoot off) · dart (C-shaped start, then a burst) · leap (short jump with a splash).
+   E = the water it lives in: ok(x, z) water there?, pick(o) sets the next goal o.tx / o.tz, lim(o) sets o.lo / o.hi / o.lv, list = its neighbours,
+   ox / oz = what to add for world places, sc = {x, z, r} something frightening or null, tank = 1 behind glass (no fade, no rings, no leaps). */
+const fmR = (a, b) => a + Math.random() * (b - a), fmW = a => Math.atan2(Math.sin(a), Math.cos(a));
+function fmNew(o, L) { o.L = L; o.a = Math.random() * 6.283; o.p = o.rl = o.v = o.vy = o.tr = o.bd = 0; o.ph = Math.random() * 40; o.am = .5; o.al = o.al1 = 1; o.m = 'go'; o.mt = fmR(.5, 5); o.wh = fmR(.15, .75); o.k = 1; o.kt = fmR(.2, 1); o.ck = 0; o.cd = 0; o.us = (.3 + L * .55) * fmR(.85, 1.2); return o; }
+function fmSet(o, m, t) { o.m = m; o.mt = t; o.al1 = 1; o.sip = 0; }
+function fmNext(o, E) { const dp = o.hi - o.lo, n = Math.random(); if (o.m !== 'go' && n < .55) { fmSet(o, 'go', fmR(2.5, 6)); o.wh = fmR(.1, .8); E.pick(o); return; }
+  const r = Math.random();
+  if (r < .27) { fmSet(o, 'go', fmR(3, 6)); o.wh = fmR(.1, .8); E.pick(o); }
+  else if (r < .36) fmSet(o, 'rest', fmR(1.2, 3.5));
+  else if (r < .51) fmSet(o, 'rise', 6);
+  else if (r < .65 && dp > .22 && !E.tank) { fmSet(o, 'sink', 9); E.pick(o); }
+  else if (r < .72) fmSet(o, 'graze', fmR(2, 4.5));
+  else if (r < .9) { let b = null, bd = 6; for (const q of E.list) { if (q === o || !q.us || q.al < .6 || q.L > o.L * 1.35 || q.m === 'flee' || q.m === 'chase' || q.m === 'leap' || q.m === 'esc') continue; const d = Math.hypot(q.x - o.x, q.z - o.z); if (d > .4 && d < bd) { bd = d; b = q; } }
+    if (b) { const t = fmR(1.8, 3.4); fmSet(o, 'chase', t); o.q = b; fmSet(b, 'flee', t + .5); b.q = o; } else fmDart(o); }
+  else fmDart(o); }
+function fmDart(o, a) { fmSet(o, 'dart', .75); o.da = a == null ? o.a + fmR(-1.7, 1.7) : a; }
+function fmTick(o, dt, E) { const U = o.us; if (E.tank) o.lv = null; o.ck -= dt; if (o.lo == null || o.ck <= 0) { o.ck = .13; E.lim(o); const lk = .3 + o.v * .35 + o.L * .3; o.blk = o.m !== 'esc' && !E.ok(o.x + Math.sin(o.a) * lk, o.z + Math.cos(o.a) * lk); if (o.y == null) o.y = o.lo + (o.hi - o.lo) * o.wh; if (o.tx == null) E.pick(o); }
+  /* something big comes close: off they go, down and away */
+  o.cd -= dt; const sc = E.sc; if (sc && o.cd <= 0 && o.m !== 'esc' && o.m !== 'leap') { const d = Math.hypot(o.x - sc.x, o.z - sc.z); if (d < sc.r) { o.cd = fmR(1.5, 3); fmDart(o, Math.atan2(o.x - sc.x, o.z - sc.z) + fmR(-.5, .5)); o.wh = .1; } }
+  o.mt -= dt; let wa = Math.atan2(o.tx - o.x, o.tz - o.z), ws = U * .3, wh = o.wh, wy = null, turn = 1.9, ac = 1.3, nose = 0; const td = Math.hypot(o.tx - o.x, o.tz - o.z);
+  const stroke = (hi, lo) => { o.kt -= dt; if (o.kt <= 0) { o.k = o.k ? 0 : 1; o.kt = o.k ? fmR(.35, .9) : fmR(.45, 1.5); } ws = o.k ? U * hi : U * lo; ac = o.k ? 3 : 1.1; };
+  if (o.m === 'esc') { ws = 1.4; ac = 2; wh = .5; turn = 5; }
+  else if (o.m === 'leap') { ws = Math.max(o.v, 1.2); wa = o.a; }
+  else if (o.m === 'rest') { ws = .04; wa = o.a + Math.sin(o.ph * .7) * .25; o.k = 0; }
+  else if (o.m === 'rise') { stroke(1.3, .45); wh = 1; if (o.y > o.hi - .035 && !o.sip) { o.sip = 1; o.mt = Math.min(o.mt, .45); if (!E.tank) fmRing(o, E, .4); } if (o.mt <= 0) { fmSet(o, 'go', fmR(2, 4)); o.wh = fmR(0, .35); E.pick(o); } }
+  else if (o.m === 'sink') { stroke(1, .4); wh = 0; if (o.mt < 7 && (o.y - o.lo) < (o.hi - o.lo) * .45) o.al1 = 0; if (o.mt <= 0) { fmSet(o, 'go', fmR(3, 6)); o.wh = fmR(.4, .85); E.pick(o); } }
+  else if (o.m === 'graze') { ws = U * .12; wh = 0; wa = o.a + Math.sin(o.ph * .4) * .4; nose = .55 + Math.max(0, Math.sin(o.ph * 2.1)) * .25; }
+  else if (o.m === 'chase') { const q = o.q, d = Math.hypot(q.x - o.x, q.z - o.z); wa = Math.atan2(q.x - o.x, q.z - o.z); wy = q.y; turn = 5.5; ws = U * 4.6; ac = 4; if (d < (o.L + q.L) * .42) { if (q.m === 'flee') fmDart(q, o.a + fmR(-1.2, 1.2)); fmSet(o, 'rest', fmR(.6, 1.5)); } else if (o.mt <= 0 || q.m !== 'flee') { if (Math.random() < .3 && q.m === 'flee' && q.L < o.L * 1.35 && o.L < q.L * 1.35) { const t = fmR(1.2, 2.2); fmSet(q, 'chase', t); q.q = o; fmSet(o, 'flee', t + .4); o.q = q; } else { fmSet(o, 'go', fmR(2, 5)); E.pick(o); } } }
+  else if (o.m === 'flee') { const q = o.q, d = Math.hypot(q.x - o.x, q.z - o.z); wa = Math.atan2(o.x - q.x, o.z - q.z) + Math.sin(o.ph * .8) * .85; turn = 6; ws = d < 1.6 ? U * 5 : U * 3.2; ac = d < 1.6 ? 8 : 3; if (o.mt <= 0) { if (!E.tank && o.L > .32 && o.hi - o.lo > .3 && Math.random() < .3) fmLeap(o, E); else { fmSet(o, 'go', fmR(2, 5)); E.pick(o); } } }
+  else if (o.m === 'dart') { wa = o.da; const c = o.mt > .62; turn = 11; ws = c ? U * .5 : o.mt > .3 ? U * 6 : U * 1.5; ac = c ? 5 : 11; if (o.mt <= 0) { if (!E.tank && o.L > .32 && o.hi - o.lo > .3 && Math.random() < .12) fmLeap(o, E); else { fmSet(o, 'go', fmR(2, 5)); E.pick(o); } } }
+  else { stroke(1.7, .35); if (td < .3) E.pick(o); }
+  if (o.mt <= 0 && o.m !== 'leap' && o.m !== 'esc') fmNext(o, E);
+  if (o.blk && o.m !== 'leap') { wa = Math.atan2(o.tx - o.x, o.tz - o.z); turn = Math.max(turn, 5); ws = Math.min(ws, U * 1.2); o.bk = (o.bk || 0) + dt; if (o.bk > .7) { o.bk = 0; E.pick(o); if (o.m !== 'go' && o.m !== 'sink') fmSet(o, 'go', fmR(2, 4)); } } else o.bk = 0;
+  const da = fmW(wa - o.a), rt = Math.max(-turn, Math.min(turn, da * 4)); o.tr += (rt - o.tr) * Math.min(1, dt * (turn > 4 ? 16 : 5)); o.a += o.tr * dt;
+  o.v += (ws - o.v) * Math.min(1, dt * (ws < o.v ? Math.min(ac, 1.6) : ac)); if (o.blk) o.v = Math.min(o.v, U * 1.6);
+  const nx = o.x + Math.sin(o.a) * o.v * dt, nz = o.z + Math.cos(o.a) * o.v * dt; if (o.m === 'esc' || !o.blk || E.ok(nx, nz)) { o.x = nx; o.z = nz; } else o.v *= .8;
+  if (o.m === 'leap') { o.vy -= 9 * dt; o.y += o.vy * dt; o.p += (Math.max(-1, Math.min(1, -o.vy * .4)) - o.p) * Math.min(1, dt * 12); if (o.vy < 0 && o.y < o.hi) { fmSplash(o, E); fmSet(o, 'go', fmR(3, 6)); o.wh = 0; o.vy = -.8; E.pick(o); } }
+  else { if (wy == null) wy = o.lo + (o.hi - o.lo) * wh + Math.sin(o.ph * .5) * .015; wy = Math.max(o.lo, Math.min(o.hi, wy)); const mx = .16 + o.v * .45; o.vy += (Math.max(-mx, Math.min(mx, (wy - o.y) * 1.8)) - o.vy) * Math.min(1, dt * 3.5); o.y += o.vy * dt; if (o.y < o.lo) o.y += (o.lo - o.y) * Math.min(1, dt * 6);
+    o.p += (Math.max(-.85, Math.min(.85, -Math.atan2(o.vy, Math.max(o.v, .28)) * .9 + nose)) - o.p) * Math.min(1, dt * 4); }
+  const f = o.v / U, on = o.k || f > 2; o.am += ((f > 2.4 ? 1.55 : on ? 1 : .3) - o.am) * Math.min(1, dt * 6); o.ph += dt * Math.min(3.4, .45 + f * .62) * (on ? 1 : .6); o.bd += (Math.max(-.62, Math.min(.62, o.tr * .1)) - o.bd) * Math.min(1, dt * 14); o.rl += (Math.max(-.5, Math.min(.5, -o.tr * .11 * Math.min(1, f))) - o.rl) * Math.min(1, dt * 6); o.al += Math.max(-dt * .55, Math.min(dt * .8, o.al1 - o.al)); }
+function fmLeap(o, E) { fmSet(o, 'leap', 3); o.vy = 2.3 + o.L * .9; o.y = Math.max(o.y, o.hi); fmSplash(o, E); }
+function fmRing(o, E, a) { const x = o.x + (E.ox || 0), z = o.z + (E.oz || 0); if (Math.abs(x - player.pos.x) < 40 && Math.abs(z - player.pos.z) < 40) try { wnRing(x, z, a); } catch (e) { } }
+function fmSplash(o, E) { try { sefSplash({ x: o.x + (E.ox || 0), z: o.z + (E.oz || 0) }, o.L, o.lv); } catch (e) { } }
+/* put the figure where the fish is; the mesh carries its own tail (kfWet / kfSolo) */
+function fmShow(o, g, ox, oy, oz) { const r = g.rotation; r.order = 'YXZ'; g.position.set(o.x + ox, o.y + oy, o.z + oz); r.set(o.p, o.a, o.rl); const m = g.userData.fish, U = m && m.userData.mv; g.visible = o.al > .02; if (U) { U.kfT.value = o.ph; U.kfA.value = o.am; U.kfB.value = o.bd; U.kfO.value = o.al; if (m.userData.lv && o.lv != null) m.userData.lv.value = o.lv; } }
+/* you frighten fish when you move close to the water, more when you swim or come in the boat (world place, one a frame) */
+const FMS = { x: 0, z: 0, v: 0, r: 0, t: -1 };
+function fmScare(dt) { if (typeof S === 'undefined' || !S.started || !player) return null; if (FMS.t !== S.t) { const vx = player.pos.x - FMS.x, vz = player.pos.z - FMS.z, v = Math.hypot(vx, vz) / Math.max(dt, .008); FMS.x = player.pos.x; FMS.z = player.pos.z; FMS.v += (Math.min(v, 12) - FMS.v) * .2; FMS.t = S.t; }
+  if (typeof skhAir === 'function' && skhAir()) return null; FMS.r = S.boat ? 5 : typeof SWN !== 'undefined' && SWN.on ? 3 : 2.1; return FMS.v > 1 ? FMS : null; }
 
 /* ============ icon set v3: flat low-poly, matching the game's faceted look ============
    Solid fills only (no gradients, textures or glow); each shape is a lit facet plus a shade facet,
@@ -12064,29 +12138,27 @@ ghostTransform = (orig => function () {
   return { x: best.x, z: best.z, rot: 0, ok: true };
 })(ghostTransform);
 // fish swimming in tanks
-const TKF = new Map();       // build -> [{g, f, x, y, z, tx, ty, tz, sp}]
+const TKF = new Map(), TKE = new WeakMap();   // build -> its fish (core/k_fishmove.js), its water
 function tankFishClear(b) { const L = TKF.get(b); if (L) L.forEach(o => b.g.remove(o.g)); TKF.delete(b); }
 function tankFishSync(b) {
   const ids = S.tanks[tkKey(b)] || [], L = TKF.get(b) || [];
   if (L.length === ids.length && L.every((o, i) => o.f.id === ids[i])) return L;
   tankFishClear(b); const out = [];
-  ids.forEach(id => { const f = FISH_BY[id]; if (!f) return; const L2 = Math.min(.95, Math.max(.28, f.len * .75)), g = fishModel(f, L2); b.g.add(g);
-    out.push({ g, f, x: rand(-1, 1), y: rand(.5, 2.2), z: rand(-1, 1), tx: 0, ty: 1.2, tz: 0, sp: rand(.25, .5), t: 0, L: L2 }); });
+  ids.forEach(id => { const f = FISH_BY[id]; if (!f) return; const L2 = Math.min(.95, Math.max(.28, f.len * .75)), g = fishModel(f, L2); if (id !== 'octo' && g.userData.fish) kfSolo(g.userData.fish); b.g.add(g);
+    const o = fmNew({ g, f, x: rand(-1, 1), y: rand(.5, 2.2), z: rand(-1, 1) }, L2); o.us *= .75; out.push(o); });
   TKF.set(b, out); return out;
 }
 function tankTick(dt) {
   const near = S.started && !S.dead ? tankNear() : null, tb = $('bTank'); if (tb) tb.style.display = near && !FI.st && !(typeof SW !== 'undefined' && SW.b) ? 'block' : 'none';
   for (const b of builds) { if (b.type !== 'tank' || b.hp <= 0) continue; if (Math.hypot(b.x - player.pos.x, b.z - player.pos.z) > 60) continue;
     const L = tankFishSync(b);
-    for (const o of L) { o.t -= dt;
-      if (o.t <= 0 || Math.hypot(o.tx - o.x, o.tz - o.z, o.ty - o.y) < .1) { o.t = rand(2, 5); const lim = TK_S / 2 - .15 - o.L * .5;
-        // sometimes swim over into a joined neighbour
-        let ox = 0, oz = 0; if (Math.random() < .35) { const ns = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dz]) => tkAt(b.x + dx * TK_S, b.z + dz * TK_S, b.lv | 0)); if (ns.length) { const n = pick(ns); ox = n[0] * TK_S; oz = n[1] * TK_S; } }
-        o.tx = ox + rand(-lim, lim); o.tz = oz + rand(-lim, lim); o.ty = rand(.4, TK_H * .82); }
-      const dx = o.tx - o.x, dy = o.ty - o.y, dz = o.tz - o.z, d = Math.hypot(dx, dy, dz) || 1, v = Math.min(d, o.sp * dt);
-      o.x += dx / d * v; o.y += dy / d * v * .6; o.z += dz / d * v;
-      o.g.position.set(o.x, o.y, o.z); const want = Math.atan2(dx, dz); let a = want - o.g.rotation.y; a = Math.atan2(Math.sin(a), Math.cos(a)); o.g.rotation.y += a * Math.min(1, dt * 4); } }
+    if (!L.length) continue; const E = tankE(b); E.list = L; for (const o of L) { fmTick(o, Math.min(dt, .06), E); fmShow(o, o.g, 0, 0, 0); } }
 }
+/* a tank as the fish sees it: this cell and the ones joined to it, never into the glass */
+function tankE(b) { return TKE.get(b) || (TKE.set(b, { tank: 1, list: null, sc: null,
+  ok: (x, z) => { const i = Math.round(x / TK_S), j = Math.round(z / TK_S), h = TK_S / 2 - .48; if (Math.abs(i) > 1 || Math.abs(j) > 1) return false; const has = (p, q) => p === 0 && q === 0 || !!tkAt(b.x + p * TK_S, b.z + q * TK_S, b.lv | 0); if (!has(i, j)) return false; const u = x - i * TK_S, v = z - j * TK_S; return !(u > h && !has(i + 1, j) || u < -h && !has(i - 1, j) || v > h && !has(i, j + 1) || v < -h && !has(i, j - 1)); },
+  pick: o => { const E = tankE(b), lim = TK_S / 2 - .5; for (let k = 0; k < 6; k++) { let ox = 0, oz = 0; if (Math.random() < .35) { const n = pick([[1, 0], [-1, 0], [0, 1], [0, -1]]); ox = n[0] * TK_S; oz = n[1] * TK_S; } o.tx = ox + rand(-lim, lim); o.tz = oz + rand(-lim, lim); if (E.ok(o.tx, o.tz)) return; } o.tx = o.tz = 0; },
+  lim: o => { o.lo = .3; o.hi = TK_H * .82; } }), TKE.get(b)); }
 function tankNear() { let best = null, bd = 2.6; for (const b of builds) { if (b.type !== 'tank' || b.hp <= 0 || (b.lv | 0) !== (S.fl | 0)) continue; const d = Math.max(Math.abs(player.pos.x - b.x), Math.abs(player.pos.z - b.z)); if (d < bd) { bd = d; best = b; } } return best; }
 function renderTank() {
   const box2 = $('tankList'), b = TK.sel; if (!box2) return; box2.innerHTML = ''; if (!b || b.hp <= 0) { closePanel('tank'); return; }
@@ -26700,7 +26772,7 @@ renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!bo
   r.appendChild(sp); r.appendChild(b); box.insertBefore(r, box.firstChild); } catch (e) { } })(renderSettings);
 /* ============ fish in your own pond (owner 18 Nov) ============
    Walk up to water you painted on the island → button 「池塘」: put fish from the bag into that pond or take them out again.
-   They swim around under the surface. A pond that is joined to the sea: now and then a fish swims off along the water to the
+   They swim around under the surface (core/k_fishmove.js). A pond that is joined to the sea: now and then a fish swims off along the water to the
    sea (owner: "it may run away, but you may still see it in the sea") — it then swims in the sea near where it left for about
    ten minutes before it is gone. If the water under a fish is removed, the fish goes back to the bag.
    Saved as r.pfish [[id, x, z] …] (x/z relative to HOME). Up to PF_CAP fish in all ponds. Switch: PF_ON. */
@@ -26720,7 +26792,14 @@ function pfRandPt(r, x, z, rad) { const F = pfFld(), N = TER_N; for (let t = 0; 
 function pfNearPond() { if (!PF_ON || !S.isl || S.dun || !TER.any) return -1; const x = player.pos.x - HOME.x, z = player.pos.z - HOME.z;
   for (const rr of [0, 1.5, 2.6]) for (const [a, b] of rr ? [[rr, 0], [-rr, 0], [0, rr], [0, -rr]] : [[0, 0]]) { const r = pfRegionOf(x + a, z + b); if (r >= 0) return r; } return -1; }
 function pfObj(f) { let o = PF.objs.get(f); if (o) return o; const F = FISH_BY[f.id]; if (!F) return null; const L = Math.min(.8, Math.max(.36, F.len * .7)), g = pfShow(fishModel(F, L, { water: 1 })); scene.add(g);
-  o = { g, L, tx: f.x, tz: f.z, t: 0, sp: rand(.4, .8) }; PF.objs.set(f, o); return o; }
+  o = fmNew({ g, f, x: f.x, z: f.z, t: 0 }, L); PF.objs.set(f, o); return o; }
+/* the ponds as the fish's mind sees them (core/k_fishmove.js) */
+const PFE = { ox: HOME.x, oz: HOME.z, list: [], sc: null, ok: (x, z) => pfPt(x, z) >= 0,
+  pick: o => { const k = pfPt(o.x, o.z), nk = k < 0 ? -1 : pfRandPt(pfFld().reg[k], o.x, o.z, 6); if (nk >= 0) { [o.tx, o.tz] = pfXZ(nk); o.tx += rand(-.5, .5); o.tz += rand(-.5, .5); } else { o.tx = o.x; o.tz = o.z; } },
+  lim: o => { const lv = pfLevelAt(o.x, o.z), gr = terH(HOME.x + o.x, HOME.z + o.z); o.gr = gr; if (lv == null) { if (o.lv == null) { o.lo = gr + .06; o.hi = gr + .1; } return; } o.lv = lv; o.lo = gr + .07 + o.L * .16; o.hi = Math.max(lv - .1 - o.L * .2, Math.min(o.lo, lv - .08)); if (o.lo > o.hi) o.lo = o.hi; } };
+/* those that swam out: near the place where they left, in the sea */
+const PSE = { ox: HOME.x, oz: HOME.z, list: PF.sea, sc: null, ok: (x, z) => { const r = Math.hypot(x, z); return r > ISL_R + 11 && r < ISL_R + 34; },
+  pick: o => { const a = Math.atan2(o.cz, o.cx) + rand(-.25, .25), r = ISL_R + rand(12, 28); o.tx = Math.cos(a) * r; o.tz = Math.sin(a) * r; }, lim: o => { o.lv = -.3; const g = swGround(HOME.x + o.x, HOME.z + o.z); o.gr = g; o.hi = -.5; o.lo = Math.min(o.hi, Math.max(g + .1 + o.L * .16, -2.4)); } };
 // seen through its water: kfWet in core/k_sea.js
 function pfShow(g) { kfWet(g.userData.fish, -.3); return g; }
 function pfDrop(f) { const o = PF.objs.get(f); if (o) { scene.remove(o.g); PF.objs.delete(f); } }
@@ -26729,6 +26808,7 @@ function pfTick(dt) {
   if (!PF_ON) return; const on = S.isl && !S.dun && S.started; PF.rt = on ? (PF.rt || 0) + dt : 0; const ready = PF.rt > 3;   // a moment after arriving, so the water is surely loaded
   const F = TER.any ? pfFld() : null; let back = 0;
   PF.escT -= dt; const escRoll = PF.escT <= 0; if (escRoll) PF.escT = 30;
+  const sc = on ? fmScare(dt) : null; PFE.sc = PSE.sc = sc ? { x: sc.x - HOME.x, z: sc.z - HOME.z, r: sc.r } : null; PFE.list = [...PF.objs.values()];
   for (const f of S.pfish.slice()) {
     const k = F ? pfPt(f.x, f.z) : -1;
     if (k < 0 && !f.esc) { if (on && ready) { pfDrop(f); S.pfish.splice(S.pfish.indexOf(f), 1); gain(fk(f.id), 1); back++; } continue; }   // its water is gone
@@ -26741,24 +26821,16 @@ function pfTick(dt) {
         if (k >= 0) { const i = k % N, j = (k / N) | 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue; const kk = jj * N + ii; if (TPAINT.p[kk] === 4 && F.md[kk] < nd - .01) { nd = F.md[kk]; nk = kk; } } }
         if (nk >= 0) [o.tx, o.tz] = pfXZ(nk); else { const r = Math.hypot(f.x, f.z) || 1; o.tx = f.x / r * (ISL_R + 8); o.tz = f.z / r * (ISL_R + 8); } }
       if (Math.hypot(f.x, f.z) > ISL_R + 3) { pfDrop(f); S.pfish.splice(S.pfish.indexOf(f), 1); const Fi = FISH_BY[f.id];
-        PF.sea.push({ id: f.id, x: f.x, z: f.z, tx: f.x, tz: f.z, t: 0, life: 600, cx: f.x, cz: f.z });
+        PF.sea.push({ id: f.id, x: f.x, z: f.z, life: 600, cx: f.x, cz: f.z });
         try { feed(T2('一条' + (Fi ? Fi.n : '鱼') + '从池塘游进了大海', 'A ' + (Fi ? Fi.n : 'fish') + ' swam out of your pond into the sea'), '#7de0ff'); } catch (e) { } try { saveGame(); } catch (e) { } continue; }
-    } else if (o.t <= 0 || Math.hypot(o.tx - f.x, o.tz - f.z) < .2) { o.t = rand(2, 5); const nk = pfRandPt(reg, f.x, f.z, 5); if (nk >= 0) { [o.tx, o.tz] = pfXZ(nk); o.tx += rand(-.5, .5); o.tz += rand(-.5, .5); } }
-    const dx = o.tx - f.x, dz = o.tz - f.z, d = Math.hypot(dx, dz) || 1, v = Math.min(d, (f.esc ? 1.4 : o.sp) * dt);
-    const nx = f.x + dx / d * v, nz = f.z + dz / d * v; if (f.esc || pfPt(nx, nz) >= 0) { f.x = nx; f.z = nz; } else o.t = 0;
-    const lv = pfLevelAt(f.x, f.z), gr = terH(HOME.x + f.x, HOME.z + f.z); let y = lv != null ? lv - .16 : gr + .1; if (lv != null && lv - gr < .3) y = Math.max(gr + .06, lv - .1);
-    if (lv != null && lv - gr >= .3) { const lo = gr + .08 + o.L * .16, hi = lv - .1 - o.L * .2 - Math.min(.35, (lv - gr) * .25); if (hi > lo) { if (o.ph == null) { o.ph = rand(0, 6.28); o.dr = rand(.25, .5); } const u = .5 + .5 * Math.sin(S.t * o.dr + o.ph + Math.sin(S.t * .37 + o.ph) * 1.3); y = lo + (hi - lo) * u; o.g.userData.sf = u > .9 ? 1 : 0; } } else o.g.userData.sf = 0;
-    if (lv != null) { const u0 = o.g.userData.fish; if (u0.userData.lv) u0.userData.lv.value = lv; fshAdd(HOME.x + f.x, gr, HOME.z + f.z, o.L, o.g.rotation.y, y - gr); }
-    if (o.py != null) o.g.rotation.x += ((-(y - o.py) / Math.max(dt, .001)) * .9 - o.g.rotation.x) * Math.min(1, dt * 4); o.py = y;
-    o.g.position.set(HOME.x + f.x, y, HOME.z + f.z); const want = Math.atan2(dx, dz); let a = want - o.g.rotation.y; a = Math.atan2(Math.sin(a), Math.cos(a)); o.g.rotation.y += a * Math.min(1, dt * 4);  }
+    }
+    if (f.esc) { o.m = 'esc'; o.al1 = 1; } fmTick(o, Math.min(dt, .06), PFE); f.x = o.x; f.z = o.z; fmShow(o, o.g, HOME.x, 0, HOME.z);
+    if (o.lv != null && o.al > .4) fshAdd(HOME.x + f.x, o.gr, HOME.z + f.z, o.L, o.a, Math.max(0, o.y - o.gr)); }
   if (back) { try { feed(T2('池塘的水没了，' + back + ' 条鱼回到了背包', 'The pond water is gone: ' + back + ' fish went back to your bag'), '#7de0ff'); saveGame(); } catch (e) { } }
   // fish that swam out: they stay near where they left for a while, under the sea surface
   for (const s of PF.sea.slice()) { s.life -= dt; if (s.life <= 0 || !on) { if (s.g) { scene.remove(s.g); s.g = null; } if (s.life <= 0) PF.sea.splice(PF.sea.indexOf(s), 1); continue; }
-    if (!s.g) { const Fi = FISH_BY[s.id]; if (!Fi) { PF.sea.splice(PF.sea.indexOf(s), 1); continue; } s.g = pfShow(fishModel(Fi, Math.min(.8, Math.max(.36, Fi.len * .7)), { water: 1 })); scene.add(s.g); }
-    s.t -= dt; if (s.t <= 0 || Math.hypot(s.tx - s.x, s.tz - s.z) < .3) { s.t = rand(3, 7); const a0 = Math.atan2(s.cz, s.cx) + rand(-.25, .25), r = ISL_R + rand(6, 22); s.tx = Math.cos(a0) * r; s.tz = Math.sin(a0) * r; }
-    const dx = s.tx - s.x, dz = s.tz - s.z, d = Math.hypot(dx, dz) || 1, v = Math.min(d, .9 * dt); s.x += dx / d * v; s.z += dz / d * v;
-    if (s.ph == null) { s.ph = rand(0, 6.28); s.dr = rand(.2, .45); } const su = .5 + .5 * Math.sin(S.t * s.dr + s.ph); const sy = -.4 - su * 1.3; s.g.userData.sf = su < .08 ? 1 : 0; if (s.py != null) s.g.rotation.x += ((-(sy - s.py) / Math.max(dt, .001)) * .9 - s.g.rotation.x) * Math.min(1, dt * 4); s.py = sy;
-    s.g.position.set(HOME.x + s.x, sy, HOME.z + s.z); const want = Math.atan2(dx, dz); let a = want - s.g.rotation.y; a = Math.atan2(Math.sin(a), Math.cos(a)); s.g.rotation.y += a * Math.min(1, dt * 3); }
+    if (!s.g) { const Fi = FISH_BY[s.id]; if (!Fi) { PF.sea.splice(PF.sea.indexOf(s), 1); continue; } s.g = pfShow(fishModel(Fi, Math.min(.8, Math.max(.36, Fi.len * .7)), { water: 1 })); scene.add(s.g); if (!s.us) fmNew(s, Math.min(.8, Math.max(.36, Fi.len * .7))); }
+    fmTick(s, Math.min(dt, .06), PSE); fmShow(s, s.g, HOME.x, 0, HOME.z); }
   // the walk-up button
   PF.t -= dt; if (PF.t <= 0) { PF.t = .3; PF.near = (typeof buildOpen !== 'undefined' && buildOpen) || (typeof FI !== 'undefined' && FI.st) || (typeof SWN !== 'undefined' && SWN.on) ? -1 : pfNearPond();
     const b = $('bPondF'); if (b) b.style.display = PF.near >= 0 && !S.dead ? 'block' : 'none'; }
@@ -26785,7 +26857,7 @@ function renderPondF() {
     const k = pfRandPt(r, PF.sx, PF.sz, 3); if (k < 0) return; const [x, z] = pfXZ(k); matAdd(fk(Fi.id), -1); S.pfish.push({ id: Fi.id, x: x + rand(-.4, .4), z: z + rand(-.4, .4) }); try { sfx.pick(); } catch (e) { } renderPondF(); saveGame(); }, S.pfish.length >= PF_CAP));
 }
 shopSave = (o => function () { const r = o(); try { r.pfish = S.pfish.filter(f => !f.esc).map(f => [f.id, Math.round(f.x * 10) / 10, Math.round(f.z * 10) / 10]); } catch (e) { } return r; })(shopSave);
-shopLoad = (o => function (d) { o(d); for (const f of S.pfish || []) pfDrop(f); S.pfish = []; PF.sea.forEach(s => { if (s.g) scene.remove(s.g); }); PF.sea = [];
+shopLoad = (o => function (d) { o(d); for (const f of S.pfish || []) pfDrop(f); S.pfish = []; PF.sea.forEach(s => { if (s.g) scene.remove(s.g); }); PF.sea.length = 0;
   try { const a = d && d.sh && d.sh.pfish; if (Array.isArray(a)) for (const e of a) if (Array.isArray(e) && FISH_BY[e[0]] && isFinite(e[1]) && isFinite(e[2])) S.pfish.push({ id: e[0], x: +e[1], z: +e[2] }); } catch (e) { } })(shopLoad);
 { const H = $('hud'); if (H && H.appendChild && document.createElement) {
   const t = document.createElement('button'); t.className = 'btn2'; t.id = 'bPondF'; t.textContent = T2('池塘', 'Pond'); H.appendChild(t); t.addEventListener('click', pfOpen);
@@ -40540,11 +40612,10 @@ function wnLight() { const n = Math.max(0, Math.min(1, (typeof DN !== 'undefined
 /* where the water stands at a place: height or null (your ponds, rivers, the sea with its waves; the mainland's water) */
 function wnLevel(x, z) { if (S.isl) { const l = islWaterLevel(x, z); if (l != null) return l + (l < -.29 ? wnLift(x, z) : 0); const q = Math.hypot(x - HOME.x, z - HOME.z) > ISL_R ? SURF_Y + wnLift(x, z) : null; return q; }
   if (typeof bridgeY === 'function' && bridgeY(x, z) != null) return null; const w = waterAt(x, z); return w > -.2 ? WATER_Y + (w > .3 ? wnLift(x, z) : 0) : null; }
-function wnFish(dt, px, pz, L) { for (const f of L) { const g = f.g; if (!g || !g.position) continue; const p = g.position; if (Math.abs(p.x - px) > 40 || Math.abs(p.z - pz) > 40) continue; f.wcT = (f.wcT == null ? Math.random() * 4 : f.wcT) - dt; if (f.wcT <= 0) { f.wcT = 4 + Math.random() * 5; if (!g.userData || g.userData.sf !== 0) wnRing(p.x, p.z, .45); } } }
 function wnTick(dt) { dt = Math.min(dt || 0, .1); WNS.f = WNS.f || new THREE.Vector3(); WU.wT.value += dt; WU.wHi.value = gq === 'low' ? 0 : 1; WNS.lt = (WNS.lt || 0) - dt; if (WNS.lt <= 0) { WNS.lt = .1; wnLight(); }
   const px = player.pos.x, pz = player.pos.z, ox = Math.floor(px / 128) * 128, oz = Math.floor(pz / 128) * 128; WU.wOrg.value.set(ox, oz); WU.wHm.value.set(HOME.x - ox, HOME.z - oz, typeof SURF_RO === 'number' ? SURF_RO - .2 : 0); if (typeof SURF !== 'undefined' && SURF.cut) WU.wCut.value.set(SURF.cut[0] - ox, SURF.cut[1] - oz, SURF.cut[2]);
   if (typeof SURF !== 'undefined' && SURF.cuts) SURF.cuts.forEach((c, i) => { if (WU.wCu.value[i]) WU.wCu.value[i].set(c[0] - ox, c[1] - oz, c[2]); }); let n = 0; for (let i = 0; i < 10; i++) { const q = WNS.rp[i], v = WU.wR.value[i]; if (q && q.a > 0) { q.t += dt; if (q.t > 2.8) q.a = 0; } if (q && q.a > 0) { v.set(q.x - ox, q.z - oz, q.t, q.a); n++; } else v.w = 0; } WU.wRn.value = n;
-  if (S.dun) return; if (typeof WATER !== 'undefined') wnFish(dt, px, pz, WATER.fish); if (typeof PF !== 'undefined' && PF.objs) { wnFish(dt, px, pz, [...PF.objs.values()]); if (PF.sea) wnFish(dt, px, pz, PF.sea); }
+  if (S.dun) return;
   /* your steps, the steps of zombies near you, a boat: rings (and a few drops at your feet) */
   WNS.st = (WNS.st || 0) - dt; if (WNS.st > 0) return; const d = WNS.lx == null ? 0 : Math.hypot(px - WNS.lx, pz - WNS.lz); if (d < .75 && d >= .05 || d < .05) { WNS.idl = (WNS.idl || 0) + dt; if (WNS.idl < 1.7) return; }
   WNS.idl = 0; WNS.lx = px; WNS.lz = pz; WNS.st = .16; if (d > 6) return; if (S.boat) { if (d > .3) wnRing(px, pz, .9); return; }
@@ -49710,36 +49781,74 @@ terMeshDone = (o => function () { const ch = TER.bb && TER.bb.i1 >= 0, r = o.app
 petsTick = (o => function (dt) { const r = o(dt); try { surfTick(dt); } catch (e) { console.warn('surf', e); } return r; })(petsTick);
 /* ============ fish in the sea (owner 23 Dec: 鱼在海里游) ============
    Schools and single fish swim round the island and round your boat; they live only where you are (nothing is made farther than SEF.far).
-   A school = one InstancedMesh (its beat per fish in aPh): the leader follows a winding way, the others keep their place loosely, all bolt when you or
-   the boat come close. Big ones swim alone; a shark or a sailfish only in deep water. Now and then one leaps out with a splash. Only to look at:
-   fishing is unchanged. 低画质: half as many. */
+   A school = one InstancedMesh (beat, bend, fade per fish in aMv). The school (q) has a leader who does one thing at a time (q.m): cruise · rise (they
+   come up and dimple the surface) · sink (down into the dark until nothing is left; it turns up again somewhere else) · hunt (tuna, bass, shark,
+   sailfish go for a smaller school: a burst, the school breaks apart, some leap). Each fish (q.f) steers by itself toward its place: it glides and
+   strokes, now and then chases the one in front (f.ch / f.fl), shoots off, or dives alone (f.dv). All bolt when you or the boat come close. A shark or
+   a sailfish only in deep water. Only to look at: fishing is unchanged. 低画质: half as many. */
+const SEF_H = { tuna: 1, bass: 1, shark: 1, sword: 1 };   // the hunters
 const SEF = { L: null, t: 0, far: 48, m: null };
 const SEF_K = [['sard', 18, .55, 1.7], ['mack', 11, .75, 2], ['tang', 8, .62, 1.1], ['clown', 6, .55, .8], ['bass', 5, 1, 1.2], ['sard', 16, .5, 1.8], ['tuna', 3, 1.8, 2.8], ['puff', 2, .8, .6], ['grou', 1, 1.5, .7], ['angel', 5, .6, .8], ['squid', 3, .9, 1], ['shark', 1, 3.6, 1.7], ['sword', 1, 2.7, 3]];   // [kind, how many, length m, speed]: larger than life, so you can tell them apart from the bird's view
 const sefDeep = (x, z) => Math.hypot(x - HOME.x, z - HOME.z) - ISL_R;
 const sefOk = (x, z) => { const d = sefDeep(x, z); return d > 12.5 && !(typeof HCI !== 'undefined' && Math.hypot(x - HOME.x - HCI.lx, z - HOME.z - HCI.lz) < HCI.R + HCI.JL + 4) && !(typeof mkiLand === 'function' && Math.hypot(x - MKI.x, z - MKI.z) < 95 && [0, 1.57, 3.14, 4.71].some(a => mkiLand(x + Math.sin(a) * 7, z + Math.cos(a) * 7))); };
 /* seen through the water: core/z_refract.js (a leaping fish is above it and stays clear) */
-function sefMat() { if (SEF.m) return SEF.m; const m = SEF.m = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true, shininess: 45, specular: 0x2a343a, transparent: true }); const b = kfMat(0).onBeforeCompile;
-  m.onBeforeCompile = sh => { b(sh); kfWetPatch(sh, { value: SURF_Y }); }; m.customProgramCacheKey = () => 'sefish2'; m.userData.keep = true; return m; }
-function sefMake() { SEF.L = SEF_K.map(([id, n, L, v], i) => { if (gq === 'low') n = Math.ceil(n / 2); const g = kfGeo(id, n > 3).clone(), a = new Float32Array(n); for (let j = 0; j < n; j++) a[j] = Math.random() * 40; g.setAttribute('aPh', new THREE.InstancedBufferAttribute(a, 1)); g.userData.keep = true;
+function sefMat() { if (SEF.m) return SEF.m; const m = SEF.m = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true, shininess: 45, specular: 0x2a343a, transparent: true });
+  m.onBeforeCompile = sh => { kfPatch(sh, {}); kfWetPatch(sh, { value: SURF_Y }); }; m.customProgramCacheKey = () => 'sefish4'; m.userData.keep = true; return m; }
+function sefMake() { SEF.L = SEF_K.map(([id, n, L, v], i) => { if (gq === 'low') n = Math.ceil(n / 2); const g = kfGeo(id, n > 3).clone(), mv = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); if (mv.setUsage) mv.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aMv', mv); g.userData.keep = true;
     const m = new THREE.InstancedMesh(g, sefMat(), n); m.frustumCulled = false; m.renderOrder = 0; m.visible = false; m.userData.noCast = 1; m.castShadow = m.receiveShadow = false; scene.add(m);
-    return { id, n, L, v, m, on: false, x: 0, z: 0, y: -1, a: 0, wt: 0, boost: 0, f: Array.from({ length: n }, () => ({ x: 0, y: -1, z: 0, a: 0, ox: 0, oy: 0, oz: 0, p: 0, j: 0, vy: 0, s: .82 + Math.random() * .36 })) }; }); }
+    return { id, n, L, v, m, mv, on: false, x: 0, z: 0, y: -1, a: 0, wt: 0, boost: 0, al: 1, f: Array.from({ length: n }, () => ({ x: 0, y: -1, z: 0, a: 0, ox: 0, oy: 0, oz: 0, vx: 0, vz: 0, p: 0, r: 0, j: 0, vy: 0, ph: Math.random() * 40, am: 1, bd: 0, al: 1, k: 1, kt: Math.random(), ct: 0, s: .82 + Math.random() * .36 })) }; }); }
 /* put a school somewhere near you, not right in front of you */
 function sefPlace(q, first) { const dp = sefDeep(player.pos.x, player.pos.z), big = q.L > 2; for (let k = 0; k < 14; k++) { let x, z; if (dp > 4) { const a = Math.random() * 6.283, r = first ? 9 + Math.random() * 24 : 26 + Math.random() * 12; x = player.pos.x + Math.sin(a) * r; z = player.pos.z + Math.cos(a) * r; }
     else { const a = Math.atan2(player.pos.x - HOME.x, player.pos.z - HOME.z) + (Math.random() - .5) * .95, r = ISL_R + (big ? 26 : 13.5) + Math.random() * 13; x = HOME.x + Math.sin(a) * r; z = HOME.z + Math.cos(a) * r; }
-    if (!sefOk(x, z) || (big && sefDeep(x, z) < 24) || Math.hypot(x - player.pos.x, z - player.pos.z) > SEF.far - 4) continue; q.x = x; q.z = z; q.a = Math.random() * 6.28; q.y = big ? -1.7 : -.95 - Math.random() * .7; q.on = true; q.life = 25 + Math.random() * 40;
-    const w = Math.sqrt(q.n) * q.L * .85; for (const f of q.f) { f.ox = (Math.random() - .5) * w * 1.3; f.oz = (Math.random() - .5) * w * 2; f.oy = (Math.random() - .5) * Math.min(.7, w * .35); f.x = x + f.ox; f.z = z + f.oz; f.y = q.y + f.oy; f.a = q.a; f.j = 0; } return true; } q.on = false; return false; }
+    if (!sefOk(x, z) || (big && sefDeep(x, z) < 24) || Math.hypot(x - player.pos.x, z - player.pos.z) > SEF.far - 4) continue; q.x = x; q.z = z; q.a = Math.random() * 6.28; q.y0 = big ? -1.35 : -.75 - Math.random() * .5; q.y = first ? q.y0 : -3.2; q.al = first ? 1 : 0; q.on = true; q.st = 'cruise'; q.mt = 6 + Math.random() * 14; q.ht = 5 + Math.random() * 14; q.pt = 2 + Math.random() * 4; q.vv = q.v;
+    const w = Math.sqrt(q.n) * q.L * .85; for (const f of q.f) { f.ox = (Math.random() - .5) * w * 1.3; f.oz = (Math.random() - .5) * w * 2; f.oy = (Math.random() - .5) * Math.min(.7, w * .35); f.x = x + f.ox; f.z = z + f.oz; f.y = q.y + f.oy; f.a = q.a; f.j = f.dv = 0; f.ch = f.fl = null; f.al = q.al; f.vx = Math.sin(q.a) * q.v; f.vz = Math.cos(q.a) * q.v; } return true; } q.on = false; return false; }
 const _sefM = new THREE.Matrix4(), _sefQ = new THREE.Quaternion(), _sefE = new THREE.Euler(0, 0, 0, 'YXZ'), _sefP = new THREE.Vector3(), _sefS = new THREE.Vector3();
 function sefTick(dt) { const show = S.started && S.isl && !S.dun && sefDeep(player.pos.x, player.pos.z) > -34; if (!show) { if (SEF.L) for (const q of SEF.L) { q.on = false; q.m.visible = false; } SEF.was = false; return; }
   if (!SEF.L) sefMake(); const first = !SEF.was; SEF.was = true; dt = Math.min(dt, .06); const boat = S.boat, scare = boat ? 6.5 : 4;
-  for (const q of SEF.L) { const night = q.id === 'squid' && DN.night < .35; const dp = Math.hypot(q.x - player.pos.x, q.z - player.pos.z); if (q.on && (dp > SEF.far + 6 || night)) q.on = false; if (!q.on) { q.m.visible = false; q.wt -= dt; if (!night && (first || q.wt <= 0)) { q.wt = 1.5 + Math.random() * 3; sefPlace(q, first); } if (!q.on) continue; } q.m.visible = true;
-    /* the leader: a slow winding way, turned back from the beach, away from you when you are close */
-    q.boost = Math.max(0, q.boost - dt * .6); let t = Math.sin(S.t * .23 + q.v * 9) * .5 + Math.sin(S.t * .11 + q.L * 31) * .4; const fx = q.x + Math.sin(q.a) * 4, fz = q.z + Math.cos(q.a) * 4; if (!sefOk(fx, fz) || (q.L > 2 && sefDeep(fx, fz) < 22)) { const out = Math.atan2(q.x - HOME.x, q.z - HOME.z); t = Math.sin(out - q.a) >= 0 ? 1.8 : -1.8; } else if (dp > SEF.far - 12) t = Math.sin(Math.atan2(player.pos.x - q.x, player.pos.z - q.z) - q.a) * 1.3;
-    if (dp < scare && (SWN.on || boat)) { q.boost = 1; t = Math.sin(Math.atan2(q.x - player.pos.x, q.z - player.pos.z) - q.a) >= 0 ? 3 : -3; } q.a += t * dt; const v = q.v * (1 + q.boost * 1.9); q.x += Math.sin(q.a) * v * dt; q.z += Math.cos(q.a) * v * dt;
-    const c = Math.cos(q.a), s = Math.sin(q.a), sp = 1 + q.boost * .8; q.f.forEach((f, i) => { const px = f.x, pz = f.z, py = f.y; const tx = q.x + (f.ox * c + f.oz * s) * sp + Math.sin(S.t * .9 + i * 2.1) * .18 * q.L, tz = q.z + (f.oz * c - f.ox * s) * sp + Math.cos(S.t * .8 + i * 1.3) * .18 * q.L, k = Math.min(1, dt * 2.6); f.x += (tx - f.x) * k; f.z += (tz - f.z) * k;
-      if (f.j) { f.vy -= 9 * dt; f.y += f.vy * dt; if (f.y < -.5 && f.vy < 0) { f.j = 0; sefSplash(f, q.L); } } else { const bed = swGround(f.x, f.z); f.y += (Math.min(-.62 - q.L * .12, Math.max(bed + .12 + q.L * .16, q.y + f.oy + Math.sin(S.t * .5 + i) * .12)) - f.y) * Math.min(1, dt * 1.8); if (q.id !== 'squid' && q.id !== 'puff' && q.id !== 'grou' && Math.random() < dt * (q.id === 'sword' ? .035 : .0022) && dp > 6) { f.j = 1; f.vy = 4.1 + Math.min(1.6, q.L * .7); f.y = -.35; sefSplash(f, q.L); } }
-      const mx = f.x - px, mz = f.z - pz; if (Math.hypot(mx, mz) > .0008) { let d = Math.atan2(mx, mz) - f.a; d = Math.atan2(Math.sin(d), Math.cos(d)); f.a += d * Math.min(1, dt * 7); } const vy = (f.y - py) / dt; f.p += (Math.max(-1.1, Math.min(1.1, -vy * (f.j ? .3 : .5))) - f.p) * Math.min(1, dt * 10);
-      _sefE.set(f.p, f.a + (q.id === 'squid' ? Math.PI : 0), 0); _sefQ.setFromEuler(_sefE); _sefP.set(f.x, f.y, f.z); _sefS.setScalar(q.L * f.s); q.m.setMatrixAt(i, _sefM.compose(_sefP, _sefQ, _sefS)); if (!f.j) { const bd = swGround(f.x, f.z); if (bd > -4 && f.y - bd < 2.4) fshAdd(f.x, bd, f.z, q.L * f.s, f.a, Math.max(0, f.y - bd)); } }); q.m.instanceMatrix.needsUpdate = true; } }
-function sefSplash(f, L) { try { wnRing(f.x, f.z, Math.min(1, .5 + L * .4)); for (let i = 0; i < 5; i++) fxStreak(f.x, -.25, f.z, (Math.random() - .5) * (1 + L * 2), 1.6 + Math.random() * (1 + L), (Math.random() - .5) * (1 + L * 2), 0xe4f8ff, .35, .025); const [v, pan] = earOf(f.x, f.z, 26); if (v > .05) sfxNoise(.22, .1 * v * v, 1500, { type: 'bandpass', q: .8, pan }); } catch (e) { } }
+  for (const q of SEF.L) { const night = q.id === 'squid' && DN.night < .35; const dp = Math.hypot(q.x - player.pos.x, q.z - player.pos.z); if (q.on && (dp > SEF.far + 6 || night)) q.on = false; if (!q.on) { q.m.visible = false; q.q = null; q.wt -= dt; if (!night && (first || q.wt <= 0)) { q.wt = 1.5 + Math.random() * 3; sefPlace(q, first); } if (!q.on) continue; } q.m.visible = true;
+    sefLead(q, dt, dp, dp < scare && (SWN.on || boat)); sefFish(q, dt, dp); } }
+/* ---------- the school as a whole ---------- */
+function sefLead(q, dt, dp, fright) { const big = q.L > 2; q.boost = Math.max(0, q.boost - dt * .6); q.mt -= dt; q.ht -= dt;
+  /* what next */
+  if (q.st === 'cruise' && q.mt <= 0) { const r = Math.random(); if (r < .45) { q.st = 'rise'; q.mt = 3.5 + Math.random() * 3; } else if (r < .75) { q.st = 'sink'; q.mt = 12; } else q.mt = 5 + Math.random() * 10; }
+  else if (q.st === 'rise' && q.mt <= 0) { q.st = 'cruise'; q.mt = 8 + Math.random() * 14; }
+  if (q.st === 'sink' && q.y < -2.1) { q.al -= dt * .5; if (q.al <= -.5) { q.on = false; q.wt = 2 + Math.random() * 5; q.m.visible = false; return; } } else q.al = Math.min(1, q.al + dt * .45);
+  if (SEF_H[q.id] && q.st === 'cruise' && q.ht <= 0) { q.ht = 4; let b = null, bd = 24; for (const o of SEF.L) if (o.on && o.al > .8 && o.st !== 'sink' && !SEF_H[o.id] && o.L < q.L * .85 && o.n > 1) { const d = Math.hypot(o.x - q.x, o.z - q.z); if (d < bd && (!big || sefDeep(o.x, o.z) > 20)) { bd = d; b = o; } } if (b) { q.q = b; q.st = 'hunt'; q.mt = 9; q.bite = 0; } }
+  let t = Math.sin(S.t * .23 + q.v * 9) * .5 + Math.sin(S.t * .11 + q.L * 31) * .4, vv = q.v * (.75 + .4 * Math.sin(S.t * .6 + q.L * 7)), yy = q.st === 'rise' ? -.55 : q.st === 'sink' ? -3.6 : q.y0;
+  if (q.st === 'hunt') { const o = q.q, d = Math.hypot(o.x - q.x, o.z - q.z); t = Math.max(-3.2, Math.min(3.2, fmW(Math.atan2(o.x - q.x, o.z - q.z) - q.a) * 4)); yy = d < 11 ? o.y : Math.min(-1.6, q.y0 - .5); vv = d > 11 ? q.v * 1.1 : Math.max(q.v * 2.9, 4.2);   /* first unseen from below, then the burst */
+    if (d < 9) { o.boost = Math.max(o.boost, .8); o.fr = q; o.frT = .6; const aw = Math.atan2(o.x - q.x, o.z - q.z); o.a += fmW(aw - o.a) * Math.min(1, dt * 2); } if (d < 1.6 && !q.bite) { q.bite = 1; q.mt = Math.min(q.mt, 1.1); for (const f of o.f) if (Math.random() < .3 && !f.j) sefLeap(f, o.L); }
+    if (q.bite) t = Math.sin(S.t * 2 + q.L) * .6; if (q.mt <= 0 || !o.on || d > 30) { q.st = Math.random() < .5 ? 'sink' : 'cruise'; q.mt = q.st === 'sink' ? 12 : 8 + Math.random() * 8; q.ht = 14 + Math.random() * 20; q.q = null; } }
+  const fx = q.x + Math.sin(q.a) * 4, fz = q.z + Math.cos(q.a) * 4; if (!sefOk(fx, fz) || (big && sefDeep(fx, fz) < 22)) { const out = Math.atan2(q.x - HOME.x, q.z - HOME.z); t = Math.sin(out - q.a) >= 0 ? 1.8 : -1.8; if (q.st === 'hunt' && !q.bite) q.mt -= dt * 3; } else if (dp > SEF.far - 12 && q.st !== 'hunt') t = Math.sin(Math.atan2(player.pos.x - q.x, player.pos.z - q.z) - q.a) * 1.3;
+  if (fright) { q.boost = 1; t = Math.sin(Math.atan2(q.x - player.pos.x, q.z - player.pos.z) - q.a) >= 0 ? 3 : -3; if (q.st === 'rise') { q.st = 'cruise'; q.mt = 9; } }
+  q.vv += (vv * (1 + q.boost * 1.9) - q.vv) * Math.min(1, dt * (vv > q.vv ? 3.5 : 1.4)); q.a += t * dt; q.x += Math.sin(q.a) * q.vv * dt; q.z += Math.cos(q.a) * q.vv * dt; q.y += Math.max(-.7 * dt, Math.min(.7 * dt * (1 + q.boost), yy - q.y)); q.frT = Math.max(0, (q.frT || 0) - dt);
+  /* one goes for the one in front of it */
+  if (q.n > 1 && q.al > .7 && (q.pt -= dt) <= 0) { q.pt = 1.8 + Math.random() * 5; const i = Math.random() * q.n | 0, f = q.f[i]; if (!f.ch && !f.fl && !f.j && !f.dv) { let b = null, bd = 5 + q.L; for (const g of q.f) { if (g === f || g.ch || g.fl || g.j || g.dv) continue; const d = Math.hypot(g.x - f.x, g.z - f.z) - ((g.x - f.x) * Math.sin(f.a) + (g.z - f.z) * Math.cos(f.a)) * .5; if (d < bd) { bd = d; b = g; } }
+      if (b && Math.random() < .7) { f.ch = b; b.fl = f; f.ct = b.ct = 1.5 + Math.random() * 1.6; } else if (Math.random() < .5) { f.fl = { x: f.x + Math.sin(f.a + 2.4), z: f.z + Math.cos(f.a + 2.4) }; f.ct = .7; } else f.dv = 4 + Math.random() * 3; } } }
+/* ---------- every fish of it ---------- */
+function sefFish(q, dt, dp) { const c = Math.cos(q.a), s = Math.sin(q.a), sp = 1 + q.boost * .8, V = q.vv, A = q.mv.array, big = q.L > 2, low = q.id === 'squid' || q.id === 'puff' || q.id === 'grou'; const lx = s * V, lz = c * V, fr = q.frT > 0 ? q.fr : null, stf = Math.min(1, 1.35 / (.7 + q.L * .55));   /* a big fish is stiffer */
+  q.f.forEach((f, i) => { const tx = q.x + (f.ox * c + f.oz * s) * sp + Math.sin(S.t * .5 + i * 2.1) * .35 * q.L, tz = q.z + (f.oz * c - f.ox * s) * sp + Math.cos(S.t * .43 + i * 1.3) * .35 * q.L;
+    f.kt -= dt; if (f.kt <= 0) { f.k = f.k ? 0 : 1; f.kt = f.k ? .4 + Math.random() * .7 : .3 + Math.random() * .8; }
+    /* wish speed: with the school and back to its place, stroke and glide */
+    let gx = lx * (f.k ? 1.18 : .8) + (tx - f.x) * 1.1, gz = lz * (f.k ? 1.18 : .8) + (tz - f.z) * 1.1, k = q.boost > .3 ? 5 : 2.2, vm = q.v * 1.7 + V * 1.25;
+    if (f.ch) { const g = f.ch, d = Math.hypot(g.x - f.x, g.z - f.z) || 1, u = q.v * 2.6 + 1.6; gx = (g.x - f.x) / d * u; gz = (g.z - f.z) / d * u; k = 4.5; vm = u; f.ct -= dt; if (f.ct <= 0 || d < q.L * .55 || !g.fl) { g.fl = null; f.ch = null; } }
+    else if (f.fl) { const g = f.fl, a = Math.atan2(f.x - g.x, f.z - g.z) + Math.sin(f.ph * .9) * .8, u = q.v * 2.7 + 2; gx = Math.sin(a) * u; gz = Math.cos(a) * u; k = 6; vm = u; f.ct -= dt; if (f.ct <= -.4) f.fl = null; }
+    if (fr) for (const g of fr.f) { const d = Math.hypot(f.x - g.x, f.z - g.z) || .1; if (d < 3.6) { const u = (3.6 - d) * 3.2; gx += (f.x - g.x) / d * u; gz += (f.z - g.z) / d * u; k = 8; vm = Math.max(vm, 6.5); } }
+    const gl = Math.hypot(gx, gz); if (gl > vm) { gx *= vm / gl; gz *= vm / gl; } if (sefDeep(f.x, f.z) < 11) { const r = Math.hypot(f.x - HOME.x, f.z - HOME.z) || 1; gx += (f.x - HOME.x) / r * 2.5; gz += (f.z - HOME.z) / r * 2.5; }
+    f.vx += (gx - f.vx) * Math.min(1, dt * k); f.vz += (gz - f.vz) * Math.min(1, dt * k); f.x += f.vx * dt; f.z += f.vz * dt; const v = Math.hypot(f.vx, f.vz), py = f.y; let tr = 0;
+    if (v > .05) { const d = fmW(Math.atan2(f.vx, f.vz) - f.a), rt = Math.max(-9, Math.min(9, d * 6)); tr = rt; f.a += rt * dt; }
+    /* height: its own dive, the school's, never through the bed; at the top it dimples the water */
+    if (f.j) { f.vy -= 9 * dt; f.y += f.vy * dt; if (f.y < -.5 && f.vy < 0) { f.j = 0; sefSplash(f, q.L); } }
+    else { const bed = f.bd0 = swGround(f.x, f.z), top = -.44 - q.L * .13; f.dv = Math.max(0, (f.dv || 0) - dt); const w = f.dv ? -3.4 : q.y + f.oy + Math.sin(S.t * .5 + i) * .12; f.y += Math.max(-1.4 * dt, Math.min((1 + v * .2) * dt, (Math.min(top, Math.max(bed + .12 + q.L * .16, w)) - f.y) * Math.min(1, dt * 2.2)));
+      if (q.st === 'rise' && f.y > top - .07 && Math.random() < dt * .5) wnRing(f.x, f.z, Math.min(.6, .22 + q.L * .2));
+      if (!low && dp > 6 && Math.random() < dt * (q.id === 'sword' ? .035 : .0022)) sefLeap(f, q.L); }
+    const want = Math.min(q.al, f.dv > 1.2 ? 0 : 1); f.al += Math.max(-dt * .45, Math.min(dt * .7, want - f.al));
+    const u = v / q.v, on = f.k || u > 1.8; f.am += ((u > 2.2 ? 1.5 : on ? 1 : .35) - f.am) * Math.min(1, dt * 6); f.ph += dt * Math.min(3.2, .4 + u * .6) * (on ? 1 : .55) / Math.max(.75, Math.sqrt(q.L)); f.bd += (Math.max(-.5, Math.min(.5, tr * .09)) - f.bd) * Math.min(1, dt * 10); f.r += (Math.max(-.6, Math.min(.6, -tr * .16)) - f.r) * Math.min(1, dt * 5);
+    const vy = (f.y - py) / dt; f.p += (Math.max(-1.1, Math.min(1.1, f.j ? -vy * .3 : -Math.atan2(vy, Math.max(v, .5)))) - f.p) * Math.min(1, dt * (f.j ? 10 : 5));
+    const sq = q.id === 'squid'; _sefE.set(sq ? -f.p : f.p, f.a + (sq ? Math.PI : 0), f.r); _sefQ.setFromEuler(_sefE); _sefP.set(f.x, f.y, f.z); _sefS.setScalar(q.L * f.s); q.m.setMatrixAt(i, _sefM.compose(_sefP, _sefQ, _sefS)); const e = i * 4; A[e] = f.ph; A[e + 1] = f.am * stf; A[e + 2] = (sq ? -f.bd : f.bd) * stf; A[e + 3] = f.j ? 1 : f.al;
+    if (!f.j && f.al > .5 && f.bd0 > -4 && f.y - f.bd0 < 2.4) fshAdd(f.x, f.bd0, f.z, q.L * f.s, f.a, Math.max(0, f.y - f.bd0)); }); q.m.instanceMatrix.needsUpdate = true; q.mv.needsUpdate = true; }
+function sefLeap(f, L) { f.j = 1; f.vy = 4.1 + Math.min(1.6, L * .7); f.y = -.35; sefSplash(f, L); }
+/* lv = where the water stands (a pond, a lake) */
+function sefSplash(f, L, lv) { try { wnRing(f.x, f.z, Math.min(1, .5 + L * .4)); for (let i = 0; i < 5; i++) fxStreak(f.x, (lv == null ? SURF_Y : lv) + .05, f.z, (Math.random() - .5) * (1 + L * 2), 1.6 + Math.random() * (1 + L), (Math.random() - .5) * (1 + L * 2), 0xe4f8ff, .35, .025); const [v, pan] = earOf(f.x, f.z, 26); if (v > .05) sfxNoise(.22, .1 * v * v, 1500, { type: 'bandpass', q: .8, pan }); } catch (e) { } }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { sefTick(dt); } catch (e) { if (!SEF.err) { SEF.err = 1; console.warn('seafish', e); } } return r; })(petsTick);
 /* ============ 世界奇观 · 云渊天坑 (owner 15 Dec: 世界有很多奇观风景，去设计出来 — he picked all 8; this is the 1st)
    Reference: 重庆小寨天坑 — a round sinkhole in the forest, sheer rock walls, a stream pouring in from the rim, a forest and a
@@ -57254,4 +57363,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797997384').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797997662').catch(()=>{});</script></body></html>
