@@ -1141,7 +1141,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798005149";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798006429";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -1336,9 +1336,14 @@ function applyQuality(q) {
 }
 // meshes appear all the time (chunks, zombies, builds); flag new ones every so often instead of touching every creator
 let _shT = 0;
+const [SUNX, SUNY] = (() => { const l = Math.hypot(36, 48, 24), z = [-36 / l, 48 / l, -24 / l], h = Math.hypot(z[0], z[2]), x = [z[2] / h, 0, -z[0] / h]; return [x, [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]]; })();   // the sun camera's right / up
 function shadowTick(dt, px, pz) {
   if (!sunLight.castShadow) return;
-  sunLight.position.set(px - 36, 48, pz - 24); if (sunLight.target) { sunLight.target.position.set(px, 0, pz); sunLight.target.updateMatrixWorld && sunLight.target.updateMatrixWorld(); }
+  /* the shadow picture moves in whole pixels of itself only: sliding with you by fractions, every thin shadow (grass!) was cut anew each frame and crawled */
+  let py = 0; const sh = sunLight.shadow, sc = sh && sh.camera;
+  if (sc && sh.mapSize && sh.mapSize.x > 0 && sc.right > 0) { const t = 2 * sc.right / sh.mapSize.x, a = px * SUNX[0] + pz * SUNX[2], b = px * SUNY[0] + pz * SUNY[2], da = Math.round(a / t) * t - a, db = Math.round(b / t) * t - b;
+    px += SUNX[0] * da + SUNY[0] * db; py = SUNY[1] * db; pz += SUNX[2] * da + SUNY[2] * db; }
+  sunLight.position.set(px - 36, py + 48, pz - 24); if (sunLight.target) { sunLight.target.position.set(px, py, pz); sunLight.target.updateMatrixWorld && sunLight.target.updateMatrixWorld(); }
   _shT -= dt; if (_shT > 0) return; _shT = 1.2;
   scene.traverse(o => { if (!o.isMesh || o.userData._sh) return; o.userData._sh = 1; const m = o.material, lam = m && m.type === 'MeshLambertMaterial';
     o.receiveShadow = !!lam; o.castShadow = !!lam && !m.transparent && !o.userData.noCast; });
@@ -14566,9 +14571,9 @@ function d2Tick(dt) {
     if (S.d2tmp < 30 && !DUN.coldWarn) { DUN.coldWarn = 1; feed('好冷……找暖和的地方（站里点了锅炉就暖，冰层里去实验室）', '#9fe8ff'); } if (S.d2tmp > 60) DUN.coldWarn = 0; }
   // lights: icy blue down in the ice
   if (lx > D2_ICE) for (const L of DUN.lights) L.color.setHex(0x8fd0ff); else for (const L of DUN.lights) L.color.setHex(DUN.powered ? 0xfff2d8 : 0xff3a2a);
-  // snow falls around you on the snowfield
-  if (DUN.snowP) { DUN.snowP.visible = !!(room && room.id === 'snow') || (lz > -1 && lx < 70); DUN.snowP.position.set(px, 0, pz); const a = DUN.snowP.geometry.attributes.position;
-    for (let i = 0; i < a.count; i++) { let y = a.getY(i) - dt * 1.6; if (y < 0) y += 9; a.setY(i, y); a.setX(i, a.getX(i) + Math.sin(S.t + i) * dt * .2); } a.needsUpdate = true; }
+  // snow falls on the snowfield
+  if (DUN.snowP) { DUN.snowP.visible = !!(room && room.id === 'snow') || (lz > -1 && lx < 70); const a = DUN.snowP.geometry.attributes.position, q = DUN.snowP.position, mx = px - q.x, mz = pz - q.z; q.set(px, 0, pz);   /* the box goes with you, the flakes stay where they are */
+    for (let i = 0; i < a.count; i++) { let y = a.getY(i) - dt * 1.6; if (y < 0) y += 9; a.setY(i, y); let x = a.getX(i) - mx + Math.sin(S.t + i) * dt * .2, z = a.getZ(i) - mz; x -= Math.round(x / 36) * 36; z -= Math.round(z / 28) * 28; a.setX(i, x); a.setZ(i, z); } a.needsUpdate = true; }
   if (DUN.c07gl) DUN.c07gl.material.opacity = .6 + Math.sin(S.t * 2) * .25;
   if (DUN.drillHole) DUN.drillHole.material.color.setHSL(.05, 1, .45 + Math.sin(S.t * 3) * .08);
   if (DUN.boilFire && st.stage >= 4) DUN.boilFire.scale.y = 1 + Math.sin(S.t * 14) * .12;
@@ -40424,9 +40429,9 @@ function grsBlades(n, wk, lk, seed) { const P = [], C = [], I = [], R = mulberry
   g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((v, i) => i % 3 === 1 ? 1 : 0), 3)); g.setIndex(I); g.userData.keep = 1; return g; }
 function grsGeo() { if (!GRS.geo) GRS.geo = grsBlades(9, 1, 1, 777); }
 function grsMat(o) { o = o || {}; const k = o.flower ? .38 : .9;
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }); const U = Object.assign({ uT: GRS.u.uT, uP: GRS.u.uP, uR: GRS.u.uR }, o.u || {});
+  const m = o.depth ? new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }); const U = Object.assign({ uT: GRS.u.uT, uP: GRS.u.uP, uR: GRS.u.uR }, o.u || {});
   m.onBeforeCompile = sh => { Object.assign(sh.uniforms, WIND.u, GPUSH.u, U);
-    let v = 'uniform float uT;uniform vec2 uP;uniform float uR;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec2 uWo;uniform vec4 uPush[12];uniform float uPn;\n' + (o.flower ? 'attribute float aTint;\n' : '') + sh.vertexShader;
+    let v = (o.depth ? 'uniform float uGs;' : '') + 'uniform float uT;uniform vec2 uP;uniform float uR;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec2 uWo;uniform vec4 uPush[12];uniform float uPn;\n' + (o.flower ? 'attribute float aTint;\n' : '') + sh.vertexShader;
     if (o.flower) v = v.replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_INSTANCING_COLOR\nvColor.xyz = color.xyz * mix(vec3(1.), instanceColor.xyz, aTint);\n#endif');
     sh.vertexShader = v.replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
@@ -40440,9 +40445,10 @@ float hy=max(position.y,0.)*${o.flower ? '2.2' : '1.'};
 float bend=((1.-exp(-2.1*ul))*.9+sin(uT*(1.7+1.4*ul)+gp.x*.9+gp.z*.7)*ul*.06)*min(hy*hy,2.5)*${o.flower ? '.18' : '1.'};
 transformed.x+=lw.x*bend;transformed.z+=lw.z*bend;transformed.y-=bend*.35*min(hy,1.5);
 ${gpushGLSL('hy', k)}
+${o.depth ? 'transformed*=uGs;' : ''}
 #endif`);
     sh.fragmentShader = sh.fragmentShader.split('( gl_FrontFacing )').join('( true )'); };   /* one winding, both sides lit alike (thin blades used to have a black back) */
-  m.customProgramCacheKey = () => 'grs8' + (o.flower ? 'F' : 'G'); return m; }
+  m.customProgramCacheKey = () => 'grs8' + (o.depth ? 'D' : o.flower ? 'F' : 'G'); return m; }
 function grsMesh(geo, mat, max) { const m = new THREE.InstancedMesh(geo, mat, max); m.userData.max = max; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; m.userData.noCast = 1; if (m.setColorAt) m.setColorAt(0, new THREE.Color(0xffffff)); m.count = 0; return m; }
 /* grass that hangs in the island's own group: the shader wants WORLD places in the instance matrices (fade round you, wind, feet), so they are moved there and the mesh back */
 function grsWorld(m, ox, oz) { const A = m.instanceMatrix.array; for (let i = 0; i < m.count; i++) { A[i * 16 + 12] += ox; A[i * 16 + 14] += oz; } m.position.set(-ox, 0, -oz); m.instanceMatrix.needsUpdate = true; }
@@ -40685,27 +40691,29 @@ swLvl = (o => function (x, z) { const l = o(x, z); return l == null ? l : l + (S
    ONE THREE.Points cloud of FF_N soft yellow-green glows round the player, moved entirely in the vertex shader (no per-frame JS per fly):
    each fly drifts slowly on its own sine path inside a 40 m box that wraps round the player, and blinks on its own rhythm.
    Only on 高 quality, only at night (DN.night), not in dungeons / PvP. Density by place: swamp 腐沼 (land 4) most, forest 枯木林 (2),
-   灰港 grass (1) a few, the island only near your own ponds / rivers (a few elsewhere). Ground height = the player's ground (fxPY). */
-const FF = { N: 130, NC: 10, pts: null, u: null, k: 0 };
+   灰港 grass (1) a few, the island only near your own ponds / rivers (a few elsewhere). Every swarm floats over its own ground (ffPlace). */
+const FF = { N: 130, NC: 10, pts: null, u: null, k: 0, c: [] };
+/* where the swarms are: fixed places in the world (repeated every 64 m, slowly wandering), each over ITS OWN ground; the mesh stands at your place and the
+   shader only gets small distances (the island lies at z = -60000: big numbers made them tremble) */
+function ffPlace() {
+  const T = FF.u.uT.value, X = player.pos.x, Z = player.pos.z, B = 64; FF.pts.position.set(X, 0, Z);
+  FF.c.forEach((c, i) => { let x = c.a * B + Math.sin(T * .05 + c.d * 20) * 4 - X, z = c.d * B + Math.cos(T * .04 + c.a * 20) * 4 - Z; x -= Math.round(x / B) * B; z -= Math.round(z / B) * B;
+    const w = windWaterY(X + x, Z + z), g = Math.max(windGround(X + x, Z + z), w == null ? -99 : w), far = c.y == null || Math.hypot(X + x - c.wx, Z + z - c.wz) > 8; c.wx = X + x; c.wz = Z + z; c.y = far ? g : c.y + (g - c.y) * .06;
+    const d = Math.hypot(x, z), e = Math.max(0, Math.min(1, (30 - d) / 10)), on = Math.max(0, Math.min(1, (FF.k - (i + .5) / FF.NC) / .04)); FF.u.uCl.value[i].set(x, c.y + .7 + c.b * 1.1, z, on * e * e * (3 - 2 * e)); });
+}
 function ffBuild() {
-  const N = FF.N, NC = FF.NC, P = new Float32Array(N * 3), S0 = new Float32Array(N * 4), CL = new Float32Array(N * 4), cs = [];
-  for (let c = 0; c < NC; c++) cs.push([Math.random(), Math.random(), Math.random(), (c + .5) / NC]);
-  for (let i = 0; i < N; i++) { for (let k = 0; k < 4; k++) S0[i * 4 + k] = Math.random(); const c = cs[i % NC]; for (let k = 0; k < 4; k++) CL[i * 4 + k] = c[k]; }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('sd', new THREE.BufferAttribute(S0, 4)); g.setAttribute('cl', new THREE.BufferAttribute(CL, 4));
-  FF.u = { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uK: { value: 0 }, uS: { value: 800 } };
+  const N = FF.N, NC = FF.NC, S0 = new Float32Array(N * 4), CL = new Float32Array(N), P = new Float32Array(N * 3);
+  for (let c = 0; c < NC; c++) FF.c.push({ a: Math.random(), b: Math.random(), d: Math.random(), y: null, wx: 0, wz: 0 });
+  for (let i = 0; i < N; i++) { for (let k = 0; k < 4; k++) S0[i * 4 + k] = Math.random(); CL[i] = i % NC; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('sd', new THREE.BufferAttribute(S0, 4)); g.setAttribute('cl', new THREE.BufferAttribute(CL, 1));
+  FF.u = { uT: { value: 0 }, uCl: { value: FF.c.map(() => new THREE.Vector4()) }, uS: { value: 800 } };
   const m = new THREE.ShaderMaterial({ uniforms: FF.u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: ['attribute vec4 sd; attribute vec4 cl; uniform float uT; uniform vec3 uC; uniform float uK; uniform float uS; varying float vA;',
-      'void main() {',
-      '  float B = 64.0; vec3 cb = vec3(cl.x * B, cl.y, cl.z * B);',
-      '  cb.x += sin(uT * 0.05 + cl.z * 20.0) * 4.0; cb.z += cos(uT * 0.04 + cl.x * 20.0) * 4.0;',
-      '  vec2 w = mod(cb.xz - uC.xz + B * 0.5, B) - B * 0.5;',
+    vertexShader: ['attribute vec4 sd; attribute float cl; uniform float uT; uniform vec4 uCl[' + NC + ']; uniform float uS; varying float vA;',
+      'void main() { vec4 c = uCl[int(cl + 0.5)];',
       '  float ang = sd.w * 6.2832 + uT * (0.15 + 0.3 * sd.y); float r = 0.5 + sd.x * 2.8;',
       '  vec3 off = vec3(cos(ang) * r, sin(uT * 0.4 + sd.z * 9.0) * 0.7 + sd.z * 0.8, sin(ang) * r) + vec3(sin(uT * 0.7 + sd.x * 30.0), sin(uT * 0.9 + sd.y * 30.0) * 0.3, cos(uT * 0.6 + sd.z * 30.0)) * 0.5;',
-      '  vec3 wp = vec3(uC.x + w.x + off.x, uC.y + 0.7 + cl.y * 1.1 + off.y, uC.z + w.y + off.z);',
       '  float bl = smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(uT * (0.9 + sd.z * 1.6) + sd.w * 40.0));',
-      '  float on = step(cl.w, uK);',
-      '  float edge = 1.0 - smoothstep(20.0, 30.0, length(w));',
-      '  vA = bl * on * edge; vec4 mv = viewMatrix * vec4(wp, 1.0); gl_Position = projectionMatrix * mv;',
+      '  vA = bl * c.w; vec4 mv = modelViewMatrix * vec4(c.xyz + off, 1.0); gl_Position = projectionMatrix * mv;',
       '  gl_PointSize = clamp(1.1 * uS / max(0.5, -mv.z), 3.0, 40.0) * (0.5 + 0.5 * bl); }'].join('\n'),
     fragmentShader: ['varying float vA; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0 || vA < 0.01) discard;',
       '  float a = pow(1.0 - d, 2.2); vec3 c = mix(vec3(0.62, 0.95, 0.20), vec3(1.0, 1.0, 0.75), pow(1.0 - d, 5.0)); gl_FragColor = vec4(c * a * vA * 1.3, a * vA); }'].join('\n') });
@@ -40727,8 +40735,7 @@ petsTick = (o => function (dt) {
     FF.k += (tg - FF.k) * Math.min(1, dt * .6);
     FF.pts.visible = FF.k > .02;
     if (FF.pts.visible) {
-      FF.u.uT.value += dt; FF.u.uK.value = FF.k;
-      FF.u.uC.value.set(player.pos.x, fxPY(), player.pos.z);
+      FF.u.uT.value += dt; ffPlace();
       FF.u.uS.value = (renderer.domElement.height || 800) / (2 * Math.tan(camera.fov * Math.PI / 360));
     }
   } catch (e) { }
@@ -46071,9 +46078,11 @@ const abtHex = (r) => { const g = new THREE.CylinderGeometry(r * .95, r, .3, 6);
 function abtGrid(s, fn) { for (let q = -20; q <= 20; q++) for (let r = -20; r <= 20; r++) { const x = s * 1.732 * (q + (r & 1) / 2), z = s * 1.5 * r, d = Math.hypot(x, z); if (d < ABY_R + .9) fn(x, z, d); } }
 function abtPts(n, col, size, up, box) { const P = new Float32Array(n * 3), R = new Float32Array(n); for (let i = 0; i < n; i++) { P[i * 3] = (Math.random() - .5) * 46; P[i * 3 + 1] = Math.random() * 12; P[i * 3 + 2] = (Math.random() - .5) * 46; R[i] = Math.random(); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aR', new THREE.BufferAttribute(R, 1));
-  const m = new THREE.ShaderMaterial({ uniforms: { uT: ABT_U.uT, uC: { value: new THREE.Color(col) } }, transparent: true, depthWrite: false, blending: up > 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
-    vertexShader: 'uniform float uT;attribute float aR;varying float vA;void main(){vec3 p=position;p.y=mod(p.y+uT*(' + up.toFixed(2) + ')*(.5+aR),12.);p.x+=sin(uT*.7+aR*40.)*.8;p.z+=cos(uT*.5+aR*30.)*.8;vA=smoothstep(0.,1.5,p.y)*smoothstep(12.,8.,p.y)*(.5+.5*sin(uT*3.+aR*50.)*.6);vec4 q=modelViewMatrix*vec4(p,1.);gl_PointSize=' + size.toFixed(1) + '*(.5+aR)*30./-q.z;gl_Position=projectionMatrix*q;}',
+  const m = new THREE.ShaderMaterial({ uniforms: { uT: ABT_U.uT, uC: { value: new THREE.Color(col) }, uM: { value: new THREE.Vector2() } }, transparent: true, depthWrite: false, blending: up > 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: 'uniform float uT;uniform vec2 uM;attribute float aR;varying float vA;void main(){vec3 p=position;p.xz=mod(p.xz-uM+23.,46.)-23.;p.y=mod(p.y+uT*(' + up.toFixed(2) + ')*(.5+aR),12.);p.x+=sin(uT*.7+aR*40.)*.8;p.z+=cos(uT*.5+aR*30.)*.8;vA=smoothstep(0.,1.5,p.y)*smoothstep(12.,8.,p.y)*(.5+.5*sin(uT*3.+aR*50.)*.6)*(1.-smoothstep(17.,22.5,max(abs(p.x),abs(p.z))));vec4 q=modelViewMatrix*vec4(p,1.);gl_PointSize=' + size.toFixed(1) + '*(.5+aR)*30./-q.z;gl_Position=projectionMatrix*q;}',
     fragmentShader: 'uniform vec3 uC;varying float vA;void main(){float d=length(gl_PointCoord-.5)*2.;gl_FragColor=vec4(uC,vA*smoothstep(1.,.2,d));}' }); const p = new THREE.Points(g, m); p.frustumCulled = false; return p; }
+/* a field wider than one box: draw the box round you, the grains stay where they are in the world (x, z = you, measured from the group) */
+function abtPtsAt(p, x, z) { p.position.set(x, 0, z); p.material.uniforms.uM.value.set(((x % 46) + 46) % 46, ((z % 46) + 46) % 46); }
 function abtScene(th) { const G = new THREE.Group(), R = ABY_R, stone = [], gold = [], glow = [], rnd = mulberry32(77 + th * 13), rr = (a, b) => a + rnd() * (b - a), pk = a => a[Math.floor(rnd() * a.length)], RW = R + 2.6;
   const put = (L, g, x, y, z, c, ry, s, tilt, tdir) => { const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry || 0, 0)); if (tilt) q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(tdir || 0), 0, Math.sin(tdir || 0)), tilt)); m.compose(new THREE.Vector3(x, y, z), q, s ? new THREE.Vector3(s[0], s[1], s[2]) : new THREE.Vector3(1, 1, 1)); L.push({ g, m, c }); };
   const plane = (k, y, sz) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(sz || 150, sz || 150), abtMat(k)); m.rotation.x = -Math.PI / 2; m.position.y = y; G.add(m); return m; };
@@ -49516,28 +49525,33 @@ turfPaint(diffuseColor.rgb, vB2L, vGr, length(vB2V));
 }
 
 /* ---------- weather and moving things: snowfall, blowing sand, dust devils, tumbleweeds ---------- */
-const BIOW = { snow: null, sand: null, devil: null, tw: [], k: { snow: 0, sand: 0 }, tT: 0, land: 0, dv: null, dvT: 30, ok: true, t: 0 };
+const BIOW = { snow: null, sand: null, devil: null, tw: [], k: { snow: 0, sand: 0 }, d: { nx: 0, nz: 0, nf: 0, sx: 0, sz: 0 }, tT: 0, land: 0, dv: null, dvT: 30, ok: true, t: 0 };
 function b2Pts(n, vs, col, blend) {
   const g = new THREE.BufferGeometry(), P = new Float32Array(n * 3), A = new Float32Array(n);
   for (let i = 0; i < n; i++) { P[i * 3] = Math.random() * 50; P[i * 3 + 1] = Math.random() * 26; P[i * 3 + 2] = Math.random() * 50; A[i] = Math.random(); }
   g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aR', new THREE.BufferAttribute(A, 1));
-  const u = { uO: { value: new THREE.Vector3() }, uT: { value: 0 }, uK: { value: 0 }, uPx: { value: 800 }, uW: { value: new THREE.Vector2(1, 0) }, uWs: { value: .3 }, uDen: { value: 1 }, uC: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color(col) } };
+  const u = { uM: { value: new THREE.Vector3() }, uD: { value: new THREE.Vector2() }, uF: { value: 0 }, uGo: { value: new THREE.Vector2() }, uG: { value: new Array(25).fill(0) }, uT: { value: 0 }, uK: { value: 0 }, uPx: { value: 800 }, uDen: { value: 1 }, uC: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color(col) } };
   const m = new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: blend || THREE.NormalBlending,
-    vertexShader: 'uniform vec3 uO; uniform vec3 uC; uniform float uT, uK, uPx, uWs, uDen; uniform vec2 uW; attribute float aR; varying float vA;\nvoid main() {' + vs + '}',
+    vertexShader: 'uniform vec3 uM; uniform vec3 uC; uniform float uT, uK, uPx, uF, uDen, uG[25]; uniform vec2 uD, uGo; attribute float aR; varying float vA;\nvoid main() {' + vs + '}',
     fragmentShader: 'uniform vec3 uCol; varying float vA; void main() { float d = length(gl_PointCoord - .5); float a = smoothstep(.5, .12, d) * vA; if (a < .01) discard; gl_FragColor = vec4(uCol, a); }' });
   const p = new THREE.Points(g, m); p.frustumCulled = false; p.renderOrder = 4; p.visible = false; scene.add(p); return p;
 }
-const B2_SNOW_VS = `vec3 B = vec3(34., 20., 34.), p = position, sp = vec3(uW.x, 0., uW.y) * (.6 + 3.2 * uWs);
-  p += sp * uT + vec3(sin(uT * .8 + aR * 20.), 0., cos(uT * .7 + aR * 17.)) * .6; p.y -= uT * (1.1 + aR * .7);
-  vec3 r = mod(p - uO, B) - B * .5; r.y += 6.; vec3 w = uO + r;
-  vec4 mv = modelViewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mv;
-  vA = uK * step(aR, uDen) * (1. - smoothstep(12., 17., length(r.xz))) * smoothstep(-4., -2.5, r.y) * .95;
+/* Snow and blowing sand hang in the WORLD: a box of grains is repeated over the land and only the box round you is drawn, so walking or turning
+   never drags them along. uM = your place inside the repeat (worked out in doubles), uD / uF = how far the wind has carried them so far, ADDED UP
+   frame by frame (wind strength × time made the whole field jump whenever the wind changed). Speed steps of .1 so that the wrap of uD (10 boxes) is seamless.
+   The mesh itself stands at your place; uG = ground heights on a 5 × 5 grid of 10 m, fixed in the world, for the sand. */
+const B2_SNOW_VS = `vec3 B = vec3(34., 20., 34.), p = position;
+  p.xz += uD + vec2(sin(uT * .8 + aR * 20.), cos(uT * .7 + aR * 17.)) * .6; p.y -= uF * (1.1 + floor(aR * 7.99) * .1);
+  vec3 r = mod(p - uM, B) - B * .5; r.y += 6.;
+  vec4 mv = modelViewMatrix * vec4(r, 1.); gl_Position = projectionMatrix * mv;
+  vA = uK * step(aR, uDen) * (1. - smoothstep(12., 17., length(r.xz))) * smoothstep(-4., -2.5, r.y) * (1. - smoothstep(13., 16., r.y)) * .95;
   gl_PointSize = min(30., (.07 + aR * .1) * uPx / max(.5, -mv.z));`;
-const B2_SAND_VS = `vec3 B = vec3(40., 1.8, 40.), p = position, sp = vec3(uW.x, 0., uW.y) * (3. + 9. * uWs);
-  p.xz += sp.xz * uT * (.7 + aR * .6); p.y = position.y * 1.8 / 26. + sin(uT * 2. + aR * 30.) * .15;
-  vec3 r = mod(p - uO, B) - B * .5; r.y = p.y - .1; vec3 w = uO + r;
-  vec4 mv = modelViewMatrix * vec4(w, 1.); gl_Position = projectionMatrix * mv;
-  vA = uK * step(aR, uDen) * (1. - smoothstep(12., 20., length(r.xz))) * .28;
+const B2_SAND_VS = `vec2 B = vec2(40.), p = position.xz + uD * (.7 + floor(aR * 6.99) * .1);
+  vec2 q = mod(p - uM.xz, B) - B * .5; vec2 g = clamp((q + uGo) * .1 + 2., 0., 3.999), f = fract(g); int k = int(floor(g.x)) + int(floor(g.y)) * 5;
+  float h = mix(mix(uG[k], uG[k + 1], f.x), mix(uG[k + 5], uG[k + 6], f.x), f.y);
+  vec3 r = vec3(q.x, h + position.y * 1.8 / 26. + sin(uT * 2. + aR * 30.) * .15 - .1, q.y);
+  vec4 mv = modelViewMatrix * vec4(r, 1.); gl_Position = projectionMatrix * mv;
+  vA = uK * step(aR, uDen) * (1. - smoothstep(12., 20., length(q))) * .28;
   gl_PointSize = min(40., (.18 + aR * .3) * uPx / max(.5, -mv.z));`;
 const B2_DEVIL_VS = `float h = fract(aR * 7.31 + uT * .16) * 8., an = aR * 41. + uT * (2.6 + aR * 2.) , rd = .35 + h * .32 + sin(aR * 13. + uT) * .25;
   vec3 w = uC + vec3(cos(an) * rd, h, sin(an) * rd);
@@ -49559,7 +49573,12 @@ function b2Weather(dt) {
     const cam = typeof camera !== 'undefined' ? camera : null, px = cam ? (renderer.domElement.height / 2) / Math.tan(cam.fov * Math.PI / 360) : 800;
     const gy = b2Ground(player.pos.x, player.pos.z), wx = Math.cos(WIND.a), wz = Math.sin(WIND.a), ws = WIND.s, tt = W.t % 4000;
     for (const [p, k, den] of [[W.snow, W.k.snow, .55 + .45 * Math.sin(W.t * .011)], [W.sand, W.k.sand * (.35 + ws), 1]]) { const u = p.material.uniforms;
-      p.visible = k > .01; if (!p.visible) continue; u.uO.value.set(player.pos.x, gy, player.pos.z); u.uT.value = tt; u.uK.value = k; u.uPx.value = px; u.uW.value.set(wx, wz); u.uWs.value = ws; u.uDen.value = den; }
+      p.visible = k > .01; if (!p.visible) continue; const X = player.pos.x, Z = player.pos.z, sn = p === W.snow, D = W.d, wr = (a, n) => ((a % n) + n) % n;
+      if (sn) { const v = (.6 + 3.2 * ws) * dt; D.nx = wr(D.nx + wx * v, 34); D.nz = wr(D.nz + wz * v, 34); D.nf = (D.nf + dt) % 200; const Y = Math.max(gy, pm.g.position.y); p.position.set(X, Y, Z); u.uM.value.set(wr(X, 34), wr(Y, 20), wr(Z, 34)); u.uD.value.set(D.nx, D.nz); u.uF.value = D.nf; }
+      else { const v = (3 + 9 * ws) * dt; D.sx = wr(D.sx + wx * v, 400); D.sz = wr(D.sz + wz * v, 400); const cx = Math.round(X / 10), cz = Math.round(Z / 10), key = cx + ',' + cz;
+        p.position.set(X, 0, Z); u.uM.value.set(wr(X, 40), 0, wr(Z, 40)); u.uD.value.set(D.sx, D.sz); u.uGo.value.set(X - cx * 10, Z - cz * 10);
+        if (W.gk !== key) { W.gk = key; for (let i = 0; i < 25; i++) u.uG.value[i] = b2Ground((cx + i % 5 - 2) * 10, (cz + (i / 5 | 0) - 2) * 10); } }
+      u.uT.value = tt; u.uK.value = k; u.uPx.value = px; u.uDen.value = den; }
     // dust devils: one at a time, 25-50 m away, drifting with the wind (not on low quality)
     const du = W.devil.material.uniforms;
     if (W.dv) { const d = W.dv; d.t += dt; d.x += wx * 1.6 * dt; d.z += wz * 1.6 * dt; const k = Math.min(1, d.t / 2, (d.life - d.t) / 2) * W.k.sand;
@@ -51624,16 +51643,19 @@ renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!bo
     r.appendChild(op); box.insertBefore(r, lg); }); } catch (e) { } })(renderSettings);
 /* ============ 草的影子 (owner 19 Dec: 为什么那个草没有影子 — 自己建造的草坪) ============
    Grass blades (painted lawn, island meadow, mainland grass) never cast shadows and the meadow grass did not
-   receive them either. On 高 with 画面·阴影 on, every grass InstancedMesh now casts (default depth material = the blade
-   shape without the wind sway: a few cm off at most) and receives shadows. 中 / 低 unchanged (cost: one more shadow draw). */
-const GSH = { on: null };
+   receive them either. On 高 with 画面·阴影 on, every grass InstancedMesh now casts (own depth material `GSH.mat` = the same bending
+   in the wind and under feet as the blade itself, 23 Dec: still shadows under moving blades flickered) and receives shadows. 中 / 低 unchanged (cost: one more shadow draw). */
+const GSH = { u: { uGs: { value: 0 } }, mat: null, on: false };
 function gshWant() { try { return gq === 'high' && !!(QUALITY[gq] && QUALITY[gq].sh) && (typeof fxOn !== 'function' || fxOn('shadow')); } catch (e) { return false; } }
 function gshList() { return [GRS.mesh, TPL.mesh].filter(Boolean); }
-function gshTick() { const w0 = gshWant();
-  for (const m of gshList()) { const w = w0 && (!m.castShadow ? m.count < 6500 : m.count < 8000);   /* zoomed far out the blades are finer than a shadow pixel: no blade shadows then */ if (m.geometry) { m.geometry.userData = m.geometry.userData || {}; m.geometry.userData.keepShadow = 1; }
+/* zoomed far out the blades are finer than a shadow pixel: no blade shadows then. They shrink away / grow in over half a second, never pop */
+function gshTick(dt) { const L = gshList(), w0 = gshWant(); let n = 0; for (const m of L) if (m.visible && m.count > n) n = m.count;
+  GSH.on = w0 && n < (GSH.on ? 9000 : 7000); const k = GSH.u.uGs, v = k.value = Math.max(0, Math.min(1, k.value + (GSH.on ? 2 : -2) * (dt || 0)));
+  for (const m of L) { const w = w0 && v > 0; if (!m.customDepthMaterial) { if (!w) continue; m.customDepthMaterial = GSH.mat || (GSH.mat = grsMat({ depth: 1, u: GSH.u })); }
+    if (m.geometry) { m.geometry.userData = m.geometry.userData || {}; m.geometry.userData.keepShadow = 1; }
     if (m.castShadow !== w) { m.castShadow = w; m.userData.noCast = w ? 0 : 1; }
     if (w && !m.receiveShadow) { m.receiveShadow = true; if (m.material) m.material.needsUpdate = true; } } }
-setInterval(gshTick, 1000);
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { gshTick(Math.min(dt || 0, .1)); } catch (e) { if (!GSH.err) { GSH.err = 1; console.warn('grass shadow', e); } } return r; })(petsTick);
 /* ============ 水的折射 (owner 23 Dec 10:35: 鱼好像浮在水上；现实的水往下看，东西会跟着波纹变形) ============
    1. REFRACTION: water is now drawn right after everything solid (renderOrder WRF_O). Just before the first water a tiny marker mesh copies the
       finished picture into a texture (wBg); the water shader (core/k_sea.js) shows that picture shifted by its own ripples, more the deeper the
@@ -54784,7 +54806,7 @@ takeDamage = (o => function (n, src) { if (hcOn()) { if (HC.st === 'end') return
 const HC_MOODS = { calm: [0x565a60, 34, 98, .82, 1.02, 0xd6d8dc], night: [0x24272c, 20, 68, .56, .52, 0xa8b4c4], blood: [0x3a1214, 18, 64, .6, .62, 0xffa090], fog: [0x5a6064, 5, 27, .62, .6, 0xc8d0d4], storm: [0x1c222a, 18, 62, .5, .5, 0x9ab4cc], swarm: [0x2c2e24, 20, 66, .56, .55, 0xc0c4a0], elite: [0x2e261c, 20, 68, .58, .56, 0xe8c890] };
 function hcMood() { HCS.want = HC_MOODS[HC.st === 'fight' ? (HC.ev && HC.ev[0]) || 'night' : 'calm']; if (!HCS.cur) HCS.cur = HCS.want.map((v, i) => i === 0 || i === 5 ? new THREE.Color(v) : v); }
 dunEnv = (o => function () { o(); if (!hcOn() || !HCS.cur) return; const c = HCS.cur, f = HCS.lt > 0 ? HCS.lt : 0; try { scene.fog.color.copy(c[0]); scene.fog.near = c[1]; scene.fog.far = c[2]; hemiLight.color.copy(c[5]); if (hemiLight.groundColor) hemiLight.groundColor.setHex(0x2a2826); hemiLight.intensity = c[3] + f * 1.4; sunLight.intensity = c[4] * .55 + f; fillLight.intensity = .16; renderer.setClearColor(c[0]); torch.intensity = HC.st === 'fight' ? .85 : .35; torchPool.visible = false; if (HCS.fogU) HCS.fogU.value.copy(c[0]); if (HCS.farM) HCS.farM.color.copy(c[0]).multiplyScalar(.62); if (HCS.sea) { HCS.sea.material.uniforms.uK.value.set(c[1] + 14, c[2] + 26); HCS.sea.material.uniforms.uL.value = .45 + c[3] * .75 + f; } } catch (e) { } })(dunEnv);
-function hcSceneTick(dt) { ABT_U.uT.value = (ABT_U.uT.value + dt) % 1000; HCS.t = (HCS.t || 0) + dt; if (!HCS.want) hcMood(); const c = HCS.cur, w = HCS.want, k = Math.min(1, dt * .9); if (c && w) { c[0].lerp(_hcC.setHex(w[0]), k); c[5].lerp(_hcC.setHex(w[5]), k); for (const i of [1, 2, 3, 4]) c[i] += (w[i] - c[i]) * k; } HCS.lt = Math.max(0, HCS.lt - dt * 3.2); if (HCS.ash) HCS.ash.position.set(player.pos.x - DUN.x, 0, player.pos.z - DUN.z);
+function hcSceneTick(dt) { ABT_U.uT.value = (ABT_U.uT.value + dt) % 1000; HCS.t = (HCS.t || 0) + dt; if (!HCS.want) hcMood(); const c = HCS.cur, w = HCS.want, k = Math.min(1, dt * .9); if (c && w) { c[0].lerp(_hcC.setHex(w[0]), k); c[5].lerp(_hcC.setHex(w[5]), k); for (const i of [1, 2, 3, 4]) c[i] += (w[i] - c[i]) * k; } HCS.lt = Math.max(0, HCS.lt - dt * 3.2); if (HCS.ash) abtPtsAt(HCS.ash, player.pos.x - DUN.x, player.pos.z - DUN.z);
   for (const f of HCS.fires) f.children.forEach((q, i) => { const t = HCS.t * 9 + f.position.x; q.scale.set(1 + Math.sin(t + i) * .14, 1 + Math.sin(t * 1.3 + i * 2) * .25, 1 + Math.cos(t + i) * .14); }); hcTwTick(dt);
   const open = HC.st === 'calm'; if (HCS.sh) { const s = HCS.sh, q = open ? .01 : 1; s.scale.y += (q - s.scale.y) * Math.min(1, dt * 5); s.position.y = 2.6 * (1 - s.scale.y); if (HCS.tr) HCS.tr.g.visible = s.scale.y < .8; }
   if (HCS.tr && open) { const P = HCS.tr, x = dX(HC_TR[0] + .5), z = dZ(HC_TR[1] - .45), d = Math.hypot(player.pos.x - x, player.pos.z - z), a = d < 9 ? clamp(Math.atan2(player.pos.x - x, player.pos.z - z), -.9, .9) : 0; P.g.rotation.y += (a - P.g.rotation.y) * Math.min(1, dt * 4); const u = d < 5 ? 1 : 0; P.armR.rotation.x += ((u ? -1.1 + Math.sin(HCS.t * 3) * .12 : -.1) - P.armR.rotation.x) * Math.min(1, dt * 5); P.armL.rotation.x += (-.6 - P.armL.rotation.x) * Math.min(1, dt * 5); P.body.position.y = Math.sin(HCS.t * 1.6) * .02; }
@@ -57397,4 +57419,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798005149').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798006429').catch(()=>{});</script></body></html>
