@@ -32,7 +32,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-body)
 #c{position:fixed;inset:0;width:100%;height:100%;display:block;background:#2a1a28}
 .hud{position:fixed;inset:0;pointer-events:none;z-index:5}
 .hud[hidden]{display:none!important}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px}
 
 /* top-left: status + boss */
 #left{position:absolute;left:var(--sl);top:var(--st);width:min(46vw,214px);display:flex;flex-direction:column;gap:8px}
@@ -764,7 +764,7 @@ button.wtrack{display:flex;align-items:center;gap:10px;width:min(760px,100%);mar
 #build .bcat.btool{flex:1 1 0}
 #build .brow{display:flex;gap:8px;overflow-x:auto;align-items:stretch;-webkit-overflow-scrolling:touch;min-height:0}
 /* outfit preview */
-.skpv{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(8,4,8,.78);backdrop-filter:blur(3px)}
+.skpv{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(8,4,8,.86)}
 .skpvbox{position:relative;display:flex;gap:18px;align-items:center;padding:16px 22px;border-radius:18px;border:1.5px solid var(--line);background:radial-gradient(circle at 30% 40%,rgba(255,140,70,.22),rgba(20,10,16,.96) 70%);max-width:min(680px,94vw);max-height:92%}
 .skpv.r4 .skpvbox{border-color:#ffc94a;box-shadow:0 0 26px rgba(255,201,74,.35)}
 .skpv.r5 .skpvbox{border-color:#ff4d8d;box-shadow:0 0 34px rgba(255,77,141,.45);background:radial-gradient(circle at 30% 40%,rgba(255,77,141,.35),rgba(110,60,255,.22) 40%,rgba(14,8,16,.97) 72%)}
@@ -1141,7 +1141,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1797988613";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1797990685";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -1380,6 +1380,40 @@ try { if (window.WebGLRenderingContext && document.createElement('canvas').getCo
   window.addEventListener('pageshow', () => setTimeout(back, 2500));
   setInterval(() => { if (CTX1.lost && Date.now() - CTX1.lost > 2500 || dead()) { if (dead()) { if (!CTX1.lost) CTX1.lost = Date.now(); else back(); } else CTX1.lost = 0; } }, 3000);
 } } catch (e) { console.warn('ctx1', e); }
+/* ============ 不卡 (owner 23 Dec 09:04: 开高清去看到底什么让游戏那样卡, 优化一下包括打开界面) ============
+   Measured at 高 (profiler + switching parts off one by one):
+   ① the picture itself is the biggest cost: every pixel that receives shadow read the shadow map 16 times → 9 reads, still soft (tent filter);
+      and an iPhone drew 3× pixels all the time → z_perf.js now starts at 2.5× and follows the real frame rate.
+   ② three.js worked out position + matrix of EVERY object EVERY frame, twice with the glow pass, also of hidden ones: on the mainland the whole
+      invisible island (2200 objects). Here: hidden branches are not walked, unchanged objects are not recalculated.
+   Sits right after z_ctx1.js, before everything that draws. */
+try { const C = THREE.ShaderChunk, k = 'shadowmap_pars_fragment'; let s = C && C[k]; if (s) { const a = s.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )'), b = s.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )', a);
+  if (a > 0 && b > a) { const T = (x, y) => 'texture2DCompare( shadowMap, c + vec2( ' + x + ', ' + y + ' ), shadowCoord.z )';
+    C[k] = s.slice(0, a) + `#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
+      vec2 g = shadowCoord.xy * shadowMapSize, f = fract( g ), t = vec2( 1.0 ) / shadowMapSize, c = ( floor( g ) + 0.5 ) * t;
+      vec3 wx = vec3( 1.0 - f.x, 1.0, f.x );
+      shadow = ( dot( wx, vec3( ${T('-t.x', '-t.y')}, ${T('0.0', '-t.y')}, ${T('t.x', '-t.y')} ) ) * ( 1.0 - f.y )
+        + dot( wx, vec3( ${T('-t.x', '0.0')}, ${T('0.0', '0.0')}, ${T('t.x', '0.0')} ) )
+        + dot( wx, vec3( ${T('-t.x', 't.y')}, ${T('0.0', 't.y')}, ${T('t.x', 't.y')} ) ) * f.y ) * 0.25;
+    ` + s.slice(b); } } } catch (e) { }
+
+/* ② what three's own updateMatrixWorld does, minus the work nobody sees. Every object remembers the ten numbers it was last built from (_mc);
+   updateMatrix() / updateWorldMatrix() called by game code leave matrixWorldNeedsUpdate set, which counts as "changed". */
+const FASTM = { on: true };
+try { const P = THREE.Object3D.prototype, old = P.updateMatrixWorld; if (old && THREE.Quaternion && THREE.Matrix4 && new THREE.Object3D().matrixWorld && new THREE.Object3D().matrixWorld.elements) P.updateMatrixWorld = function (force) {
+  if (!FASTM.on) return old.call(this, force);
+  const p = this.position, q = this.quaternion, s = this.scale; let c = this._mc;
+  if (this.matrixAutoUpdate) {
+    if (!c) { c = this._mc = new Float64Array(10); c[0] = NaN; }
+    if (this.matrixWorldNeedsUpdate || c[0] !== p.x || c[1] !== p.y || c[2] !== p.z || c[3] !== q._x || c[4] !== q._y || c[5] !== q._z || c[6] !== q._w || c[7] !== s.x || c[8] !== s.y || c[9] !== s.z) {
+      c[0] = p.x; c[1] = p.y; c[2] = p.z; c[3] = q._x; c[4] = q._y; c[5] = q._z; c[6] = q._w; c[7] = s.x; c[8] = s.y; c[9] = s.z; this.updateMatrix(); } }
+  const pa = this.parent; if (this._mp !== pa) { this._mp = pa; force = true; }
+  if (this.matrixWorldNeedsUpdate || force) { if (pa === null) this.matrixWorld.copy(this.matrix); else this.matrixWorld.multiplyMatrices(pa.matrixWorld, this.matrix); this.matrixWorldNeedsUpdate = false; force = true; }
+  const ch = this.children; for (let i = 0, l = ch.length; i < l; i++) { const k = ch[i];
+    if (k.visible === false) { if (force) k._mp = 0; continue; }   /* hidden: worked out when it shows again (_mp = 0 → everything below is redone) */
+    k.updateMatrixWorld(force); }
+}; } catch (e) { }
+
 /* ============ 画质 · 发光 (owner 5 Dec item 10, his pick ⑥: only things that really glow get a soft glow, never the whole picture) ============
    高画质 only. After the normal picture is drawn to the screen, the scene is drawn once more into a small image (¼ size) where
    everything that does not glow is black: additive effects, strongly emissive materials (lava, glowing skin parts, crystals,
@@ -1461,12 +1495,13 @@ try { renderer.render = (o => function (sc, cam) {
   if (sc !== scene || !glwOn() || !glwInit()) return r;
   const ac = renderer.autoClear, fog = sc.fog, bg = sc.background, cc = renderer.getClearColor ? renderer.getClearColor(new THREE.Color()) : null, ca = renderer.getClearAlpha ? renderer.getClearAlpha() : 1;
   /* the glow picture is made every second frame and laid over both */
-  const fresh = !GLW.a || (GLW.n = (GLW.n || 0) + 1) & 1;
-  if (fresh) try {
+  const fresh = !GLW.a || (typeof SHF !== 'undefined' ? SHF.n & 1 : (GLW.n = (GLW.n || 0) + 1) & 1);   /* never in the same frame as the shadow map: every frame takes about as long */
+  const au = sc.autoUpdate;
+  if (fresh) try { sc.autoUpdate = false;   /* nothing moved since the picture itself */
     glwSize(); glwPrep(sc, cam); sc.fog = null; sc.background = null;
     if (GLW.any) { renderer.setClearColor(0x000000, 1); renderer.autoClear = true;
     renderer.setRenderTarget(GLW.a); o.call(this, sc, cam); }
-  } catch (e) { GLW.err++; } finally { glwBack(); sc.fog = fog; sc.background = bg; if (cc) renderer.setClearColor(cc, ca); }
+  } catch (e) { GLW.err++; } finally { sc.autoUpdate = au; glwBack(); sc.fog = fog; sc.background = bg; if (cc) renderer.setClearColor(cc, ca); }
   if (GLW.any) try {
     const M = GLW.m, B = M.blur.uniforms;
     if (fresh) {
@@ -14758,7 +14793,10 @@ Object.assign(COLX, { pen: { n: '圆珠笔', r: 0, d: 1, src: ['med', 'locker', 
 Object.assign(COLX.ore, { ch: .016 }); Object.assign(COLX.plate, { ch: .012 }); Object.assign(COLX.sign, { ch: .012 }); COLX.coat.ch = .1; COLX.glasses.ch = .1;
 COL_ORDER.length = 0; COL_ORDER.push('badge', 'doll', 'steth', 'vial', 'card', 'coat', 'chart', 'pills', 'wradio', 'photo', 'syringe', 'keys', 'stamp', 'mask', 'xray', 'rack', 'cup', 'bedtag', 'gloves', 'bulb', 'pen', 'bandage', 'news', 'button',
   'glasses', 'ore', 'plate', 'sign', 'scarf', 'mug', 'sradio', 'torch2', 'map', 'card2', 'icecore', 'log', 'medal', 'bit', 'mitt', 'can', 'goggle', 'thermo', 'bolt', 'battery', 'spoon', 'candle');
-const colOf = d => COL_ORDER.filter(k => COLX[k].d === d), colN = k => S.colx[k] | 0, colRN = r => ['普通', '优秀', '稀有', '史诗', '传说', '神话'][r], colRC = r => ['#d0d0d0', '#7fe06a', '#5aa9ff', '#c28bff', '#ffc94a', '#ff4d8d'][r];
+/* lists per dungeon and grade are made once (gst() asks for them hundreds of times a second) */
+const COLC = { n: -1, d: {}, r: {}, st: {} };
+function colLists() { if (COLC.n === COL_ORDER.length) return COLC; COLC.n = COL_ORDER.length; COLC.d = {}; COLC.r = {}; COLC.st = {}; for (const k of COL_ORDER) { const c = COLX[k], q = c.d + ':' + c.r; (COLC.d[c.d] = COLC.d[c.d] || []).push(k); (COLC.r[q] = COLC.r[q] || []).push(k); } return COLC; }
+const colOf = d => (colLists().d[d] || []).slice(), colN = k => S.colx[k] | 0, colRN = r => ['普通', '优秀', '稀有', '史诗', '传说', '神话'][r], colRC = r => ['#d0d0d0', '#7fe06a', '#5aa9ff', '#c28bff', '#ffc94a', '#ff4d8d'][r];
 
 /* ---- getting one: the first is new for your collection, the rest are spares for the merchant ---- */
 colGet = function (id) { if (!COLX[id]) return; const n = colN(id) + 1; S.colx[id] = n; const C = COLX[id], own = colOf(C.d).filter(k => colN(k)).length;
@@ -14859,8 +14897,8 @@ openDun2Page = (o => function () { o(); try { const m = $('dunPageM'), n = m && 
 const COLSET = { 1: { 0: { hpPct: .005 }, 2: { hpPct: .01 }, 3: { dmg: .01 }, 4: { hpPct: .02, dmg: .01 }, 5: { dmg: .03, def: .02 } },
                  2: { 0: { hpPct: .006 }, 2: { hpPct: .012 }, 3: { dmg: .012 }, 4: { hpPct: .024, dmg: .012 }, 5: { dmg: .036, def: .024 } } };   // each harder dungeon ×1.2
 const COLSET_N = { hpPct: '生命', dmg: '伤害', def: '减伤' };
-const colSetDone = (d, r) => { const ks = colOf(d).filter(k => COLX[k].r === r); return ks.length > 0 && ks.every(k => colN(k) > 0); };
-function colSetSt(k) { let v = 0; for (const d in COLSET) for (const r in COLSET[d]) if (COLSET[d][r][k] && colSetDone(+d, +r)) v += COLSET[d][r][k]; return v; }
+const colSetDone = (d, r) => { const ks = colLists().r[d + ':' + r]; if (!ks) return false; for (const k of ks) if (!(S.colx[k] > 0)) return false; return true; };
+function colSetSt(k) { const C = colLists(); let L = C.st[k]; if (!L) { L = C.st[k] = []; for (const d in COLSET) for (const r in COLSET[d]) if (COLSET[d][r][k]) L.push([+d, +r]); } let v = 0; for (const [d, r] of L) if (colSetDone(d, r)) v += COLSET[d][r][k]; return v; }
 const colSetTxt = st => Object.keys(st).map(k => COLSET_N[k] + ' +' + Math.round(st[k] * 1000) / 10 + '%').join('、');
 passSt = (o => function (k) { return o(k) + colSetSt(k); })(passSt);
 // finishing a set says so
@@ -25903,9 +25941,7 @@ if (IS_PC) {
 /* ============ 手机性能 (《留存优化方案》 part E; owner picked it 16 Nov) ============
    - Settings 「性能数字」 开/关: a small line at the top of the screen with FPS, draw calls, triangles and the number of
      3D objects (meshes) in the scene, for measuring island / regions / dungeons / 4-player rooms.
-   - Settings 「卡顿时自动降画质」 (on by default): when the game runs under 25 FPS for 3 seconds, the 3D picture is drawn with
-     fewer pixels (pixel ratio −0.25 a step, never below 1); when it runs smoothly (over 50 FPS for 10 s) it goes back up step
-     by step, never above the chosen 画质. Shadows and the chosen 画质 setting are not touched; nothing is saved but the switch.
+   - Settings 「卡顿时自动降画质」 (on by default): the number of pixels follows the real frame rate, see perfAuto. Shadows and the chosen 画质 setting are not touched; nothing is saved but the switch.
    Not done from the doc (told the owner): merging the static blocks into big meshes and simplified far-away outfits — they
    touch collision, paint, hiding storeys and every outfit, the biggest bug risk; worth doing only after the numbers above
    show where the phone actually struggles. Switch: PERF_ON. */
@@ -25914,20 +25950,29 @@ const APERF = { show: false, auto: true, n: 0, t0: 0, fps: 60, low: 0, high: 0, 
 try { APERF.show = localStorage.getItem('ember_perf') === '1'; APERF.auto = localStorage.getItem('ember_autopr') !== '0'; } catch (e) { }
 function perfMaxPr() { try { return Math.min(window.devicePixelRatio || 1, QUALITY[gq].pr); } catch (e) { return 1; } }
 function perfSetPr(p) { APERF.pr = p; try { renderer.setPixelRatio(p); resize(); } catch (e) { } }
+/* 23 Dec: the old rule only woke up under 25 FPS. Now: two seconds under 80% of the wanted rate → ¼ step fewer pixels (½ when it is very slow), never under
+   PERF_MIN (the picture must stay sharp) unless it really crawls. Up again only after a long smooth stretch, and every time going up failed the next try waits
+   twice as long, so it never swings to and fro. If fewer pixels don't help (battery saver holds a phone at 30, or the time goes elsewhere) they are given back. */
+const PERF_MIN = { high: 1.75, mid: 1.25, low: 1 }, PST = { hold: 0, need: 12, up: 0, seq: [] };
+function perfStart() { const m = perfMaxPr(); return m > 2.5 ? 2.5 : m; }   // 3× is 44% more pixels than 2.5× and nobody sees it on a phone: only used when there is time left
+function perfAuto(live) { const max = perfMaxPr(), cur = APERF.pr != null ? APERF.pr : renderer.getPixelRatio(), want = typeof FPSC !== 'undefined' && FPSC.cap === 30 ? 30 : 60, f = APERF.fps / want, P = PST;
+  if (!APERF.auto) { if (APERF.pr != null && APERF.pr < max) perfSetPr(max); APERF.pr = null; return; }
+  if (APERF.pr == null) { perfSetPr(perfStart()); APERF.cool = 3; return; }
+  if (APERF.pr > max) { perfSetPr(max); return; }
+  if (!live) { APERF.low = APERF.high = 0; return; } if (APERF.cool > 0) { APERF.cool--; return; } if (P.up > 0) P.up--; if (P.hold > 0) { P.hold--; return; }
+  const min = Math.min(max, APERF.fps < 22 ? 1.25 : PERF_MIN[gq] || 1);
+  if (f < .8) { APERF.high = 0; if (++APERF.low < 2) return; APERF.low = 0; if (P.up > 0) { P.need = Math.min(180, P.need * 2); P.up = 0; }
+    P.seq.push([cur, APERF.fps]); if (P.seq.length > 2) { const a = P.seq[P.seq.length - 3]; if (APERF.fps < a[1] * 1.08) { P.seq = []; P.hold = 90; APERF.cool = 3; if (a[0] > cur) perfSetPr(Math.min(max, a[0])); return; } }
+    if (cur > min) { perfSetPr(Math.max(min, Math.round((cur - (f < .5 ? .5 : .25)) * 4) / 4)); APERF.cool = 2; } }
+  else if (f > .93) { APERF.low = 0; P.seq = []; if (++APERF.high >= P.need && cur < max) { APERF.high = 0; P.up = 12; APERF.cool = 2; perfSetPr(Math.min(max, Math.round((cur + .25) * 4) / 4)); } }
+  else { APERF.low = APERF.high = 0; } }
 function perfLoop(now) { if (!PERF_ON) return;
   if (!APERF.t0) { APERF.t0 = now; return; } APERF.n++; const el = now - APERF.t0; if (el > 2500) { APERF.t0 = now; APERF.n = 0; return; }   // the game was paused: not a slow frame
   if (el < 1000) return;
   APERF.fps = APERF.n * 1000 / el; APERF.n = 0; APERF.t0 = now;
   const live = typeof S !== 'undefined' && S.started && !S.paused && document.visibilityState === 'visible';
   // automatic resolution
-  try { const max = perfMaxPr(), cur = APERF.pr != null ? APERF.pr : renderer.getPixelRatio();
-    if (APERF.pr != null && APERF.pr > max) perfSetPr(max);                     // 画质 was lowered in the settings
-    if (APERF.cool > 0) APERF.cool--;
-    else if (!APERF.auto || !live) { APERF.low = APERF.high = 0; if (!APERF.auto && APERF.pr != null && APERF.pr < max) { perfSetPr(max); APERF.pr = null; } }
-    else if (APERF.fps < 25) { APERF.high = 0; if (++APERF.low >= 3 && cur > 1) { perfSetPr(Math.max(1, Math.round((cur - .25) * 4) / 4)); APERF.low = 0; APERF.cool = 4; } }
-    else if (APERF.fps > 50) { APERF.low = 0; if (++APERF.high >= 10 && cur < max) { const p = Math.min(max, Math.round((cur + .25) * 4) / 4); perfSetPr(p); if (p >= max) APERF.pr = null; APERF.high = 0; APERF.cool = 4; } }
-    else { APERF.low = 0; APERF.high = 0; }
-  } catch (e) { }
+  try { perfAuto(live); } catch (e) { }
   // the numbers
   if (!APERF.show) { if (APERF.el) APERF.el.style.display = 'none'; return; }
   if (!APERF.el) { APERF.el = document.createElement('div'); APERF.el.id = 'perfHud'; document.body.appendChild(APERF.el); }
@@ -25937,7 +25982,7 @@ function perfLoop(now) { if (!PERF_ON) return;
   } catch (e) { } }
 // counted from the game's own frame (a second animation callback is not needed and the test harness only keeps one)
 petsTick = (o => function (dt) { const r = o(dt); try { perfLoop(performance.now()); } catch (e) { } return r; })(petsTick);
-applyQuality = (o => function (q) { const r = o(q); APERF.pr = null; APERF.low = APERF.high = 0; return r; })(applyQuality);
+applyQuality = (o => function (q) { const r = o(q); APERF.pr = null; APERF.low = APERF.high = 0; PST.hold = 0; PST.need = 12; PST.seq = []; return r; })(applyQuality);
 renderSettings = (o => function () { o(); if (!PERF_ON) return; try { const box = $('setBox'); if (!box) return;
   const mk = (label, get, set) => { const r = document.createElement('div'); r.className = 'setrow'; r.innerHTML = '<span>' + label + '</span>'; const op = document.createElement('div'); op.className = 'opts';
     [[true, T2('开', 'On')], [false, T2('关', 'Off')]].forEach(([v, n]) => { const b = document.createElement('button'); b.className = 'sbtn' + (get() === v ? ' on' : ''); b.textContent = n; b.addEventListener('click', () => { set(v); renderSettings(); }); op.appendChild(b); });
@@ -32986,7 +33031,7 @@ mp2Draw = (o => function () { o.apply(this, arguments);
 /* the sun's shadow picture is redrawn every second frame instead of every frame (moving shadows lag one frame, not visible;
    on PC 高 quality it is a 2048×2048 soft shadow map drawn every frame) */
 const SHF = { n: 0 };
-try { renderer.render = (o => function (sc, cam) { const M = renderer.shadowMap; if (M && M.enabled && sc === scene) { M.autoUpdate = false; M.needsUpdate = (++SHF.n & 1) === 0 || SHF.n < 3 || !!(QUALITY[gq] && QUALITY[gq].every);   /* 高画质: every frame (z_gfx.js) */ } return o.apply(this, arguments); })(renderer.render); } catch (e) { }
+try { renderer.render = (o => function (sc, cam) { const M = renderer.shadowMap; if (sc === scene) SHF.n++; if (M && M.enabled && sc === scene) { M.autoUpdate = false; M.needsUpdate = (SHF.n & 1) === 0 || SHF.n < 3 || !!(QUALITY[gq] && QUALITY[gq].every);   /* 高画质: every frame (z_gfx.js) */ } return o.apply(this, arguments); })(renderer.render); } catch (e) { }
 
 /* owner 22 Dec: opening the map showed one half, then the other a few seconds later. The tiles are now worked out BEFORE the
    map opens: every .2 s (map closed, mainland or island) a few ms go to (1) the coarse tiles of the whole continent, so a
@@ -35668,7 +35713,12 @@ function bstShot(key, src) { if (BSTI.img[key] || !src || typeof renderer === 'u
 
 /* ---- seen / killed ---- */
 function bstSeen(key, z) { const s = BSTS(); if (!s.s[key]) { s.s[key] = Date.now(); const E = bstEntries().find(e => e.key === key); if (E && E.c !== 'z') feed('图鉴 · 新发现：' + E.n, '#9fe8ff'); }
-  if (!BSTI.img[key] && z && z.g) bstShot(key, z.g); }
+  if (!BSTI.img[key] && z && z.g && !BSTQ.has(key) && BSTQ.size < 16) try { BSTQ.set(key, z.g.clone(true)); } catch (e) { } }
+/* 23 Dec (lag): the photo costs up to 70 ms (own shaders, reading the picture back) and was taken in the middle of the fight. The model is only copied then;
+   the photo is developed when nothing is after you, one at a time, or when the book is opened. */
+const BSTQ = new Map();
+function bstDev(all) { for (const [k, g] of BSTQ) { BSTQ.delete(k); bstShot(k, g); if (!all) return; } }
+setInterval(() => { try { if (!BSTQ.size || !S.started || document.visibilityState === 'hidden' || S.paused) return; { if (S.t - (BSTQ.hot || -9) < 4) return; if (zombies.some(z => !z.dead && z.pos && Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) < 30)) { BSTQ.hot = S.t; return; } } bstDev(); } catch (e) { } }, 900);
 function bstScan() { if (!S.started || S.dead) return; for (const z of zombies) { if (z.dead || !z.pos) continue; if (Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) > 25) continue; const k = bstKey(z); if (k) bstSeen(k, z); } }
 const BSTT = { t: 0 };
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { BSTT.t -= dt; if (BSTT.t <= 0) { BSTT.t = .5; bstScan(); } } catch (e) { } return r; })(petsTick);
@@ -36072,7 +36122,7 @@ function bkEntry(e, E) { if (!e) return '<div class="bkempty">这一章还没有
   else h += '<div class="bknote blank"><p>这一页还是空白的……<br>遇到它之后，照片和笔记才会出现。</p></div>';
   h += '<div class="bkslip"><b>第一次击败</b><span>' + bstRwTxt(Object.assign({}, R, { xp: undefined })).replace(/ · xp ×undefined/, '') + ' · 经验</span>' + (n ? '<em>已领</em>' : '') + '</div>';
   return h; }
-bstOpen = function (c) { if (c) BSTV.c = c; BSTV.sel = null; let m = $('bstM'); if (!m) { m = document.createElement('div'); m.id = 'bstM'; document.body.appendChild(m);
+bstOpen = function (c) { bstDev(1); if (c) BSTV.c = c; BSTV.sel = null; let m = $('bstM'); if (!m) { m = document.createElement('div'); m.id = 'bstM'; document.body.appendChild(m);
     m.addEventListener('click', e => { if (e.target === m) bstClose(); }); bkSwipe(m); }
   if (!S.paused) { S.paused = true; BSTV.paused = true; } try { inputReset(); } catch (e) { }
   BKV.cover = 1; bstRender(); m.classList.add('show'); bkSnd();
@@ -51319,7 +51369,9 @@ const FXSET = [
 const FXQ = {
   shadow: q => q.sh > 0, grass: q => q.gd > 0, glow: q => !!q.glow, leaves: q => gq === 'high', fly: q => gq === 'high', weather: () => true, foot: () => true
 };
-function fxPref(k) { try { const v = localStorage.getItem('ember_fx_' + k); return v === '1' ? true : v === '0' ? false : null; } catch (e) { return null; } }
+const FXPC = {};   /* read from the phone once, asked every frame */
+function fxPref(k) { if (k in FXPC) return FXPC[k]; return FXPC[k] = fxPref0(k); }
+function fxPref0(k) { try { const v = localStorage.getItem('ember_fx_' + k); return v === '1' ? true : v === '0' ? false : null; } catch (e) { return null; } }
 function fxOn(k) { const p = fxPref(k); if (p !== null) return p; try { return !!FXQ[k](QUALITY[gq] || QUALITY.mid); } catch (e) { return true; } }
 const FX_GC = {};
 gfxQ = (o => function () {
@@ -51341,12 +51393,12 @@ function fxShadowApply() {
 }
 applyQuality = (o => function (q) { const r = o.apply(this, arguments); fxShadowApply(); try { grsAll(); } catch (e) { } return r; })(applyQuality);
 setTimeout(() => { fxShadowApply(); try { grsAll(); } catch (e) { } }, 1500);
-function fxReset() { FXSET.forEach(([k]) => { try { localStorage.removeItem('ember_fx_' + k); } catch (e) { } }); fxShadowApply(); try { applyQuality(gq); grsAll(); } catch (e) { } }
+function fxReset() { FXSET.forEach(([k]) => { try { localStorage.removeItem('ember_fx_' + k); } catch (e) { } delete FXPC[k]; }); fxShadowApply(); try { applyQuality(gq); grsAll(); } catch (e) { } }
 renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!box) return; const lg = box.lastChild;
   FXSET.forEach(([k, n, c]) => { const r = document.createElement('div'); r.className = 'setrow'; const s = document.createElement('span'); s.textContent = '画面·' + n; s.title = c; r.appendChild(s);
     const op = document.createElement('div'); op.className = 'opts'; const on = fxOn(k);
     [[true, '开'], [false, '关']].forEach(([v, nm]) => { const b = document.createElement('button'); b.className = 'sbtn' + (on === v ? ' on' : ''); b.textContent = nm;
-      b.addEventListener('click', () => { try { localStorage.setItem('ember_fx_' + k, v ? '1' : '0'); } catch (e) { } if (k === 'shadow' || k === 'grass') { try { applyQuality(gq); } catch (e) { } } renderSettings(); }); op.appendChild(b); });
+      b.addEventListener('click', () => { try { localStorage.setItem('ember_fx_' + k, v ? '1' : '0'); } catch (e) { } FXPC[k] = v; if (k === 'shadow' || k === 'grass') { try { applyQuality(gq); } catch (e) { } } renderSettings(); }); op.appendChild(b); });
     const h = document.createElement('small'); h.textContent = c; h.style.cssText = 'opacity:.55;margin-left:8px;font-size:11px'; op.appendChild(h);
     r.appendChild(op); box.insertBefore(r, lg); }); } catch (e) { } })(renderSettings);
 /* ============ 草的影子 (owner 19 Dec: 为什么那个草没有影子 — 自己建造的草坪) ============
@@ -56570,7 +56622,7 @@ function update(dt) {
     camera.lookAt(player.pos.x + Math.sin(f) * Math.cos(p) * 10, eye + Math.sin(p) * 10, player.pos.z + Math.cos(f) * Math.cos(p) * 10); }
   else camera.lookAt(camPos.x, 0.8 + (camPos.y - camH), camPos.z - camD * .96);
   if (camera.updateMatrixWorld) camera.updateMatrixWorld(); SF(staRingTick, dt); SF(xpPopTick, dt); SF(gatherTick, dt); SF(felledTick, dt); SF(foodSysTick, dt); SF(climbTick, dt); SF(farmTick, dt); SF(dailyTick, dt);
-  miniT -= dt; if (miniT <= 0) { miniT = .07; drawMini(); }
+  miniT -= dt; if (miniT <= 0) { miniT = .14; drawMini(); }
   S.saveT += dt; if (S.saveT > 12) { S.saveT = 0; S.dirty = true; saveGame(); markLive(); }
   placeSky(camera);
 }
@@ -56594,17 +56646,21 @@ function frame() {
   // each of these on its own: one that breaks (audio or network after the app comes back from the background) must never stop the picture
   SF(dayNightTick, dt);
   if (S.started) { SF(remotesTick, dt); SF(mpTick, dt); SF(coopTick, dt); SF(ambTick, dt); }
-  if (S.started && S.paused && worldCovered()) { if (dt < .05 && mtNow() - WCOV.last < 600) return; WCOV.last = mtNow(); }
+  if (S.started) { const c = worldCovered(); if (c === 2) return; if (c && mtNow() - WCOV.last < 180) return; WCOV.last = mtNow(); }
   try { renderer.render(scene, camera); } catch (e) { showErr(e); }
 }
-/* a full-screen window hides the world completely while the game is paused: draw the world behind it only now and then,
-   so taps and swipes in the window get the whole phone (owner 23 Dec: 武器页按了很卡) */
-const WCOV = { t: 0, on: false, last: 0 };
-function worldCovered() { const n = mtNow(); if (n - WCOV.t < 120) return WCOV.on; WCOV.t = n; WCOV.on = false;
-  try { const L = document.querySelectorAll ? document.querySelectorAll('.overlay.show:not(#start):not(#chars):not(#bigmap):not(#dead):not(.m2ov)') : [];
-    for (const e of L) { const r = e.getBoundingClientRect(); if (r.left > 1 || r.top > 1 || r.right < innerWidth - 1 || r.bottom < innerHeight - 1) continue;
-      const c = getComputedStyle(e); if (+c.opacity < 1) continue; const m = /rgba?\(([^)]*)\)/.exec(c.backgroundColor), al = m ? m[1].split(',') : []; if (al.length === 3 || +al[3] > .98 || (/gradient/.test(c.backgroundImage) && !/rgba|transparent/.test(c.backgroundImage.split('),').pop()))) { WCOV.on = true; break; } } } catch (e) { }
-  return WCOV.on; }
+/* A window over the game (owner 23 Dec: 打开界面也卡). 2 = it hides the world completely → the world is not drawn at all, the whole phone belongs to
+   the window (the first frame after closing draws again). 1 = the world shines through (it stands still or is dark) → 5 pictures a second are enough.
+   Looks at what really lies in the middle of the screen, so every window counts, also ones made later. */
+const WCOV = { t: 0, on: 0, last: 0, n: 0 };
+function worldCovered() { const n = mtNow(); if (n - WCOV.t < 200) return WCOV.on; WCOV.t = n; let r = 0;
+  try { if (document.elementFromPoint && !(typeof PH !== 'undefined' && PH.on)) for (let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const q = e.getBoundingClientRect(); if (q.left > 1 || q.top > 1 || q.right < innerWidth - 1 || q.bottom < innerHeight - 1) continue; if (e === renderer.domElement) break;
+      const c = getComputedStyle(e); if (c.pointerEvents === 'none') continue; if (S.paused && (e.classList.contains('overlay') || e.hasAttribute('data-modal'))) r = Math.max(r, 1);
+      if (+c.opacity < 1) { r = Math.min(r, 1); break; } if (e.tagName === 'CANVAS') continue; const m = /rgba?\(([^)]*)\)/.exec(c.backgroundColor), al = m ? m[1].split(',') : [];
+      if (c.position === 'fixed' && +al[3] >= .6) r = Math.max(r, 1);   /* a dark veil over the running world (老钱, dungeon pages, the book) */
+      if (al.length === 3 || +al[3] > .98 || (/gradient/.test(c.backgroundImage) && !/rgba|transparent/.test(c.backgroundImage.split('),').pop()))) r = 2; } } catch (e) { }
+  return WCOV.on = r; }
 
 /* ============ boot ============ */
 $('goStart').addEventListener('click', () => { audioInit(); $('start').classList.remove('show'); $('chars').classList.add('show'); renderChars(); });
@@ -56618,4 +56674,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797988613').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1797990685').catch(()=>{});</script></body></html>
