@@ -1126,7 +1126,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798038505";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798040175";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -3556,7 +3556,7 @@ function buildHouse(ch, L, W, B, kind, cx, cz, w, d, q, R, rr, rp, idx) {
   const shell = [SB.mesh(chunkMatL), SW.mesh(chunkMatW)].filter(Boolean), inner = I.mesh(chunkMatL);
   shell.forEach(m => { scene.add(m); ch.meshes.push(m); }); if (inner) { scene.add(inner); ch.meshes.push(inner); }
   const ex = (q % 2 ? d : w) / 2 - th, ez = (q % 2 ? w : d) / 2 - th;
-  const hs = { kind, A, x: cx, z: cz, x0: cx - ex, x1: cx + ex, z0: cz - ez, z1: cz + ez, shell, roofless: !!A.broken, cont: [], name: A.n,
+  const hs = { kind, A, x: cx, z: cz, x0: cx - ex, x1: cx + ex, z0: cz - ez, z1: cz + ez, shell, roofless: !!A.broken, cont: [], name: A.n, w, d, q, door, H, cc: [ch.cx, ch.cz, idx],
     dox: wx(door, d / 2 + 1.6), doz: wz(door, d / 2 + 1.6), dix: wx(door, d / 2 - 1.3), diz: wz(door, d / 2 - 1.3) };   // just outside and just inside the door: zombies path through it
   // containers
   const tier = tierAt(cx, cz);
@@ -3566,7 +3566,7 @@ function buildHouse(ch, L, W, B, kind, cx, cz, w, d, q, R, rr, rp, idx) {
     const sz = slot.s || [1, 1.1, .6]; I.t = BT_[/冰箱|储物柜|工具|收银/.test(cn) ? 'rust' : /瓦砾/.test(cn) ? 'stone' : 'plankV']; put(I, slot.x, sz[1] / 2, slot.z, sz[0], sz[1], sz[2], col); I.t = 0; obs(slot.x, slot.z, sz[0], sz[2]);
     const m = new THREE.Mesh(geo(.26, .26, .26), markerMat); m.position.set(wx(slot.x, slot.z), sz[1] + .5, wz(slot.x, slot.z)); m.rotation.y = .7;
     const opened = !!S.crOpen[id]; m.visible = !opened; scene.add(m); ch.meshes.push(m);
-    hs.cont.push({ id, n: cn, x: wx(slot.x, slot.z - .55 * (slot.z > 0 ? -1 : 1)), z: wz(slot.x, slot.z - .55 * (slot.z > 0 ? -1 : 1)), mx: wx(slot.x, slot.z), mz: wz(slot.x, slot.z), m, open: opened, tier, loot: A.loot });
+    hs.cont.push({ id, n: cn, x: wx(slot.x, slot.z - .55 * (slot.z > 0 ? -1 : 1)), z: wz(slot.x, slot.z - .55 * (slot.z > 0 ? -1 : 1)), mx: wx(slot.x, slot.z), mz: wz(slot.x, slot.z), m, open: opened, tier, loot: A.loot, s: sz, col });
   });
   HOUSES.push(hs); ch.houses.push(hs); return hs;
 }
@@ -3623,14 +3623,9 @@ const SEARCH_LOOT = {
   ruin:   [['ammo', .25, 4, 12], ['wood', .4, 1, 3], ['metal', .4, 1, 3], ['coin', .3, 1, 5], ['powder', .05, 1, 1]]
 };
 const RARE_SET = { circuit: 1, steel: 1, serum: 1, crystal: 1 };
-function searchCont(c) {
-  c.open = true; c.m.visible = false; S.crOpen[c.id] = 1;
-  const lv = 10 * c.tier - 5, rm = 1 + .03 * (lv - 1), cm = 1 + .1 * (lv - 1); let got = 0;
-  for (const [k, p, a, b] of SEARCH_LOOT[c.loot] || SEARCH_LOOT.home) if (Math.random() < p * (RARE_SET[k] ? rm : 1)) { spawnLoot(k, c.mx, c.mz, k === 'coin' ? Math.round(rint(a, b) * cm) : rint(a, b), .4); got++; }
-  burst(c.mx, 1, c.mz, 0xffd27a, 8, 3); sfx.pick(); feed(got ? '搜刮了' + c.n : c.n + '里什么都没有', got ? '#ffd27a' : '#c1a597');
-  questTick('search', 1);
-}
-// every frame on the ground: cut-away for the building you are in, and search what you walk up to
+// (opening a cabinet: world/z_search.js)
+function searchCont(c) { c.open = true; c.m.visible = false; S.crOpen[c.id] = 1; questTick('search', 1); }
+// every frame on the ground: cut-away for the building you are in
 let _hidden = new Set();
 function houseTick() {
   if (S.isl) { if (curHouse || _hidden.size) { _hidden.forEach(hh => hh.shell.forEach(m => { m.visible = true; })); _hidden.clear(); curHouse = null; $('houseTxt').classList.remove('on'); } return; }
@@ -3644,9 +3639,8 @@ function houseTick() {
   _hidden = hide;
   if (h !== curHouse) {
     curHouse = h;
-    if (h) { $('houseTxt').textContent = h.name + (h.cont.some(c => !c.open) ? ' · 还有 ' + h.cont.filter(c => !c.open).length + ' 处可以搜刮' : ' · 已搜空'); $('houseTxt').classList.add('on'); } else $('houseTxt').classList.remove('on');
+    if (!h) $('houseTxt').classList.remove('on');
   }
-  if (h && !S.dead && !(typeof skhAir === 'function' && skhAir())) for (const c of h.cont) if (!c.open && Math.hypot(player.pos.x - c.mx, player.pos.z - c.mz) < 1.9) { searchCont(c); $('houseTxt').textContent = h.name + (h.cont.some(x => !x.open) ? ' · 还有 ' + h.cont.filter(x => !x.open).length + ' 处可以搜刮' : ' · 已搜空'); }
   for (const hh of HOUSES) for (const c of hh.cont) if (!c.open && c.m.visible) { c.m.rotation.y += .03; c.m.position.y += Math.sin(S.t * 3 + c.mx) * .004; }
 }
 
@@ -4440,7 +4434,7 @@ function zombieVoice(z, kind) {
 function zombieAudio(dt) {
   if (!AC || S.paused) return;
   let near = 0, heavy = 0, sx = 0;
-  for (const z of zombies) { if (z.dead || z.animal) continue; const dx = z.pos.x - player.pos.x, dz = z.pos.z - player.pos.z, d = Math.hypot(dx, dz);
+  for (const z of zombies) { if (z.dead || z.animal || z.slp) continue; const dx = z.pos.x - player.pos.x, dz = z.pos.z - player.pos.z, d = Math.hypot(dx, dz);
     if (d < 18) { near++; sx += dx; if (z.type === 'brute' || z.boss) heavy++; }
     z.vT = (z.vT == null ? rand(1, 8) : z.vT) - dt; if (z.vT <= 0) { z.vT = rand(4, 11); if (d < 28) zombieVoice(z); } }
   _stepT -= dt;
@@ -6823,7 +6817,7 @@ async function listChars() {
 }
 function serialize() {
   return { v: 2, wv: 5, level: S.level, xp: S.xp, tv: 4, tal: S.tal, daily: S.daily, weekly: S.weekly, login: S.login, bs: S.bestStreak || 0, st: S.st, ach: S.ach, title: S.title || '', ws: S.ws, wp: S.wp, wpp: S.wpPrev, isl: S.isl ? 1 : 0, gx: S.gx, gz: S.gz, px: +player.pos.x.toFixed(1), pz: +player.pos.z.toFixed(1),
-    wood: S.wood, metal: S.metal, reserve: S.reserve, am: S.am, med: S.med, core: S.core, coin: S.coin, inv: S.inv, bossKills: S.bossKills, kills: S.kills, lcd: S.lairCd, cro: Object.keys(S.crOpen).slice(-300),
+    wood: S.wood, metal: S.metal, reserve: S.reserve, am: S.am, med: S.med, core: S.core, coin: S.coin, inv: S.inv, bossKills: S.bossKills, kills: S.kills, lcd: S.lairCd, cro: Object.keys(S.crOpen).slice(-600),
     gear: S.gear, ginv: S.ginv, pcap: S.pcap, diff: S.diff || 'normal', fd: foodSave(), dl: dailySave(), fm: farmSave(), sh: shopSave(), fx: fixSave(),
     builds: builds.filter(b => b.hp > 0 && !b.home).map(b => b.dy ? [b.type, b.x, b.z, b.rot, b.lv | 0, b.broken ? 1 : 0, b.dy | 0] : b.broken ? [b.type, b.x, b.z, b.rot, b.lv | 0, 1] : b.lv > 0 ? [b.type, b.x, b.z, b.rot, b.lv] : [b.type, b.x, b.z, b.rot]) };
 }
@@ -8536,7 +8530,7 @@ function animalUpdate(a, dt) {
   a.angry = Math.max(0, a.angry - dt); a.scared = Math.max(0, a.scared - dt); a.panicT = Math.max(0, (a.panicT || 0) - dt);
   // timid animals sense zombies close by and run before they are bitten (owner 5 Dec)
   if ((a.animal === 'rabbit' || SPEC[a.animal].flee) && (a.snT = (a.snT || 0) - dt) <= 0) { a.snT = .5; const R0 = SPEC[a.animal].fly ? 6 : 9;
-    for (const z of zombies) { if (z.dead || z.animal || z.mirror || z.removed) continue; if (Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z) < R0) { a.fleeFrom = z; a.scared = Math.max(a.scared, 2.5); break; } } }
+    for (const z of zombies) { if (z.dead || z.slp || z.animal || z.mirror || z.removed) continue; if (Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z) < R0) { a.fleeFrom = z; a.scared = Math.max(a.scared, 2.5); break; } } }
   if (a.animal === 'rabbit' || SPEC[a.animal].flee || a.panicT > 0 || (a.animal === 'pup' && a.scared > 0)) {
     const fz = a.fleeFrom && !a.fleeFrom.dead && a.scared > 0 ? a.fleeFrom : null;
     if (fz) { const ex = a.pos.x - fz.pos.x, ez = a.pos.z - fz.pos.z, e = Math.hypot(ex, ez) || 1; mx = ex / e; mz = ez / e; speed = SPEC[a.animal].run; a.wt = 0; }
@@ -8558,7 +8552,7 @@ function animalUpdate(a, dt) {
     if (!chase && animalFighter(a)) {
       a.foeT = (a.foeT || 0) - dt;
       if (a.foeT <= 0) { a.foeT = .6; if (!a.foe || a.foe.dead || a.foe.removed || Math.hypot(a.foe.pos.x - a.pos.x, a.foe.pos.z - a.pos.z) > 22) a.foe = null;
-        if (!a.foe) { const TS = SPEC[a.animal], terr = a.animal === 'boar' || TS.terr; let bd = terr ? 4.5 : Math.min(14, Math.max(9, (TS.sight || 9) * .8)); for (const z of zombies) { if (z.dead || z.animal || z.boss || (z.elite && !TS.kb) || z.mirror || z.removed) continue; const e = Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z); if (e < bd) { bd = e; a.foe = z; } } } }
+        if (!a.foe) { const TS = SPEC[a.animal], terr = a.animal === 'boar' || TS.terr; let bd = terr ? 4.5 : Math.min(14, Math.max(9, (TS.sight || 9) * .8)); for (const z of zombies) { if (z.dead || z.slp || z.animal || z.boss || (z.elite && !TS.kb) || z.mirror || z.removed) continue; const e = Math.hypot(z.pos.x - a.pos.x, z.pos.z - a.pos.z); if (e < bd) { bd = e; a.foe = z; } } } }
       const f = a.foe;
       if (f && !f.dead) { const ex = f.pos.x - a.pos.x, ez = f.pos.z - a.pos.z, e = Math.hypot(ex, ez) || 1; mx = ex / e; mz = ez / e; speed = SPEC[a.animal].run * .9; a.wt = 1;
         if (e < a.r + f.r + .55) { mx = mz = 0; { let df = Math.atan2(ex, ez) - a.face; df = Math.atan2(Math.sin(df), Math.cos(df)); a.face += df * Math.min(1, dt * 10); } a.cd -= dt; animalWind(a, a.h, a, .6); if (a.cd <= 0) { a.wind = 0; a.cd = SPEC[a.animal].cd ? SPEC[a.animal].cd * .8 : a.animal === 'boar' ? 1.5 : 1.1; animalBiteZombie(a, f); } } }
@@ -8663,14 +8657,14 @@ function petUpdate(P, dt) {
   if (!p.stay) p.age += dt; if (p.pup && !p.stay && p.age > 900) { p.pup = 0; p.hp = petMax(p); petDespawn(p.id); banner(p.n + ' 长大了！', '变得更强壮，咬得更狠了', 3); return; }
   const home = S.isl && p.mode === 'home', sit = p.mode === 'sit';
   let tx, tz, speed = 3, tgt = null;
-  if (sit) { tx = p.sx; tz = p.sz; speed = Math.hypot(tx - P.pos.x, tz - P.pos.z) > .5 ? 4 : 0; let bd = 2.6; if (!S.isl) for (const z of zombies) { if (z.dead || (z.animal && !(z.angry > 0 || z.hostile))) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } } }
+  if (sit) { tx = p.sx; tz = p.sz; speed = Math.hypot(tx - P.pos.x, tz - P.pos.z) > .5 ? 4 : 0; let bd = 2.6; if (!S.isl) for (const z of zombies) { if (z.dead || z.slp || (z.animal && !(z.angry > 0 || z.hostile))) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } } }
   else if (home && petPatrol(p)) {
     /* owner 19 Dec: grown pets at home patrol the island and go for any monster (raids) within 14 m of themselves */
-    let bd = 14; for (const z of zombies) { if (z.dead || z.animal || z.mirror || z.pvp) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } }
+    let bd = 14; for (const z of zombies) { if (z.dead || z.slp || z.animal || z.mirror || z.pvp) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } }
   }
   else if (!home && !S.isl && !S.dead) {
     // fight: the nearest hostile thing close to you
-    let bd = 12; for (const z of zombies) { if (z.dead || (z.animal && !(z.angry > 0 || z.hostile))) continue; if (Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) > 14) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } }
+    let bd = 12; for (const z of zombies) { if (z.dead || z.slp || (z.animal && !(z.angry > 0 || z.hostile))) continue; if (Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) > 14) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } }
   }
   const dP = Math.hypot(player.pos.x - P.pos.x, player.pos.z - P.pos.z);
   if (!home && !sit && dP > 32) { const a = player.face + Math.PI; P.pos.set(player.pos.x + Math.sin(a) * 2, 0, player.pos.z + Math.cos(a) * 2); }
@@ -11486,7 +11480,7 @@ function compUpdate(P, dt) {
   const home = S.isl && c.mode === 'home', raid = S.isl && typeof ID !== 'undefined' && ID.on;
   // a target: the nearest hostile near you (following) or near them (at home during a raid)
   let tgt = null, bd = 15; const cx = home ? P.pos.x : player.pos.x, cz = home ? P.pos.z : player.pos.z;
-  if (!S.dead && (!S.isl || raid)) for (const z of zombies) { if (z.dead || (z.animal && !(z.angry > 0 || z.hostile))) continue; if (Math.hypot(z.pos.x - cx, z.pos.z - cz) > 16) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } }
+  if (!S.dead && (!S.isl || raid)) for (const z of zombies) { if (z.dead || z.slp || (z.animal && !(z.angry > 0 || z.hostile))) continue; if (Math.hypot(z.pos.x - cx, z.pos.z - cz) > 16) continue; const d = Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z); if (d < bd) { bd = d; tgt = z; } }
   let tx, tz, speed = 0;
   if (home && !tgt) { P.wt -= dt; if (P.wt <= 0 || P.wx == null) { P.wt = rand(4, 9); P.wx = HOME.x + rand(-7, 7); P.wz = HOME.z + rand(-7, 7); } tx = P.wx; tz = P.wz; speed = 1.6; c.hp = Math.min(mx, c.hp + mx * .03 * dt); }
   else if (!home) { const fs = compFollowSpot(P, c, dt); tx = fs.x; tz = fs.z; speed = fs.sp; if (S.t - (S.lastHit || -99) > 5) c.hp = Math.min(mx, c.hp + mx * .012 * dt); }
@@ -11498,7 +11492,7 @@ function compUpdate(P, dt) {
       const was = tgt.dead; (tgt.cHit = tgt.cHit || {})[c.id] = S.t; hurtZombie(tgt, compDmg(c) * (Math.random() < .1 ? 2 : 1), dx, dz); if (!was && tgt.dead) compXp(c, 1); }
     if (!home && d < 6) speed = 0; }
   // hurt by zombies next to them
-  P.hurtCd -= dt; if (P.hurtCd <= 0) { P.hurtCd = 1.2; for (const z of zombies) { if (z.dead || (z.animal && !z.hostile)) continue; if (Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z) < 1.5) { c.hp -= (z.dmg || 8) * .45 * (1 - compDef(c)); burst(P.pos.x, 1, P.pos.z, 0xb02030, 3, 2); break; } } }
+  P.hurtCd -= dt; if (P.hurtCd <= 0) { P.hurtCd = 1.2; for (const z of zombies) { if (z.dead || z.slp || (z.animal && !z.hostile)) continue; if (Math.hypot(z.pos.x - P.pos.x, z.pos.z - P.pos.z) < 1.5) { c.hp -= (z.dmg || 8) * .45 * (1 - compDef(c)); burst(P.pos.x, 1, P.pos.z, 0xb02030, 3, 2); break; } } }
   if (c.hp <= 0) { c.hp = Math.round(mx * .3); c.mode = 'home'; compDespawn(c.id); banner(c.n + ' 受了重伤', '先回海岛养伤（在「伙伴」里可以再叫上）', 3); compHud(true); saveGame(); return; }
   // the medic patches you up
   if (c.role === '药师' && !home && !S.dead) { P.healT -= dt; if (P.healT <= 0 && S.hp < S.maxHp * .9) { P.healT = 6; S.hp = Math.min(S.maxHp, S.hp + S.maxHp * .05); burst(player.pos.x, 1.6, player.pos.z, 0x7fe0a0, 6, 2); refreshHud(); } }
@@ -40664,7 +40658,7 @@ function awTick(dt) {
   if (typeof pvpIn === 'function' && pvpIn()) return;
   const near = AW_NEAR * (typeof nightAggro === 'function' ? nightAggro() : 1), up = typeof playerY === 'function' ? playerY() : null;
   for (const z of zombies) {
-    if (z.dead || z.animal || z.mirror || z.boss || z.pvp || z.idef) continue;
+    if (z.dead || z.animal || z.mirror || z.boss || z.pvp || z.idef || z.slp) continue;
     const d = Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z);
     if (z.chasing) { if (!z._awC) { z._awC = 1; awPack(z); } continue; }
     z._awC = 0;
@@ -40674,7 +40668,7 @@ function awTick(dt) {
 }
 function awPack(src) {
   for (const z of zombies) {
-    if (z === src || z.dead || z.animal || z.mirror || z.boss || z.chasing || z.pvp || z.idef) continue;
+    if (z === src || z.dead || z.animal || z.mirror || z.boss || z.chasing || z.pvp || z.idef || z.slp) continue;
     if (Math.hypot(z.pos.x - src.pos.x, z.pos.z - src.pos.z) > AW_PACK) continue;
     if (Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z) > 40) continue;
     const zz = z; setTimeout(() => { if (!zz.dead && !zz.chasing) { awTurn(zz); zz.chasing = true; zz.lost = -8; try { zNotice(zz); } catch (e) { } } }, 200 + Math.random() * 500);
@@ -47597,7 +47591,7 @@ animalUpdate = (o => function (a, dt) { const C = a && !a.dead && BFL[a.animal];
 /* ---- pets ---- */
 petUpdate = (o => function (P, dt) { const p = P && P.p, k = p && !P.fake && ptKind(p), C = k && BFL[k]; if (!C || PT.ride === p.id) { if (P) P.bfY = null; return o.apply(this, arguments); }
   const x = P.pos.x, z = P.pos.z, f = P.face, B = P.bf || (P.bf = { q: k === 'bat' ? 14 : 8 }), rx = P.h.b.rotation.x, rz = P.h.b.rotation.z, r = o.apply(this, arguments); if (!PETS.has(p.id) || PETS.get(p.id) !== P) return r; P.h.b.rotation.z = rz; const home = S.isl && p.mode === 'home', stg = ptStg(p), me = home ? P.pos : player.pos, R = home ? 14 : 13; let foe = 99;
-  if (p.mode !== 'sit' && stg > 0) for (const q of zombies) { if (q.dead || q.mirror || q.pvp || (q.animal && !(q.angry > 0 || q.hostile))) continue; if (Math.hypot(q.pos.x - me.x, q.pos.z - me.z) > R) continue; foe = Math.min(foe, Math.hypot(q.pos.x - P.pos.x, q.pos.z - P.pos.z)); }
+  if (p.mode !== 'sit' && stg > 0) for (const q of zombies) { if (q.dead || q.slp || q.mirror || q.pvp || (q.animal && !(q.angry > 0 || q.hostile))) continue; if (Math.hypot(q.pos.x - me.x, q.pos.z - me.z) > R) continue; foe = Math.min(foe, Math.hypot(q.pos.x - P.pos.x, q.pos.z - P.pos.z)); }
   if (foe < 12) { P.bfY = bfFight(P, B, dt, foe < 4 ? 1.3 : 3.2); return r; }
   if (stg < 1 && k !== 'bat') { /* a chick can't fly yet: it hops after you on foot */ const mv = Math.hypot(P.pos.x - x, P.pos.z - z) / Math.max(dt, .001); bfWings(P.h, B, dt, mv > 4 ? 'fly' : 'sit'); P.h.b.rotation.x = -.15; P.bfY = mv > .3 ? Math.abs(Math.sin(S.t * 11)) * .16 : 0; return r; }
   if (p.mode === 'sit') { if (k === 'bat') { P.bfY = bfFight(P, B, dt, 2); return r; } const mv = Math.hypot(P.pos.x - x, P.pos.z - z) / Math.max(dt, .001); if (mv > .4) P.bfY = bfFight(P, B, dt, 1.6); else { B.st = 'sit'; B.sit = 9; P.bfY = bfCruise(P, B, C, { x, z, R: 3, y: 3, v: 0 }, dt); } P.g.rotation.y = P.face; return r; }
@@ -55749,6 +55743,358 @@ function amCase(w, dx, dz) { if (gq === 'low' || !AMS[w]) return; let q = AMX.cs
   const py = pm.g.position.y, rx = -dz, rz = dx; q.m.material.color.setHex(w === 'shotgun' ? 0xc8323a : w === 'dmr' ? 0xa0a8b4 : 0xd9a441); q.m.scale.setScalar(AMS[w]); q.m.position.set(player.pos.x + dx * .55 + rx * .15, py + 1.45, player.pos.z + dz * .55 + rz * .15); const v = rand(1.6, 2.6); q.vx = rx * v - dx * .5; q.vz = rz * v - dz * .5; q.vy = rand(2.2, 3.2); q.g = py + .04; q.t = 0; q.b = 0; q.on = 1; q.m.visible = true; }
 updateFx = (o => function (dt) { o.apply(this, arguments); for (const q of AMX.p) if (q.on) amStep(q, dt);
   for (const q of AMX.cs) if (q.on) { q.t += dt; const p = q.m.position; if (q.t > 1.3) { q.on = 0; q.m.visible = false; continue; } q.vy -= 14 * dt; p.x += q.vx * dt; p.y += q.vy * dt; p.z += q.vz * dt; if (p.y < q.g) { p.y = q.g; if (q.b++ < 1) { q.vy = 1.4; } else q.vy = 0; q.vx *= .4; q.vz *= .4; } if (q.b < 2) { q.m.rotation.x += 14 * dt; q.m.rotation.z += 11 * dt; } else { q.m.rotation.x = Math.PI / 2; } } })(updateFx);
+/* ============ 屋子里的搜索 2.0 (owner 23 Dec 22:57: 野外屋子里的搜索要怎么改才更有趣 → 五样都做) ============
+   This file: house kinds + clues at the door, sleepers, cabinets that really open, noise. Secrets + notes: z_search2.js.
+   - srPrep(h): once per house (you within SR_NEAR), everything seeded by house + 45-min refill epoch (srRnd): h.ty
+     'q' plain · 'blood' sleepers inside · 'lived' somebody lived here · 'nail' door boarded up. Better loot in the risky ones
+     (SR_MUL); the average per cabinet stays about what it was (old tables ≈ 1.6 old 晶石 a cabinet).
+   - SEARCH: walk up → 「轻轻翻」 (#bSrch, PC E) turns the cells over one by one, little noise; 「砸开」 (#bSmash, PC 6) = at once, loud.
+     Walking off / rolling / being hit stops it; what is already out stays out (c.rolled / c.rev).
+   - NOISE h.nz 0-100: search +, smash ++, running and shots inside +, falls 3 a second. Sleepers wake at their own level (z.slpT),
+     100 = the noise draws the zombies outside (srAlarm).
+   - SLEEPERS z.slp 1 (lying "dead", now and then a twitch, no eyes, no tag, not on the radar, skipped by aim, pets and
+     companions); a hit on one counts ×2.5. Cabinet lurkers c.lurk: the doors rattle when you come near; smashing stuns it.
+   - srGrid(h) = the cells of the room you can really stand on (flood fill from the door): everything is placed with it.
+   Tutorial (newQuiet): only plain houses. */
+const HSR = { t: 0, on: null, an: [], near: null, zs: [], n: 0 };
+const SR_NEAR = 26;
+const SR_MUL = { q: .63, blood: 1.06, lived: .9, nail: 1.32 };
+const SR_TXT = { blood: T2('门口有血脚印', 'bloody footprints at the door'), lived: T2('窗户透着光', 'light in the window'), nail: T2('门被木板钉死了', 'the door is boarded up') };
+/* every kind of building has its own things (owner: 每种屋子找不同的东西) */
+Object.assign(SEARCH_LOOT, {
+  home: [['coin', .55, 2, 8], ['ammo', .2, 4, 10], ['wood', .3, 1, 2], ['zs1', .2, 1, 2], ['med', .16, 1, 1], ['circuit', .05, 1, 1], ['~food', .3, 1, 1], ['~seed', .06, 1, 1]],
+  cabin: [['wood', .6, 2, 4], ['vine', .35, 1, 3], ['ammo', .2, 3, 8], ['coin', .3, 1, 5], ['med', .1, 1, 1], ['powder', .08, 1, 1], ['~food', .25, 1, 1]],
+  shop: [['coin', .8, 4, 12], ['med', .28, 1, 1], ['ammo', .22, 6, 12], ['~food', .5, 1, 2], ['circuit', .08, 1, 1], ['~seed', .12, 1, 2]],
+  gas: [['powder', .45, 1, 2], ['metal', .45, 1, 3], ['ammo', .3, 6, 15], ['coin', .4, 2, 8], ['cf_rivet', .2, 1, 2], ['circuit', .08, 1, 1]],
+  office: [['coin', .65, 4, 10], ['circuit', .28, 1, 2], ['bpf', .03, 1, 1], ['metal', .15, 1, 2], ['ammo', .1, 4, 10], ['med', .1, 1, 1]],
+  ware: [['metal', .7, 2, 4], ['wood', .4, 2, 3], ['cf_rivet', .35, 1, 3], ['circuit', .12, 1, 1], ['steel', .05, 1, 1], ['ammo', .2, 6, 14]],
+  temple: [['coin', .5, 3, 10], ['med', .2, 1, 1], ['serum', .06, 1, 1], ['crystal', .01, 1, 1], ['~zs', .3, 1, 1]],
+  ruin: [['ammo', .25, 4, 12], ['wood', .35, 1, 3], ['metal', .4, 1, 3], ['coin', .3, 1, 5], ['rock', .3, 1, 2], ['powder', .05, 1, 1]],
+  clinic: [['med', .6, 1, 2], ['serum', .09, 1, 1], ['~herb', .3, 1, 2], ['coin', .25, 2, 6], ['zs1', .3, 1, 3]],
+  diner: [['~food', .85, 1, 3], ['~dish', .16, 1, 1], ['coin', .55, 3, 10], ['~seed', .12, 1, 1], ['med', .08, 1, 1]],
+  police: [['ammo', .85, 12, 26], ['powder', .35, 1, 3], ['metal', .3, 1, 2], ['med', .12, 1, 1], ['steel', .06, 1, 1]],
+  farm: [['~seed', .45, 1, 2], ['~food', .5, 1, 3], ['wood', .45, 2, 4], ['vine', .35, 1, 3], ['metal', .15, 1, 2], ['ammo', .12, 3, 8]] });
+Object.assign(RARE_SET, { bpf: 1 });
+const SR_FOOD = ['apple', 'fd_orange', 'fd_egg', 'fd_potato', 'fd_corn', 'fd_tomato', 'wheat', 'mush', 'fd_banana', 'rmeat'], SR_DISH = ['bread', 'roast', 'soup', 'tea', 'dd_fegg', 'choc'];
+function srItem(k, t) { if (k[0] !== '~') return k; let a = SR_FOOD;
+  if (k === '~dish') a = SR_DISH; else if (k === '~herb') a = ['herb']; else if (k === '~zs') return 'zs' + clamp(t, 1, 10);
+  else if (k === '~seed') a = (typeof FD_WSEED !== 'undefined' && FD_WSEED[t]) || ['s_wheat'];
+  a = a.filter(i => ITEMS[i]); return a.length ? a[Math.floor(Math.random() * a.length)] : 'wood'; }
+
+/* ---- the seeded dice of one house, the room you can stand in ---- */
+const srEp = h => { const c = h.cont[0]; return c ? +String(c.id).split('|')[5] || 0 : 0; };
+const srId = (h, k) => 's|' + h.cc[0] + '|' + h.cc[1] + '|' + h.cc[2] + '|' + k + '|' + srEp(h);
+const srRnd = h => mulberry32(hash2(h.cc[0] * 977 + h.cc[2] * 13 + 7, h.cc[1] * 1319 + srEp(h)));
+const srW = (h, lx, lz) => { const r = [[1, 0], [0, -1], [-1, 0], [0, 1]][h.q], f = [[0, 1], [1, 0], [0, -1], [-1, 0]][h.q]; return [h.x + lx * r[0] + lz * f[0], h.z + lx * r[1] + lz * f[1]]; };
+function srGrid(h) {
+  const st = .3, nx = Math.max(1, Math.floor((h.x1 - h.x0) / st)), nz = Math.max(1, Math.floor((h.z1 - h.z0) / st)), F = new Uint8Array(nx * nz), R = .5;
+  const O = [...queryObstacles(h.x, h.z, Math.max(h.w, h.d) * .75 + 2)].filter(o => !o.pass);
+  const hit = (x, z) => O.some(o => { if (o.t === 0) return Math.hypot(x - o.x, z - o.z) < o.r + R; const dx = Math.max(0, Math.abs(x - o.x) - o.hw), dz = Math.max(0, Math.abs(z - o.z) - o.hd); return dx * dx + dz * dz < R * R; });
+  const px = i => h.x0 + (i + .5) * st, pz = j => h.z0 + (j + .5) * st;
+  let s = -1, sd = 1e9; for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const x = px(i), z = pz(j); if (hit(x, z)) continue; F[j * nx + i] = 1; const d = Math.hypot(x - h.dix, z - h.diz); if (d < sd) { sd = d; s = j * nx + i; } }
+  const cells = []; if (s >= 0) { const q = [s]; F[s] = 2; while (q.length) { const c = q.pop(), i = c % nx, j = (c - i) / nx; cells.push([px(i), pz(j)]); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const u = i + a, v = j + b; if (u < 0 || v < 0 || u >= nx || v >= nz) continue; const k = v * nx + u; if (F[k] === 1) { F[k] = 2; q.push(k); } } } }
+  const free = (x, z) => { const i = Math.floor((x - h.x0) / st), j = Math.floor((z - h.z0) / st); return i >= 0 && j >= 0 && i < nx && j < nz && F[j * nx + i] > 0; };
+  return { cells, free };
+}
+/* a place for something: far from the door, the cabinets and what is already placed. wall = against a wall */
+function srSpot(h, R, o) { const G = h.gr, L = G.cells.filter(c => Math.hypot(c[0] - h.dix, c[1] - h.diz) > (o.door || 1.6) && h.used.every(u => Math.hypot(u[0] - c[0], u[1] - c[1]) > (o.gap || 1.3)) && (!o.ok || o.ok(c)));
+  if (!L.length) return null; let P = L;
+  if (o.wall) { const wd = c => Math.min(c[0] - h.x0, h.x1 - c[0], c[1] - h.z0, h.z1 - c[1]); P = L.filter(c => wd(c) < .95); if (!P.length) return null; }
+  const c = P[Math.floor(R() * P.length)]; const s = { x: c[0], z: c[1], fx: 0, fz: 1 };
+  if (o.wall) { const a = [[c[0] - h.x0, 1, 0], [h.x1 - c[0], -1, 0], [c[1] - h.z0, 0, 1], [h.z1 - c[1], 0, -1]].sort((p, q) => p[0] - q[0])[0]; s.fx = a[1]; s.fz = a[2]; const b = a[0] - .32; s.x -= a[1] * b; s.z -= a[2] * b; }
+  h.used.push([c[0], c[1]]); s.cx = c[0]; s.cz = c[1]; return s; }
+
+/* ---- pictures ---- */
+const HSRM = {};
+function srTex(k, w, hh, draw) { if (HSRM[k]) return HSRM[k]; const c = document.createElement('canvas'); c.width = w; c.height = hh; const g = c.getContext && c.getContext('2d'); if (!g || !g.fillRect) return null; try { draw(g, w, hh); } catch (e) { return null; } return (HSRM[k] = new THREE.CanvasTexture(c)); }
+function srMat(k, tex, o) { return HSRM['m' + k] || (HSRM['m' + k] = new THREE[o && o.basic ? 'MeshBasicMaterial' : 'MeshLambertMaterial'](Object.assign({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }, (o && o.m) || {}))); }
+const srPlane = (w, h) => geoKeep('p' + w + ',' + h, () => new THREE.PlaneGeometry(w, h));
+function geoKeep(k, f) { if (!HSRM['g' + k]) { HSRM['g' + k] = f(); if (HSRM['g' + k].userData) HSRM['g' + k].userData.keep = 1; } return HSRM['g' + k]; }
+/* bloody footprints walking in, with a dragged smear */
+const srBloodTex = () => srTex('blood', 128, 512, (g, w, H) => { const r = mulberry32(77); g.clearRect(0, 0, w, H);
+  const foot = (x, y, a, k) => { g.save(); g.translate(x, y); g.rotate(a); g.globalAlpha = k; g.fillStyle = '#46090b'; g.beginPath(); g.ellipse(0, -8, 10, 17, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(1, 19, 7.5, 9, 0, 0, 7); g.fill(); for (let i = 0; i < 5; i++) { g.beginPath(); g.arc(-8 + i * 4, -27 - (i === 1 || i === 2 ? 3 : 0), 2.6, 0, 7); g.fill(); } g.restore(); };
+  for (let i = 0; i < 7; i++) foot(w / 2 + (i % 2 ? 20 : -20) + r() * 6, 42 + i * 68, (r() - .5) * .35, .55 + .05 * (7 - i));
+  g.strokeStyle = '#4a0a0c'; g.lineCap = 'round'; for (let k = 0; k < 7; k++) { g.globalAlpha = .28; g.lineWidth = 3 + r() * 6; g.beginPath(); const x = w * .72 + r() * 18; g.moveTo(x, 6); g.bezierCurveTo(x + 14, 90, x - 16, 170, x + 4, 210 + r() * 60); g.stroke(); }
+  for (let i = 0; i < 40; i++) { g.globalAlpha = .5; g.beginPath(); g.arc(w * r(), H * r(), .8 + r() * 2.6, 0, 7); g.fill(); } });
+const srHandTex = () => srTex('hand', 128, 128, g => { g.clearRect(0, 0, 128, 128); g.fillStyle = '#6a0e12'; g.strokeStyle = '#6a0e12'; g.lineCap = 'round'; g.globalAlpha = .85; g.beginPath(); g.ellipse(64, 62, 19, 22, 0, 0, 7); g.fill();
+  [[48, 46, 36, 16], [58, 40, 54, 6], [68, 40, 72, 6], [78, 46, 90, 14], [48, 68, 28, 52]].forEach(f => { g.lineWidth = 9; g.beginPath(); g.moveTo(f[0], f[1]); g.lineTo(f[2], f[3]); g.stroke(); });
+  g.globalAlpha = .6; [[52, 82, 122], [62, 84, 112], [72, 82, 126]].forEach(d => { g.lineWidth = 5; g.beginPath(); g.moveTo(d[0], d[1]); g.lineTo(d[0] + 1, d[2]); g.stroke(); }); });
+const srWinTex = () => srTex('win', 128, 104, (g, w, H) => { const a = g.createLinearGradient(0, 0, 0, H); a.addColorStop(0, '#e8953a'); a.addColorStop(1, '#ffd890'); g.fillStyle = a; g.fillRect(0, 0, w, H); g.fillStyle = 'rgba(110,50,24,.75)'; g.beginPath(); g.moveTo(0, 0); g.lineTo(42, 0); g.quadraticCurveTo(34, 60, 14, H); g.lineTo(0, H); g.fill(); g.beginPath(); g.moveTo(w, 0); g.lineTo(w - 42, 0); g.quadraticCurveTo(w - 34, 60, w - 14, H); g.lineTo(w, H); g.fill(); g.strokeStyle = 'rgba(60,30,16,.9)'; g.lineWidth = 5; g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, H); g.moveTo(0, H / 2); g.lineTo(w, H / 2); g.stroke(); });
+const srGlow = () => HSRM.gl || (HSRM.gl = new THREE.SpriteMaterial({ map: glowTex('rgba(255,226,160,.9)', 'rgba(255,170,80,.35)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+const srSpark = () => HSRM.sp || (HSRM.sp = new THREE.SpriteMaterial({ map: glowTex('rgba(255,255,255,1)', 'rgba(190,225,255,.5)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+
+/* ---- getting a house ready ---- */
+function srPrep(h) {
+  h.sr = 1; h.nz = 0; h.used = h.cont.map(c => [c.mx, c.mz]); h.slp = []; h.obj = []; const R = srRnd(h), G = h.srG = new THREE.Group(); scene.add(G);
+  h.gr = srGrid(h); const easy = typeof newQuiet === 'function' && newQuiet(), u = R(), ru = h.roofless;
+  h.ty = easy ? 'q' : u < .27 ? 'blood' : u < .43 && !ru ? 'lived' : u < .55 && !ru ? 'nail' : 'q';
+  h.isN = 0; for (const c of h.cont) srFace(h, c, R);
+  if (h.ty === 'blood' && h.cont.every(c => c.open) && S.crOpen[srId(h, 'z')]) h.ty = 'q';
+  if (h.ty === 'nail') { if (S.crOpen[srId(h, 'd')]) h.nailed = 0; else srNail(h, R); }
+  if (h.ty === 'blood') { const n = 1 + (R() < .55 ? 1 : 0) + (h.w * h.d > 90 && R() < .6 ? 1 : 0);
+    if (!S.crOpen[srId(h, 'z')]) for (let i = 0; i < n; i++) { let f = 0; const s = srSpot(h, R, { door: 2, gap: 1.2, ok: c => { const b = R() * 6.283; for (let k = 0; k < 6; k++) { const a = b + k * 1.047; if ([.6, 1.1, 1.6].every(d => h.gr.free(c[0] - Math.sin(a) * d, c[1] - Math.cos(a) * d))) { f = a; c.f = a; return true; } } return false; } });
+      if (s) { const c = h.gr.cells.find(q => q[0] === s.cx && q[1] === s.cz); h.slp.push({ x: s.x, z: s.z, f: c && c.f != null ? c.f : f, T: 34 + R() * 42, z0: null, done: 0 }); } }
+    srBlood(h, G); }
+  const tall = h.cont.filter(c => !c.open && c.doors && c.s[1] >= 1.5); if (!easy && tall.length && R() < (h.ty === 'blood' ? .45 : h.ty === 'q' ? .07 : 0)) tall[Math.floor(R() * tall.length)].lurk = 1;
+  if (h.ty === 'lived') srLived(h, G);
+  try { srExtra(h, R, G, easy); } catch (e) { console.warn('house secrets', e); }
+}
+function srFree(h) { if (h.srG) { scene.remove(h.srG); h.srG.traverse(m => { if (m.geometry && !(m.geometry.userData || {}).keep && !m.isSprite) try { m.geometry.dispose(); } catch (e) { } }); h.srG = null; } if (h.nailO) { removeObstacle(h.nailO); h.nailO = null; } if (HSR.on && HSR.on.h === h) srStop(); }
+onChunkUnload.push((cx, cz) => { for (const h of HSR.L || []) if (h.cc[0] === cx && h.cc[1] === cz) srFree(h); });
+
+/* blood at the door */
+function srBlood(h, G) { const t = srBloodTex(); if (!t) return; const m = new THREE.Mesh(srPlane(1.5, 5.2), srMat('blood', t)); const p = srW(h, h.door + .1, h.d / 2 + (h.roofless ? 2.2 : 3.7)); m.rotation.set(-Math.PI / 2, 0, h.q * Math.PI / 2); m.position.set(p[0], .13, p[1]); m.renderOrder = WRF_O - 1; m.receiveShadow = true; G.add(m);
+  if (h.roofless) return; const t2 = srHandTex(); if (!t2) return; const m2 = new THREE.Mesh(srPlane(.62, .62), srMat('hand', t2)); const s = h.door > 0 ? -1 : 1, q = srW(h, h.door + s * 1.42, h.d / 2 + .055); m2.position.set(q[0], 1.45, q[1]); m2.rotation.set(0, h.q * Math.PI / 2, s * .25); G.add(m2); h.shell.push(m2); m2.visible = !_hidden.has(h); }
+/* light behind the curtains, a small lantern on the step */
+function srLived(h, G) { const t = srWinTex(); if (t) { const mt = HSRM.mw || (HSRM.mw = new THREE.MeshBasicMaterial({ map: t })); let n = 0;
+    for (let u = -h.w / 2 + 1.4; u < h.w / 2 - 1 && n < 3; u += 2.4) { if (Math.abs(u - h.door) < 1.6) continue; const m = new THREE.Mesh(srPlane(1.1, .9), mt), p = srW(h, u, h.d / 2 + .062); m.position.set(p[0], 1.7, p[1]); m.rotation.y = h.q * Math.PI / 2; G.add(m); h.shell.push(m); m.visible = !_hidden.has(h); n++; } }
+  const B = new Batch(), s = h.door > 0 ? -1 : 1, p = srW(h, h.door + s * 1.35, h.d / 2 + .75); B.box(p[0], .06, p[1], .3, .12, .3, 0x4a3a2a); B.box(p[0], .24, p[1], .2, .24, .2, 0xffc060); for (const a of [-1, 1]) for (const b of [-1, 1]) B.box(p[0] + a * .11, .24, p[1] + b * .11, .035, .28, .035, 0x3a2e24); B.box(p[0], .41, p[1], .28, .06, .28, 0x4a3a2a); B.box(p[0], .5, p[1], .05, .12, .05, 0x3a2e24);
+  const m = B.mesh(chunkMatL); if (m) G.add(m); const g = new THREE.Sprite(srGlow()); g.scale.set(1.5, 1.5, 1); g.position.set(p[0], .3, p[1]); G.add(g); h.gls = g; }
+/* boards over the door */
+function srNail(h, R) { h.nailed = 1; const g = h.nailG = []; for (const [y, a, x] of [[.55, .1, 0], [1.15, -.14, .05], [1.75, .06, -.04], [1.3, .75, 0]]) { const B = new Batch(); const L = 2.35 + R() * .3; B.t = BT_.plankH; B.box(0, 0, 0, L, .24, .07, 0x8a6a48); B.t = 0; for (const s of [-1, 1]) for (const v of [-.05, .05]) B.box(s * (L / 2 - .16), v, .045, .04, .04, .03, 0x2a2a2e); const m = B.mesh(chunkMatL); if (!m) continue; const p = srW(h, h.door + x, h.d / 2 + .12 + (a > .5 ? .07 : 0)); m.position.set(p[0], y, p[1]); m.rotation.set(0, h.q * Math.PI / 2, a); m.rotation.order = 'YXZ'; m.castShadow = true; h.srG.add(m); g.push(m); }
+  const c = srW(h, h.door, h.d / 2 - .1), sw = h.q % 2 === 1; h.nailO = addBox(c[0], c[1], sw ? .16 : .95, sw ? .95 : .16, { g: 'wood' }); }
+function srPry(h, kick) { if (!h.nailed) return; h.nailed = 0; if (h.nailO) { removeObstacle(h.nailO); h.nailO = null; } S.crOpen[srId(h, 'd')] = 1; const f = [[0, 1], [1, 0], [0, -1], [-1, 0]][h.q], K = kick ? -1 : 1;
+  h.nailG.forEach((m, i) => { const x = m.position.x, y = m.position.y, z = m.position.z, r = m.rotation.z, v = (kick ? 3.4 : 1) * (.8 + Math.random() * .5), up = kick ? 1.6 : .4; HSR.an.push({ t: -(kick ? 0 : i * .12), d: 1.5, f: k => { const t = k * 1.5, yy = Math.max(.06, y + up * t - 5 * t * t); const s = yy <= .06 ? 0 : 1; m.position.y = yy; if (s) { m.userData.tx = t; } const T = m.userData.tx || 0; m.position.x = x + f[0] * v * T * K; m.position.z = z + f[1] * v * T * K; m.rotation.z = r + T * 3 * (i % 2 ? 1 : -1); m.rotation.x = Math.min(1.5, T * 4); }, end: () => { h.srG && h.srG.remove(m); m.geometry.dispose(); } }); });
+  if (kick) { S.shake = Math.max(S.shake || 0, .3); srSnd('crash'); srNoise(h, 48); } else { srSnd('creak'); srNoise(h, 14); } }
+
+/* ---- the front of a cabinet: doors, lid, or nothing (shelves, rubble) ---- */
+const SR_DOOR = /衣柜|冰箱|抽屉|柜子|储物柜|工具柜|药柜|枪柜|证物柜|床头柜|粮仓|前台|供桌|讲台|收银台/, SR_LID = /木箱|货箱|工具箱|祭坛/;
+function srFace(h, c, R) { const sw = h.q % 2 === 1, hx = (sw ? c.s[2] : c.s[0]) / 2, hz = (sw ? c.s[0] : c.s[2]) / 2; let best = null, bd = 1e9;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ex = dx ? hx : hz, wide = dx ? hz : hx, px = c.mx + dx * (ex + .75), pz = c.mz + dz * (ex + .75); if (!h.gr.cells.some(q => Math.hypot(q[0] - px, q[1] - pz) < .45)) continue; const d = Math.hypot(px - h.x, pz - h.z) - wide * 1.2; if (d < bd) { bd = d; best = [dx, dz, ex, wide]; } }
+  if (!best) { const dx = h.x - c.mx, dz = h.z - c.mz; best = Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx) || 1, 0, hx, hz] : [0, Math.sign(dz) || 1, hz, hx]; }
+  c.f = best; const W = best[3] * 2, H = c.s[1], col = c.col, fr = lerpHex(col, 0x140c0a, .35), li = lerpHex(col, 0xffffff, .16); c.leaf = [];
+  const g = c.g = new THREE.Group(); g.position.set(c.mx + best[0] * best[2], 0, c.mz + best[1] * best[2]); g.rotation.y = Math.atan2(best[0], best[1]); h.srG.add(g);
+  if (SR_DOOR.test(c.n)) { c.doors = 1; const w = W / 2 - .06, hh = H - .14, B0 = new Batch(); B0.box(0, H / 2, .012, W - .1, hh, .02, 0x0c0908); for (let i = 1; i < (H > 1.4 ? 4 : 2); i++) B0.box(0, .07 + hh * i / (H > 1.4 ? 4 : 2), .02, W - .12, .03, .03, fr); for (let i = 0; i < 4; i++) B0.box((R() - .5) * (W - .4), .16 + Math.floor(R() * (H > 1.4 ? 4 : 2)) * hh / (H > 1.4 ? 4 : 2), .035, .1 + R() * .1, .12 + R() * .1, .05, [0x6a5a48, 0x4a5a62, 0x7a4a3a, 0x8a8068][i]); const m0 = B0.mesh(chunkMatL); if (m0) g.add(m0);
+    for (const s of [-1, 1]) { const B = new Batch(); B.box(-s * w / 2, 0, .03, w, hh, .045, col); B.box(-s * w / 2, 0, .058, w - .12, hh - .16, .02, li); B.box(-s * w / 2, 0, .064, w - .2, hh - .24, .02, col); B.box(-s * (w - .07), H > 1.4 ? 0 : .1, .1, .035, .16, .05, 0xc8b070); const m = B.mesh(chunkMatL); if (!m) continue; m.position.set(s * (W / 2 - .05), H / 2, 0); m.castShadow = true; m.userData.s = s; g.add(m); c.leaf.push(m); } }
+  else if (SR_LID.test(c.n)) { c.lid = 1; const D = best[2] * 2, B = new Batch(); B.box(0, .035, D / 2, W + .06, .09, D + .06, li); B.box(0, -.06, D + .035, .14, .16, .05, 0xc8b070); const m = B.mesh(chunkMatL); if (m) { m.position.set(0, H, -D); m.castShadow = true; g.add(m); c.leaf.push(m); const B2 = new Batch(); B2.box(0, H + .005, -D / 2, W - .14, .012, D - .14, 0x0c0908); const q = B2.mesh(chunkMatL); if (q) g.add(q); } }
+  if (c.open) srLeaf(c, 1); }
+function srLeaf(c, k) { for (const m of c.leaf) if (c.doors) m.rotation.y = m.userData.s * -1.95 * k * -1; else m.rotation.x = -1.75 * k; }
+function srOpenAnim(c, hard) { if (!c.g) return; if (!hard) { HSR.an.push({ t: 0, d: .4, f: k => srLeaf(c, k * k * (3 - 2 * k)) }); return; }
+  for (const m of c.leaf) { const x = m.position.x, y = m.position.y, s = m.userData.s || 1, vx = (Math.random() - .3) * s, w = 1.4 + Math.random() * 1.4; m.userData.gone = 1; HSR.an.push({ t: 0, d: 1.1, f: k => { const t = k * 1.1, yy = Math.max(.05, y + 1.4 * t - 5.5 * t * t); if (yy > .05) m.userData.tx = t; const T = m.userData.tx || 0; m.position.set(x + vx * T, yy, w * T); m.rotation.set(Math.min(1.55, T * 5), 0, T * 2 * s); } }); }
+  const a = c.f; for (let i = 0; i < 12; i++) try { srChip(c.mx + a[0] * a[2], .5 + Math.random() * c.s[1] * .7, c.mz + a[1] * a[2], a, c.col); } catch (e) { } }
+/* splinters */
+function srChip(x, y, z, a, col) { const m = new THREE.Mesh(geoKeep('chip', () => new THREE.BoxGeometry(.05, .22, .03)), HSRM['c' + col] || (HSRM['c' + col] = new THREE.MeshLambertMaterial({ color: lerpHex(col, 0xffffff, .2) }))); scene.add(m); const vx = a[0] * (1 + Math.random() * 3) + (Math.random() - .5) * 2.5, vz = a[1] * (1 + Math.random() * 3) + (Math.random() - .5) * 2.5, vy = 1 + Math.random() * 3; HSR.an.push({ t: 0, d: .8, f: k => { const t = k * .8; m.position.set(x + vx * t, Math.max(.03, y + vy * t - 6 * t * t), z + vz * t); m.rotation.set(t * 9 * vx, t * 7, t * 8 * vz); const s = k > .7 ? (1 - k) / .3 : 1; m.scale.set(s, s, s); }, end: () => scene.remove(m) }); m.position.set(x, y, z); }
+
+/* ---- sounds ---- */
+function srSnd(k, v) { try { if (k === 'rustle') { sfxNoise(.09, .1, 1700 + Math.random() * 900); sfxNoise(.12, .07, 900, { delay: .1 }); }
+  else if (k === 'open') { sfxTone(210, 120, .16, .05, 'sawtooth'); sfxNoise(.08, .08, 600, { delay: .04 }); } else if (k === 'creak') { sfxTone(160, 330, .5, .05, 'sawtooth'); sfxTone(330, 150, .35, .04, 'sawtooth', { delay: .45 }); sfxNoise(.1, .16, 400, { delay: .8 }); }
+  else if (k === 'crash') { sfxNoise(.28, .5, 900); sfxNoise(.2, .4, 260); sfxTone(110, 45, .25, .25, 'triangle'); sfxNoise(.25, .14, 2600, { delay: .1 }); }
+  else if (k === 'thump') { sfxTone(90, 50, .12, .16 * (v || 1), 'sine'); sfxNoise(.06, .08 * (v || 1), 300); sfxTone(80, 48, .12, .12 * (v || 1), 'sine', { delay: .2 }); }
+  else if (k === 'good') { sfxTone(660, 990, .16, .07, 'triangle'); sfxTone(990, 1480, .3, .06, 'sine', { delay: .1 }); } else if (k === 'none') sfxNoise(.06, .04, 500); else if (k === 'click') { sfxTone(1500, 900, .03, .06, 'square'); } else if (k === 'bad') { sfxTone(180, 110, .3, .12, 'square'); } else if (k === 'unlock') { sfxNoise(.05, .2, 2200); sfxTone(300, 180, .12, .1, 'square', { delay: .06 }); sfxTone(520, 1040, .4, .08, 'triangle', { delay: .2 }); } } catch (e) { } }
+
+/* ---- noise ---- */
+function srNoise(h, n) { if (!h) return; h.nz = clamp((h.nz || 0) + n, 0, 100); srWakeBy(h); if (h.nz >= 100) srAlarm(h); }
+function srWakeBy(h) { for (const s of h.slp) if (s.z0 && s.z0.slp && h.nz >= s.T) srWake(s.z0); }
+function srAlarm(h) { h.nz = 42; let n = 0; for (const z of zombies) { if (z.dead || z.boss || z.animal || z.mirror || z.slp) continue; const d = Math.hypot(z.pos.x - h.x, z.pos.z - h.z); if (d < 38) { z.chasing = true; z.lost = -12; n++; } }
+  const t = tierAt(h.x, h.z); if (n < 3 && zombies.length < 48) for (let i = n; i < 3; i++) { for (let k = 0; k < 14; k++) { const a = Math.random() * 6.283, d = 17 + Math.random() * 7, x = h.x + Math.cos(a) * d, z = h.z + Math.sin(a) * d; if (overlapsAny(x, z, .6, .6, .2) || waterAt(x, z) > -.2 || insideHouse(x, z)) continue; const q = spawnZombie(Math.random() < .3 ? 'runner' : 'walker', x, z, false, t); q.chasing = true; q.lost = -14; break; } }
+  banner(T2('声音太大了！', 'Too loud!'), T2('附近的丧尸正往这栋屋子走来', 'Zombies nearby are coming to this house'), 2.4); srSnd('thump', 2); }
+shoot = (o => function () { const a = S.mag; const r = o.apply(this, arguments); if (curHouse && curHouse.sr && S.mag < a) srNoise(curHouse, 9); return r; })(shoot);
+
+/* ---- sleepers ---- */
+const SR_ZK = { clinic: 'nurse', police: 'police', school: 'student', warehouse: 'worker', shop: 'attendant', gas: 'attendant' };
+function srSleep(h, s) { const pk = SR_ZK[h.kind], ty = pk && ZT[pk] && Math.random() < .7 ? pk : Math.random() < .25 ? 'runner' : 'walker'; const z = spawnZombie(ty, s.x, s.z, false, tierAt(h.x, h.z)); s.z0 = z; z.slp = 1; z.slpF = s.f; z.slpT = s.T; z.srH = h; z.face = s.f; z.slpA = 0; z.slpN = 2 + Math.random() * 5; z.chasing = false; HSR.zs.push(z); srPose(z, 0); return z; }
+function srHideBits(z) { z.slpH = z.slpH || []; z.g.traverse(m => { if (!m.visible || m === z.g) return; const mt = m.material; if (m.isSprite || (m.isMesh && mt && !Array.isArray(mt) && (mt.isMeshBasicMaterial || (mt.transparent && m.parent === z.g)))) { m.visible = false; z.slpH.push(m); } }); }
+function srPose(z, up) { const h = z.h, k = 1 - up, e = k * k * (3 - 2 * k), tw = z.slpTw > 0 ? Math.sin(z.slpTw * 26) * .22 * Math.min(1, z.slpTw * 3) : 0; z.g.rotation.order = 'YXZ'; z.g.rotation.y = z.slpF; z.g.rotation.x = -1.5 * e; z.g.position.y = .16 * e;
+  h.body.position.y = 0; h.body.rotation.set((z.crawl ? 1.2 : 0) * up + .02 * Math.sin(S.t * 1.7 + z.slpF * 9) * k, 0, 0); h.armL.rotation.set(-.15 * k - 1.35 * up + tw, 0, .75 * e); h.armR.rotation.set(-.5 * k - 1.35 * up, 0, -.3 * e); h.legL.rotation.set(.05 * e, 0, .18 * e); h.legR.rotation.set(-.35 * e, 0, -.1 * e); if (h.head) h.head.rotation.set(0, .5 * e, tw * .6); }
+function srWake(z, quick) { if (!z.slp || z.slp === 2) return; z.slp = 2; z.slpA = quick ? .6 : 0; if (z.slpH) { z.slpH.forEach(m => { m.visible = true; }); z.slpH = null; } try { zombieVoice(z, 'attack'); } catch (e) { } }
+updateZombie = (o => function (z, dt) { if (!z.slp || z.dead) { if (z.slp) { z.slp = 0; if (z.slpH) z.slpH = null; } return o.apply(this, arguments); }
+  if (z.slp === 1) { z.stagger = 0; z.knx = z.knz = 0; z.slpQ = (z.slpQ || 0) - dt; if (z.slpQ <= 0) { z.slpQ = .4; srHideBits(z); } z.slpN -= dt; if (z.slpN <= 0) { z.slpN = 3 + Math.random() * 5; z.slpTw = .45; } if (z.slpTw > 0) z.slpTw -= dt; srPose(z, 0);
+    const d = Math.hypot(player.pos.x - z.pos.x, player.pos.z - z.pos.z), air = typeof skhAir === 'function' && skhAir(), mv = Math.abs(input.mx || 0) + Math.abs(input.mz || 0) > .1;
+    if (!air && !S.dead && (z.chasing || (d < (S.sprint ? 3.4 : 1.15) && mv) || (S.noiseT > .9 && (S.noiseR || 0) > 20 && d < 9))) srWake(z); return; }
+  z.slpA += dt / .7; srPose(z, Math.min(1, z.slpA)); if (z.slpA >= 1) { z.slp = 0; z.g.rotation.order = 'XYZ'; z.g.rotation.x = 0; z.h.body.rotation.set(z.crawl ? 1.2 : 0, 0, 0); if (z.h.head) z.h.head.rotation.set(0, 0, 0); z.h.legL.rotation.z = z.h.legR.rotation.z = 0; z.chasing = true; z.lost = -2; z.face = z.slpF; z.cd = Math.max(z.cd, .3); zNotice(z); } })(updateZombie);
+hurtZombie = (o => function (z, dmg, ...r) { if (z && z.slp === 1 && !z.dead && dmg > 0) { dmg *= 2.5; srWake(z, 1); if (!z._srB) { z._srB = 1; feed(T2('偷袭！伤害 ×2.5', 'Ambush! Damage ×2.5'), '#ffd27a'); } } return o.call(this, z, dmg, ...r); })(hurtZombie);
+killZombie = (o => function (z) { const was = z && !z.dead, r = o.apply(this, arguments); try { if (was && z.dead && z.srH) { const h = z.srH, s = h.slp && h.slp.find(q => q.z0 === z); if (z.g.rotation.order !== 'XYZ') { z.g.rotation.order = 'XYZ'; } if (s) { s.done = 1; if (h.slp.every(q => q.done)) S.crOpen[srId(h, 'z')] = 1; if (h.key && h.key.z === s) srKeyDrop(h, z); } } } catch (e) { } return r; })(killZombie);
+/* the one in the cabinet */
+function srLurk(h, c, hard) { c.lurk = 0; const a = c.f, z = spawnZombie(SR_ZK[h.kind] && ZT[SR_ZK[h.kind]] ? SR_ZK[h.kind] : 'walker', c.mx + a[0] * (a[2] + .75), c.mz + a[1] * (a[2] + .75), false, tierAt(h.x, h.z)); z.face = Math.atan2(a[0], a[1]); z.chasing = true; z.lost = -3;
+  if (hard) { z.stg = z.stg0 = 1.8; z.stagger = 1; try { hurtZombie(z, z.max * .4, a[0], a[1]); } catch (e) { } feed(T2('柜门把里面的丧尸砸懵了！', 'The door stunned the zombie inside!'), '#9fe37a'); } else { z.cd = .55; S.shake = Math.max(S.shake || 0, .25); banner(T2('柜子里有东西！', 'Something was in there!'), '', 1.2); try { zNotice(z); zombieVoice(z, 'attack'); } catch (e) { } } srSnd('crash'); }
+
+/* ---- searching ---- */
+function srRoll(h, c) { const lv = 10 * c.tier - 5, rm = 1 + .03 * (lv - 1), cm = 1 + .1 * (lv - 1), M = SR_MUL[h.ty] || 1, L = [];
+  for (const [k, p, a, b] of SEARCH_LOOT[c.loot] || SEARCH_LOOT.home) { if (Math.random() >= p * (RARE_SET[k] ? rm : 1) * M) continue; const it = srItem(k, c.tier); L.push([it, it === 'coin' ? Math.max(1, Math.round(rint(a, b) * cm)) : rint(a, b)]); }
+  while (L.length > 5) L.pop(); while (L.length < 3) L.push(null); for (let i = L.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [L[i], L[j]] = [L[j], L[i]]; } return L; }
+const srR = k => { const I = ITEMS[k] || {}; return I.r || 0; };
+function srGive(h, c, e) { const a = c.f || [0, 1, .4]; spawnLoot(e[0], c.mx + a[0] * (a[2] + .5), c.mz + a[1] * (a[2] + .5), e[1], .25); }
+function srBegin(c, hard) { const h = HSR.L && HSR.L.find(q => q.cont.includes(c)) || HOUSES.find(q => q.cont.includes(c)); if (!h || c.open) return; if (!h.sr) srPrep(h); if (!HSR.L.includes(h)) HSR.L.push(h);
+  if (c.lurk) { srOpenAnim(c, hard); srLurk(h, c, hard); srNoise(h, hard ? 30 : 12); c.half = 1; c.rolled = srRoll(h, c); c.rolled.push(['coin', Math.round(6 * (1 + .1 * (10 * c.tier - 6)))]); if (!hard) return; }
+  if (!c.rolled) c.rolled = srRoll(h, c); c.rev = c.rev || 0;
+  if (hard) { if (!c.half) srOpenAnim(c, 1); c.half = 1; srSnd('crash'); S.shake = Math.max(S.shake || 0, .16); srNoise(h, 40); HSR.on = { h, c, hard: 1, t: .1, x: player.pos.x, z: player.pos.z, hp: S.hp }; }
+  else { if (!c.half) { srOpenAnim(c); srSnd('open'); } c.half = 1; HSR.on = { h, c, t: .55, x: player.pos.x, z: player.pos.z, hp: S.hp }; }
+  srPanel(); }
+function srStop() { HSR.on = null; const p = $('srP'); if (p) p.classList.remove('on'); }
+function srStep(dt) { const A = HSR.on; if (!A) return; const c = A.c, d = Math.hypot(player.pos.x - A.x, player.pos.z - A.z);
+  if (!A.hard && (S.dead || d > .85 || S.hp < A.hp - .5 || (typeof ROLL !== 'undefined' && ROLL.t > 0))) { feed(T2('停下了，剩下的回来还能接着翻', 'Stopped. You can go on later'), '#c9a88a'); srStop(); return; }
+  A.hp = Math.max(A.hp, S.hp); A.t -= dt; if (A.t > 0) return;
+  const e = c.rolled[c.rev]; if (c.rev >= c.rolled.length) { searchCont(c); const n = c.rolled.filter(q => q).length; if (!n) feed(c.n + T2('里什么都没有', ': nothing in there'), '#c1a597'); setTimeout(() => { if (HSR.on === A) srStop(); }, 700); A.t = 9; A.end = 1; srHTxt(); return; }
+  if (A.end) return; c.rev++; const r = e ? srR(e[0]) : 0; if (e) { srGive(A.h, c, e); srSnd(r >= 3 ? 'good' : 'rustle'); } else srSnd('none'); if (!A.hard) srNoise(A.h, 3.5);
+  srPanel(); const nx = c.rolled[c.rev], nr = nx ? srR(nx[0]) : 0; A.t = c.rev >= c.rolled.length ? .3 : A.hard ? .07 : nr >= 3 ? .75 : .42; }
+
+/* ---- the little strip over your head: the cells + how loud you are ---- */
+function srPanel() { const p = $('srP'); if (!p || !HSR.on) return; const c = HSR.on.c, N = c.rolled.length; p.classList.add('on');
+  p.innerHTML = '<div class="srn">' + c.n + '</div><div class="src">' + c.rolled.map((e, i) => { if (i >= c.rev) { const g = i === c.rev && e && srR(e[0]) >= 3 ? ' srgl' : ''; return '<i class="srq' + g + (i === c.rev ? ' srcu' : '') + '">?</i>'; } if (!e) return '<i class="sre">—</i>'; let ic = ''; try { ic = svgIcon(e[0]); } catch (er) { } return '<i class="srr' + srR(e[0]) + (i === c.rev - 1 ? ' srnew' : '') + '">' + ic + '<b>' + e[1] + '</b></i>'; }).join('') + '</div>'; }
+const _srv = new THREE.Vector3();
+function srPlace() { const p = $('srP'); if (!p || !HSR.on) return; const c = HSR.on.c; _srv.set((c.mx + player.pos.x) / 2, 2.6, (c.mz + player.pos.z) / 2).project(camera); const x = clamp((_srv.x + 1) / 2 * innerWidth, 110, innerWidth - 110), y = clamp((1 - _srv.y) / 2 * innerHeight, 150, innerHeight - 220); p.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px) translate(-50%,-100%)'; }
+function srHTxt() { const b = $('houseTxt'); if (!b || S.isl) return; const h = curHouse; let t = '';
+  if (h) { const n = h.cont.filter(c => !c.open).length; t = h.name + (n ? T2(' · 还有 ', ' · ') + n + T2(' 处没搜', ' left to search') : T2(' · 已搜空', ' · searched')); }
+  else if (HSR.door) t = HSR.door.name + ' · ' + (HSR.door.ty === 'nail' && !HSR.door.nailed ? T2('门已经撬开', 'door opened') : SR_TXT[HSR.door.ty]);
+  if (b._t !== t) { b._t = t; b.textContent = t; b.classList.toggle('on', !!t); if (t && h) b.appendChild(srBar()); }
+  const nz = $('srNz'); if (nz && nz.firstChild && h) { const k = Math.round((h.nz || 0) / 5) * 5; if (nz._k !== k) { nz._k = k; nz.firstChild.style.width = k + '%'; nz.className = k >= 70 ? 'srhi' : k >= 35 ? 'srmd' : ''; } } }
+function srBar() { const s = document.createElement('span'); s.id = 'srNz'; s.innerHTML = '<em></em>'; s.title = T2('声音', 'Noise'); return s; }
+
+/* ---- what stands next to you ---- */
+function srNearest() { if (S.isl || S.dun || S.dead || S.boat || HSR.on || (typeof skhAir === 'function' && skhAir())) return null; const px = player.pos.x, pz = player.pos.z; let b = null, bd = 1e9;
+  for (const h of HSR.L) { if (h.nailed) { const d = Math.hypot(px - h.dox, pz - h.doz); if (d < 1.9 && d < bd) { bd = d; b = { k: 'nail', h }; } continue; } if (h !== curHouse) continue;
+    for (const c of h.cont) { if (c.open || !c.f) continue; const ex = Math.max(0, Math.abs(px - c.mx) - (c.f[0] ? c.f[2] : c.f[3])), ez = Math.max(0, Math.abs(pz - c.mz) - (c.f[0] ? c.f[3] : c.f[2])), d = Math.hypot(ex, ez); if (d < 1.25 && d < bd) { bd = d; b = { k: 'cont', h, c }; } }
+    for (const o of h.obj) { if (o.done) continue; const d = Math.hypot(px - o.x, pz - o.z); if (d < 1.55 && d - .15 < bd) { bd = d - .15; b = { k: 'obj', h, o }; } } }
+  return b; }
+function srLabels(n) { if (n.k === 'nail') return [T2('慢慢撬开', 'Pry open'), T2('踹开', 'Kick in')]; if (n.k === 'cont') return [(n.c.half ? T2('继续翻 · ', 'Go on · ') : T2('轻轻翻 · ', 'Search · ')) + n.c.n, T2('砸开', 'Smash')]; return [n.o.lab(), n.o.lab2 ? n.o.lab2() : '']; }
+function srDo(hard) { try { audioInit(); } catch (e) { } const n = srNearest(); if (!n || S.paused) return;
+  if (n.k === 'cont') { player.face = Math.atan2(n.c.mx - player.pos.x, n.c.mz - player.pos.z); srBegin(n.c, hard); } else if (n.k === 'obj') n.o.go(hard);
+  else if (hard) srPry(n.h, 1); else { HSR.pry = { h: n.h, t: 2.2, x: player.pos.x, z: player.pos.z }; srSnd('creak'); feed(T2('正在撬木板……别动', 'Prying the boards … hold still'), '#c9a88a'); } srUi(); }
+function srUi() { const a = $('bSrch'), b = $('bSmash'); if (!a) return; const n = S.paused || HSR.pry ? null : srNearest(); const L = n ? srLabels(n) : ['', '']; for (const [e, t] of [[a, L[0]], [b, L[1]]]) { if (e._t === t) continue; e._t = t; e.style.display = t ? 'block' : 'none'; if (t) { e.textContent = t; } } }
+
+function srTick(dt) {
+  for (let i = HSR.an.length - 1; i >= 0; i--) { const a = HSR.an[i]; a.t += dt; if (a.t < 0) continue; const k = Math.min(1, a.t / a.d); try { a.f(k); } catch (e) { } if (k >= 1) { HSR.an.splice(i, 1); if (a.end) a.end(); } }
+  if (S.isl || S.dun) { if (HSR.on) srStop(); HSR.door = null; return; }
+  srStep(dt); if (HSR.pry) { const P = HSR.pry; P.t -= dt; if (Math.hypot(player.pos.x - P.x, player.pos.z - P.z) > .8 || S.dead) HSR.pry = null; else if (P.t <= 0) { HSR.pry = null; srPry(P.h, 0); } }
+  const h = curHouse; if (h && h.sr) { if (S.sprint && Math.abs(input.mx || 0) + Math.abs(input.mz || 0) > .1) srNoise(h, 7 * dt); }
+  for (const q of HSR.L) if (q.nz > 0) q.nz = Math.max(0, q.nz - 3 * dt);
+  if (h && h.sr) for (const c of h.cont) if (c.lurk && !c.half) { const d = Math.hypot(player.pos.x - c.mx, player.pos.z - c.mz); c.rt = (c.rt || 0) - dt; if (d < 4.2 && c.rt <= 0) { c.rt = 1.6 + Math.random() * 1.8; c.rk = .4; srSnd('thump', 1.2 - d / 5); } if (c.rk > 0) { c.rk -= dt; for (const m of c.leaf) m.rotation.y = c.rk > 0 ? m.userData.s * (.05 + .06 * Math.sin(c.rk * 60)) : 0; } }
+  HSR.t -= dt; if (HSR.t > 0) return; HSR.t = .15; const px = player.pos.x, pz = player.pos.z, go = !(typeof TELE !== 'undefined' && TELE.going); HSR.door = null; let bd = 5.2;
+  for (const q of HOUSES) { const d = Math.hypot(q.x - px, q.z - pz); if (d > SR_NEAR || !q.cc || !go) continue; if (!q.sr) { try { srPrep(q); } catch (e) { console.warn('house', e); q.gr = q.gr || { cells: [], free: () => false }; } HSR.L.push(q); break; } }
+  for (let i = HSR.L.length - 1; i >= 0; i--) { const q = HSR.L[i]; if (!HOUSES.includes(q)) { srFree(q); HSR.L.splice(i, 1); continue; }
+    for (const s of q.slp) { if (s.done) continue; if (s.z0 && !s.z0.dead && !zombies.includes(s.z0)) s.z0 = null; if (!s.z0 && Math.hypot(s.x - px, s.z - pz) < 22 && zombies.length < 60) srSleep(q, s); }
+    if (q !== h && SR_TXT[q.ty]) { const d = Math.hypot(q.dox - px, q.doz - pz); if (d < bd) { bd = d; HSR.door = q; } } }
+  HSR.zs = HSR.zs.filter(z => z.slp && !z.dead); srUi(); srHTxt();
+  if (h && !S.srTold && !(typeof newQuiet === 'function' && newQuiet()) && !S.paused && !S.dead) { S.srTold = 1; try { storyTalk([['老陈', T2('进别人家先看门口。有血脚印的，里面多半躺着几个装死的；窗户亮着的，有人住过；门钉死的，没人搜过，东西好。', 'Look at the door before you go in. Bloody footprints: some of them lie inside playing dead. Light in the window: somebody lived there. Boarded up: nobody has searched it, good stuff.')], ['老陈', T2('柜子轻轻翻，动静小。砸开快，可是整条街都听得见。屏幕下面那条就是你弄出来的声音。', 'Search quietly and you make little noise. Smashing is fast, but the whole street hears it. The bar at the bottom shows how loud you are.')]]); saveGame(); } catch (e) { } }
+}
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { srTick(dt); } catch (e) { if (!HSR.er) { HSR.er = 1; console.warn('search', e.stack); } } return r; })(petsTick);
+renderer.render = (o => function (sc, c) { if (HSR.on && sc === scene && c === camera) try { srPlace(); } catch (e) { } return o.apply(this, arguments); })(renderer.render);
+HSR.L = [];
+
+/* ---- buttons, strip, save ---- */
+try { const H = $('hud') || document.body; for (const [id, hard] of [['bSrch', 0], ['bSmash', 1]]) { const b = document.createElement('button'); b.className = 'btn2'; b.id = id; b.style.display = 'none'; b.textContent = id === 'bSrch' ? T2('搜索', 'Search') : T2('砸开', 'Smash'); H.appendChild(b); b.addEventListener('click', e => { e.stopPropagation(); srDo(hard); }); }
+  const p = document.createElement('div'); p.id = 'srP'; H.appendChild(p);
+  document.head.appendChild(Object.assign(document.createElement('style'), { textContent:
+    '#bSrch,#bSmash{position:absolute;right:calc(var(--sr) + 214px);font-size:15px;min-width:96px;border-color:#ffd27a;background:rgba(40,32,20,.92);color:#fff2d8}#bSrch{bottom:calc(var(--sb) + 196px)}#bSmash{bottom:calc(var(--sb) + 148px);border-color:#ff8a5a;background:rgba(74,24,14,.92);color:#ffe0d0}' +
+    '@media (orientation:portrait){#houseTxt{bottom:calc(var(--sb) + 188px)!important}#bSrch,#bSmash{right:calc(var(--sr) + 14px)}#bSrch{bottom:calc(var(--sb) + 408px)}#bSmash{bottom:calc(var(--sb) + 360px)}}' +
+    '#srP{position:fixed;left:0;top:0;display:none;pointer-events:none;z-index:6;padding:6px 8px 8px;background:rgba(15,17,19,.88);border-radius:12px}#srP.on{display:block}#srP .srn{font-size:12px;color:#c9ced2;margin-bottom:5px;text-align:center}#srP .src{display:flex;gap:5px}' +
+    '#srP i{position:relative;width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-style:normal;background:#272b31;border-radius:9px;border-bottom:3px solid #4a5056;color:#6a7178;font-size:15px}#srP i svg,#srP i img{width:30px;height:30px;object-fit:contain}#srP i b{position:absolute;right:2px;bottom:0;font-size:11px;color:#fff;text-shadow:0 1px 2px #000}' +
+    '#srP .srcu{color:#ffd9a0;animation:srcu .5s infinite alternate}#srP .srgl{box-shadow:0 0 14px 2px rgba(190,120,255,.9);background:#33204a}#srP .sre{opacity:.45}#srP .srr2{border-color:#4a9adf}#srP .srr3{border-color:#b06aff;background:#2a2038}#srP .srr4,#srP .srr5{border-color:#ffb03a;background:#3a2c18}#srP .srnew{animation:srnew .28s ease-out}@keyframes srcu{from{transform:none}to{transform:translateY(-2px)}}@keyframes srnew{from{transform:scale(1.5)}to{transform:none}}' +
+    '#srNz{display:inline-block;vertical-align:middle;width:54px;height:6px;margin-left:8px;background:rgba(255,255,255,.16);border-radius:3px;overflow:hidden}#srNz em{display:block;height:100%;width:0;background:#7ac98a;transition:width .2s}#srNz.srmd em{background:#ffc04a}#srNz.srhi em{background:#ff4a3a}' })); } catch (e) { }
+try { if (!KE_LIST.includes('bSrch')) KE_LIST.push('bSrch'); KEYB.push(['Digit6', '6', 'bSmash', T2('砸开（柜子、钉死的门），很吵', 'Smash open (cabinets, boarded doors), loud')]); } catch (e) { }
+try { const g = GUIDE.find(q => q[0] === '战斗'); g && g[1].push(['bSrch', '搜屋子', '走到柜子旁边点「轻轻翻」，一格一格翻出来，声音小；「砸开」一下就好，但是很吵（电脑：E 和 6）。屏幕最下面的小条是声音：变红就会把外面的丧尸引来，也会吵醒屋里装死的。躺着的可以先偷袭，伤害 ×2.5']); } catch (e) { }
+shopSave = (o => function () { const r = o.apply(this, arguments); try { if (S.srTold) r.srT = 1; } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o.apply(this, arguments); try { S.srTold = d && d.sh && d.sh.srT ? 1 : 0; } catch (e) { } })(shopLoad);
+/* ============ 屋子里的搜索 2.0 · 秘密和纸条 (owner 23 Dec: 四、少数屋子有秘密 五、屋子会讲故事) ============
+   srExtra(h, R, G, easy) is called at the end of srPrep (z_search.js): about 1 house in 8 has ONE secret
+     'safe'  a safe; the code is worked out from 1-2 things lying in the same house (SR_PZ, six kinds of riddle, numbers seeded)
+     'hatch' a loose floor board: hollow steps, then 「掀开地板」
+     'lock'  a steel locker; the key is on one of the sleepers (only in 'blood' houses)
+   srPay(h, x, z) = what a secret holds. Opened ones are remembered like cabinets (S.crOpen, ids k / z / d + refill epoch).
+   NOTES: SR_NOTE[land-1] = four sheets that tell one small story in order; S.hn = {n: {land: how many}, p: {land: 1 = map still to
+   be given}, d: {land: 1 = its treasure is an extra good one}} saved r.hn. The 4th has a map on its back = the treasure X of
+   z_fmap.js. Read again in 任务书 → 档案. The people in the notes have no other part in the story (nothing in the novel changes). */
+const srNum = (R, a, b) => a + Math.floor(R() * (b - a + 1));
+const SR_PZ = [
+  R => { const m = srNum(R, 1, 12), d = srNum(R, 10, 28); return { code: ('0' + m).slice(-2) + d, hint: T2('四位数 · 女儿的生日（月和日）', 'Four digits · daughter\'s birthday (month, day)'), cl: [{ k: 'cal', a: [m, d], n: T2('日历', 'Calendar'), t: T2(m + ' 月 ' + d + ' 日画着红圈，旁边写着：「给她买蛋糕！」', 'A red circle round month ' + m + ', day ' + d + ': "Buy her a cake!"') }] }; },
+  R => { const a = srNum(R, 2, 5), b = srNum(R, 1, 4), c = srNum(R, 3, 9); return { code: '' + a + b + c, hint: T2('三位数 · 孩子、狗、树', 'Three digits · children, dogs, trees'), cl: [{ k: 'photo', a: [a, b, c], n: T2('全家福', 'Family photo'), t: T2(a + ' 个孩子挤在前面，脚边趴着 ' + b + ' 条狗，身后种了一排树，数一数，' + c + ' 棵。', a + ' children in front, ' + b + ' dog(s) at their feet, a row of ' + c + ' trees behind them.') }] }; },
+  R => { const H = srNum(R, 1, 12), M = srNum(R, 10, 59); return { code: ('0' + H).slice(-2) + M, hint: T2('四位数 · 钟停下来的时候', 'Four digits · when the clock stopped'), cl: [{ k: 'clock', a: [H, M], n: T2('停了的钟', 'Stopped clock'), t: T2('指针停在 ' + H + ' 点 ' + M + ' 分，再也没有走过。', 'The hands stopped at ' + H + ':' + M + '.') }] }; },
+  R => { const a = srNum(R, 101, 109), b = a + srNum(R, 8, 12), c = b + srNum(R, 8, 12), d = c + srNum(R, 7, 11); return { code: '' + b, hint: T2('三位数 · 弟弟七岁那年有多高', 'Three digits · how tall little brother was at seven'), cl: [{ k: 'marks', a: [[5, a], [7, b], [9, c], [11, d]], n: T2('量身高的木板', 'Height marks'), t: T2('一道一道的刻痕：5 岁 ' + a + '，7 岁 ' + b + '，9 岁 ' + c + '，11 岁 ' + d + '。再往上就没有了。', 'Notches: age 5 – ' + a + ', 7 – ' + b + ', 9 – ' + c + ', 11 – ' + d + '. Nothing above.') }] }; },
+  R => { const a = srNum(R, 1, 9), b = srNum(R, 1, 9), c = srNum(R, 1, 9); return { code: '' + c + a + b, hint: T2('三位数 · 先蜡烛，再面包，最后牛奶', 'Three digits · candles first, then bread, then milk'), cl: [{ k: 'list', a: [a, b, c], n: T2('购物单', 'Shopping list'), t: T2('面包 ' + a + ' 个，牛奶 ' + b + ' 瓶，蜡烛 ' + c + ' 根。', 'Bread ' + a + ', milk ' + b + ', candles ' + c + '.') }] }; },
+  R => { const a = srNum(R, 2, 8), b = srNum(R, 2, 8), c = srNum(R, 1, 6); return { code: '' + a + b + c, hint: T2('三位数 · 鞋、杯子、外套，和从前一样多', 'Three digits · shoes, cups, coats, as many as before'), cl: [{ k: 'shoes', a: [a], n: T2('鞋架', 'Shoe rack'), t: T2('整整齐齐摆着 ' + a + ' 双鞋，没有一双穿走。', a + ' pairs of shoes in a neat row. Nobody put them on.') }, { k: 'cups', a: [b, c], n: T2('杯子和外套', 'Cups and coats'), t: T2(b + ' 个杯子倒扣着晾在这里，墙上还挂着 ' + c + ' 件外套。', b + ' cups turned over to dry, and ' + c + ' coat(s) still on the hooks.') }] }; }
+];
+/* the drawing of a clue (on the thing itself and big on its card) */
+function srDraw(k, a, S0) { const c = document.createElement('canvas'); c.width = 256; c.height = 200; const g = c.getContext && c.getContext('2d'); if (!g || !g.fillRect) return null; try {
+  const ink = '#33271c', hand = '"Kaiti SC",STKaiti,"Songti SC",serif'; g.fillStyle = '#e9dfc6'; g.fillRect(0, 0, 256, 200); for (let i = 0; i < 240; i++) { g.fillStyle = 'rgba(110,80,40,' + Math.random() * .1 + ')'; g.fillRect(Math.random() * 256, Math.random() * 200, 2 + Math.random() * 8, 1); } g.fillStyle = g.strokeStyle = ink; g.textAlign = 'center'; g.lineWidth = 3; g.lineCap = 'round';
+  if (k === 'cal') { g.fillStyle = '#a5382c'; g.fillRect(0, 0, 256, 38); g.fillStyle = '#fff'; g.font = 'bold 26px ' + hand; g.fillText(T2(a[0] + ' 月', 'Month ' + a[0]), 128, 28); g.fillStyle = ink; g.font = '17px sans-serif'; for (let d = 1; d <= 30; d++) { const x = 26 + ((d - 1) % 7) * 34, y = 66 + Math.floor((d - 1) / 7) * 31; g.fillText(d, x, y); if (d === a[1]) { g.strokeStyle = '#d02a20'; g.lineWidth = 4; g.beginPath(); g.ellipse(x, y - 6, 17, 15, .2, 0, 7); g.stroke(); } } }
+  else if (k === 'photo') { g.fillStyle = '#c9b48c'; g.fillRect(12, 12, 232, 176); g.fillStyle = '#a8906a'; g.fillRect(12, 128, 232, 60); for (let i = 0; i < a[2]; i++) { const x = 30 + i * (200 / Math.max(1, a[2] - 1)); g.fillStyle = '#5a4630'; g.fillRect(x - 2, 58, 4, 44); g.fillStyle = '#6f7048'; g.beginPath(); g.moveTo(x, 24); g.lineTo(x + 12, 74); g.lineTo(x - 12, 74); g.fill(); }
+    for (let i = 0; i < a[0]; i++) { const x = 128 + (i - (a[0] - 1) / 2) * 36; g.fillStyle = ['#7a3a30', '#3a5a6a', '#6a6a3a', '#5a3a5a', '#3a6a4a'][i % 5]; g.fillRect(x - 10, 104, 20, 34); g.fillStyle = '#e0b890'; g.beginPath(); g.arc(x, 93, 10, 0, 7); g.fill(); g.fillStyle = '#2a1e16'; g.beginPath(); g.arc(x, 89, 10, 3.1, 6.3); g.fill(); }
+    for (let i = 0; i < a[1]; i++) { const x = 128 + (i - (a[1] - 1) / 2) * 50; g.fillStyle = '#4a3222'; g.fillRect(x - 14, 154, 26, 11); g.beginPath(); g.arc(x + 15, 153, 7, 0, 7); g.fill(); for (const u of [-11, -4, 4, 10]) g.fillRect(x + u, 163, 3, 9); } }
+  else if (k === 'clock') { g.lineWidth = 7; g.fillStyle = '#f5eeda'; g.beginPath(); g.arc(128, 100, 86, 0, 7); g.fill(); g.stroke(); g.fillStyle = ink; g.font = 'bold 20px serif'; for (let i = 1; i <= 12; i++) { const q = i * Math.PI / 6; g.fillText(i, 128 + Math.sin(q) * 66, 107 - Math.cos(q) * 66); } const hh = (a[0] % 12 + a[1] / 60) * Math.PI / 6, m = a[1] * Math.PI / 30; g.lineWidth = 8; g.beginPath(); g.moveTo(128, 100); g.lineTo(128 + Math.sin(hh) * 38, 100 - Math.cos(hh) * 38); g.stroke(); g.lineWidth = 4; g.beginPath(); g.moveTo(128, 100); g.lineTo(128 + Math.sin(m) * 58, 100 - Math.cos(m) * 58); g.stroke(); }
+  else if (k === 'marks') { g.fillStyle = '#a37c50'; g.fillRect(0, 0, 256, 200); g.strokeStyle = '#7a5834'; for (let i = 0; i < 9; i++) { g.lineWidth = 1 + i % 3; g.beginPath(); g.moveTo(i * 32, 0); g.bezierCurveTo(i * 32 + 12, 60, i * 32 - 12, 130, i * 32 + 6, 200); g.stroke(); } g.strokeStyle = g.fillStyle = '#2a1a0e'; g.textAlign = 'left'; g.font = 'bold 23px ' + hand; a.forEach((q, i) => { const y = 170 - i * 42; g.lineWidth = 4; g.beginPath(); g.moveTo(16, y); g.lineTo(84, y - 2); g.stroke(); g.fillText(q[0] + T2(' 岁  ', ' y  ') + q[1], 98, y + 7); }); }
+  else if (k === 'list') { g.textAlign = 'left'; g.font = 'bold 27px ' + hand; [[T2('面包', 'Bread'), a[0]], [T2('牛奶', 'Milk'), a[1]], [T2('蜡烛', 'Candles'), a[2]]].forEach((q, i) => { g.fillText('· ' + q[0], 36, 62 + i * 48); g.fillText('× ' + q[1], 160, 62 + i * 48); g.globalAlpha = .3; g.fillRect(30, 74 + i * 48, 190, 1.5); g.globalAlpha = 1; }); }
+  else if (k === 'shoes') { g.fillStyle = '#7a5a3c'; for (const y of [92, 176]) g.fillRect(10, y, 236, 9); for (let i = 0; i < a[0]; i++) { const x = 38 + (i % 4) * 60, y = i < 4 ? 90 : 174; g.fillStyle = ['#3a2c28', '#6a3a2a', '#2e3e52', '#5a5a3a'][i % 4]; for (const u of [-13, 9]) { g.beginPath(); g.ellipse(x + u, y - 7, 9, 7, 0, 0, 7); g.fill(); g.fillRect(x + u - 8, y - 24, 9, 19); } } }
+  else if (k === 'cups') { for (let i = 0; i < a[1]; i++) { const x = 34 + i * 38; g.fillStyle = ['#5a3a34', '#38505a', '#5a5636', '#4a3a5a', '#3a5a44', '#6a4a30'][i % 6]; g.beginPath(); g.moveTo(x, 16); g.lineTo(x + 15, 30); g.lineTo(x + 11, 88); g.lineTo(x - 11, 88); g.lineTo(x - 15, 30); g.fill(); g.strokeStyle = '#2a1e16'; g.beginPath(); g.moveTo(x, 6); g.lineTo(x, 16); g.stroke(); } g.fillStyle = '#7a5a3c'; g.fillRect(8, 172, 240, 9); for (let i = 0; i < a[0]; i++) { const x = 28 + i * 28; g.fillStyle = '#c8d4d8'; g.beginPath(); g.moveTo(x - 9, 140); g.lineTo(x + 9, 140); g.lineTo(x + 12, 172); g.lineTo(x - 12, 172); g.fill(); g.strokeStyle = '#8a9aa0'; g.stroke(); } }
+  else if (k === 'note') { g.globalAlpha = .75; for (let i = 0; i < 7; i++) { g.lineWidth = 2.5; g.beginPath(); let x = 24; g.moveTo(x, 34 + i * 23); while (x < (i === 6 ? 130 : 228)) { x += 7; g.lineTo(x, 34 + i * 23 + (Math.random() - .5) * 9); } g.stroke(); } }
+  } catch (e) { } return c; }
+function srCard(tag, name, txt, cv, col) { try { arcCard(tag, name, [txt], col || '#d8b878'); const m = $('arcN'); if (cv && m) { const im = document.createElement('img'); im.src = cv.toDataURL('image/jpeg', .85); im.style.cssText = 'display:block;width:auto;max-width:100%;height:min(188px,27vh);margin:4px auto 10px;box-shadow:0 4px 14px rgba(0,0,0,.6);transform:rotate(-1.2deg)'; const p = m.querySelector('p'); if (p) p.parentNode.insertBefore(im, p); } } catch (e) { } }
+
+/* ---- things on the floor of the house ---- */
+/* a sheet / board leaning on a small crate, facing up to you */
+function srProp(h, G, s, cv, w) { const B = new Batch(), yaw = Math.atan2(s.fx, s.fz); B.t = BT_.plankV; B.box(s.x, .25, s.z, .62, .5, .4, 0x9a7a54, 0, yaw); B.t = 0; const m = B.mesh(chunkMatL); if (m) { m.castShadow = true; G.add(m); }
+  if (cv) { const t = new THREE.CanvasTexture(cv), p = new THREE.Mesh(srPlane(w || .74, (w || .74) * .78), new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide })); p.rotation.order = 'YXZ'; p.position.set(s.x + s.fx * .03, .8, s.z + s.fz * .03); p.rotation.set(-.62, yaw, 0); G.add(p); }
+  srMark(h, G, s.x, 1.28, s.z); }
+function srMark(h, G, x, y, z) { const q = new THREE.Sprite(srSpark()); q.scale.set(.42, .42, 1); q.position.set(x, y, z); G.add(q); (h.spk = h.spk || []).push(q); return q; }
+function srExtra(h, R, G, easy) { if (easy) return; const t = tierAt(h.x, h.z), u = R();
+  /* secrets */
+  if (u < .13) { let k = R() < .55 && !h.roofless ? 'safe' : 'hatch'; if (h.ty === 'blood' && h.slp.length && !h.roofless && R() < .5) k = 'lock'; const id = srId(h, 'k');
+    if (k === 'safe') { const s = srSpot(h, R, { wall: 1, door: 1.4, gap: 1.2 }), P = SR_PZ[Math.floor(R() * SR_PZ.length)](R), sp = P.cl.map(() => srSpot(h, R, { wall: 1, door: .9, gap: 1.15 }) || srSpot(h, R, { door: .9, gap: 1 })); if (s && sp.every(q => q)) srSafe(h, G, s, P, sp, id); }
+    else if (k === 'hatch') { const s = srSpot(h, R, { door: 1.6, gap: 1.35 }); if (s) srHatch(h, G, s, id); }
+    else { const s = srSpot(h, R, { wall: 1, door: 1.4, gap: 1.2 }); if (s) srLocker(h, G, s, id); } }
+  /* a sheet of paper */
+  const N = S.hn = S.hn || { n: {}, p: {}, d: {} }, n = N.n[t] | 0; if (n < 4 && R() < ({ lived: .6, nail: .5, blood: .16, q: .12 })[h.ty] && !S.crOpen[srId(h, 'n')]) { const s = srSpot(h, R, { wall: 1, door: 1.2, gap: 1.1 }); if (s) { const cv = srDraw('note', [], 0); srProp(h, G, s, cv, .62); h.obj.push({ x: s.x, z: s.z, lab: () => T2('看纸条', 'Read the note'), go() { this.done = 1; S.crOpen[srId(h, 'n')] = 1; srNoteGet(t); } }); } } }
+
+/* ---- the safe ---- */
+function srSafe(h, G, s, P, sp, id) { const yaw = Math.atan2(s.fx, s.fz), B = new Batch(), L = (x, y, z, w, hh, d, c, b) => { const a = [Math.sin(yaw), Math.cos(yaw)]; (b || B).box(s.x + x * a[1] + z * a[0], y, s.z - x * a[0] + z * a[1], w, hh, d, c, 0, yaw); };
+  const op = !!S.crOpen[id], st = 0x4a5a5e; L(0, .42, -.02, .78, .84, .5, st); L(0, .04, 0, .84, .08, .56, 0x2e363a); L(0, .84, -.02, .82, .05, .54, 0x5c6c70); L(0, .44, .235, .64, .68, .02, 0x16191b); const m = B.mesh(chunkMatL); if (m) { m.castShadow = true; G.add(m); }
+  const D = new Batch(); D.box(.31, 0, .03, .62, .66, .07, 0x586a6e); D.box(.31, 0, .068, .52, .56, .02, 0x45545a); for (let i = 0; i < 5; i++) { const a = i * 1.2566; D.box(.31 + Math.cos(a) * .1, .05 + Math.sin(a) * .1, .1, .1, .035, .03, 0xc8a850, 0, 0, a); } D.box(.31, .05, .1, .09, .09, .05, 0xe0c070); D.box(.31, -.18, .085, .22, .08, .02, 0xe8dcc0); const dm = D.mesh(chunkMatL), pv = new THREE.Group(); pv.position.set(s.x - .31 * Math.cos(yaw) + .24 * Math.sin(yaw), .44, s.z + .31 * Math.sin(yaw) + .24 * Math.cos(yaw)); pv.rotation.y = yaw; if (dm) pv.add(dm); G.add(pv); if (op) pv.rotation.y = yaw - 1.9;
+  const seen = P.seen = [];
+  P.cl.forEach((c, i) => { const q = sp[i], cv = srDraw(c.k, c.a, 0); srProp(h, G, q, cv); h.obj.push({ x: q.x, z: q.z, lab: () => T2('看', 'Look at: ') + c.n, go() { if (!seen.includes(c)) seen.push(c); srCard(T2('线索', 'Clue'), c.n, c.t, cv, '#e0c070'); srSnd('rustle'); } }); });
+  if (op) return; h.sec = 'safe'; srMark(h, G, s.x, 1.15, s.z); h.obj.push({ x: s.x, z: s.z, lab: () => T2('开保险箱', 'Open the safe'), go() { srPad(h, P, () => { this.done = 1; S.crOpen[id] = 1; srSnd('unlock'); HSR.an.push({ t: 0, d: .7, f: k => { pv.rotation.y = yaw - 1.9 * k * k * (3 - 2 * k); } }); setTimeout(() => srPay(h, s.cx, s.cz, T2('保险箱开了！', 'The safe is open!')), 450); }); } }); }
+function srPad(h, P, ok) { const old = $('srSafe'); if (old) old.remove(); const m = document.createElement('div'); m.id = 'srSafe'; m.setAttribute('data-modal', '1'); const n = P.code.length; let v = '', bad = 0; const held = !S.paused; S.paused = true;
+  m.innerHTML = '<div class="sfb"><button class="sfx">✕</button><b class="sfh">' + T2('保险箱', 'Safe') + '</b><div class="sfl"><div class="sfd"></div><div class="sfk">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, '←', 0, 'OK'].map(k => '<button data-n="' + k + '">' + k + '</button>').join('') + '</div></div><div class="sfr"><p class="sfhint">' + T2('门上贴着一张小纸条：', 'A small label on the door:') + '<b>' + P.hint + '</b></p><p class="sft">' + T2('你在屋里看过的：', 'What you have looked at here:') + '</p>' + (P.seen.length ? P.seen.map(c => '<p class="sfc"><b>' + c.n + '</b> ' + c.t + '</p>').join('') : '<p class="sfc">' + T2('还没有。答案就在这间屋子里，找一找发亮的东西。', 'Nothing yet. The answer is in this house: look for things that glint.') + '</p>') + (P.seen.length && P.seen.length < P.cl.length ? '<p class="sfc">' + T2('好像还有一样没看到。', 'There seems to be one more thing.') + '</p>' : '') + '</div></div>';
+  const show = c => { const d = m.querySelector('.sfd'); d.innerHTML = Array.from({ length: n }, (_, i) => '<i>' + (v[i] || '') + '</i>').join(''); d.className = 'sfd ' + (c || ''); }, close = () => { m.remove(); if (held) S.paused = false; };
+  const key = k => { if (k === 'OK') { if (v.length < n) return; if (v === P.code) { show('ok'); setTimeout(() => { close(); ok(); }, 350); } else { bad++; srSnd('bad'); show('no'); v = ''; setTimeout(() => show(), 420); if (bad >= 3) { close(); banner(T2('保险箱的警铃响了！', 'The safe alarm went off!'), '', 1.6); srNoise(h, 100); } } return; } srSnd('click'); if (k === '←') v = v.slice(0, -1); else if (v.length < n) v += k; show(); };
+  m.addEventListener('click', e => { e.stopPropagation(); const b = e.target.closest('button'); if (!b) { if (e.target === m) close(); return; } if (b.className === 'sfx') return close(); key(b.dataset.n); }); m.addEventListener('pointerdown', e => e.stopPropagation());
+  const kd = e => { if (!m.isConnected) { removeEventListener('keydown', kd, true); return; } if (/^[0-9]$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('←'); else if (e.key === 'Enter') key('OK'); else if (e.key === 'Escape') close(); else return; e.stopImmediatePropagation(); e.preventDefault(); }; addEventListener('keydown', kd, true);
+  document.body.appendChild(m); show(); }
+
+/* ---- the loose board ---- */
+function srHatch(h, G, s, id) { const op = !!S.crOpen[id], B = new Batch(); B.box(s.x, .066, s.z, 1.02, .02, 1.02, 0x17110d); const m = B.mesh(chunkMatL); if (m) G.add(m); const lid = new Batch(); for (let i = 0; i < 4; i++) { lid.t = BT_.plankV; lid.box(.5, 0, -.375 + i * .25, .98, .05, .235, [0x7d6248, 0x8a6c4e, 0x755a42, 0x836648][i]); } lid.t = 0; lid.box(.86, .035, 0, .05, .03, .2, 0x2c2c30); const lm = lid.mesh(chunkMatL), pv = new THREE.Group(); pv.position.set(s.x - .5, .09, s.z); if (lm) pv.add(lm); G.add(pv); if (op) { pv.rotation.z = 1.9; return; }
+  h.sec = 'hatch'; h.hat = { x: s.x, z: s.z, on: 0 }; h.obj.push({ x: s.x, z: s.z, get done() { return this._d || !h.hat.on; }, set done(v) { this._d = v; }, lab: () => T2('掀开地板', 'Lift the board'), go() { this.done = 1; S.crOpen[id] = 1; srSnd('creak'); srNoise(h, 12); HSR.an.push({ t: 0, d: .8, f: k => { pv.rotation.z = 1.9 * k * k * (3 - 2 * k); } }); setTimeout(() => srPay(h, s.x, s.z + .9, T2('地板下面藏着东西！', 'Something hidden under the floor!')), 650); } }); }
+/* ---- the steel locker, its key on a sleeper ---- */
+function srLocker(h, G, s, id) { const yaw = Math.atan2(s.fx, s.fz), B = new Batch(), a = [Math.sin(yaw), Math.cos(yaw)], L = (x, y, z, w, hh, d, c) => B.box(s.x + x * a[1] + z * a[0], y, s.z - x * a[0] + z * a[1], w, hh, d, c, 0, yaw), op = !!S.crOpen[id]; L(0, .95, -.05, .8, 1.9, .42, 0x3e5a52); L(0, .95, .17, .7, 1.76, .02, 0x101413); L(0, .5, .16, .66, .03, .05, 0x2c4039); L(0, 1.1, .16, .66, .03, .05, 0x2c4039); const m = B.mesh(chunkMatL); if (m) { m.castShadow = true; G.add(m); }
+  const D = new Batch(); D.box(.37, 0, .02, .74, 1.8, .05, 0x4c6c62); for (let i = 0; i < 4; i++) D.box(.37, .6 - i * .07, .05, .4, .02, .01, 0x24342f); D.box(.66, -.05, .07, .07, .16, .06, 0xd8b050); D.box(.66, -.16, .09, .12, .1, .04, 0xb08a38); const dm = D.mesh(chunkMatL), pv = new THREE.Group(); pv.position.set(s.x - .37 * a[1] + .17 * a[0], .95, s.z + .37 * a[0] + .17 * a[1]); pv.rotation.y = yaw; if (dm) pv.add(dm); G.add(pv); if (op) { pv.rotation.y = yaw - 1.8; return; }
+  const z = h.slp[0]; if (!z) return; h.sec = 'lock'; h.key = { z, got: !!S.crOpen[srId(h, 'z')] }; const o = { x: s.x, z: s.z, lab: () => h.key.got ? T2('用钥匙开铁柜', 'Unlock the locker') : T2('上锁的铁柜', 'Locked locker'), go() { if (!h.key.got) { srSnd('click'); feed(T2('锁着。钥匙也许在这屋里谁的身上。', 'Locked. Maybe somebody in this house has the key.'), '#ffd27a'); return; } this.done = 1; S.crOpen[id] = 1; srSnd('unlock'); HSR.an.push({ t: 0, d: .7, f: k => { pv.rotation.y = yaw - 1.8 * k * k * (3 - 2 * k); } }); setTimeout(() => srPay(h, s.cx, s.cz, T2('铁柜开了！', 'The locker is open!')), 450); } }; h.obj.push(o); }
+function srKeyDrop(h) { if (h.key.got) return; h.key.got = 1; srSnd('unlock'); feed(T2('从它身上掉出一把钥匙：能开屋里那个铁柜', 'It dropped a key: for the locker in this house'), '#ffd27a'); }
+
+/* what a secret holds (≈ 15-20 old 晶石): coins, bullets and one good thing */
+function srPay(h, x, z, ttl) { const t = tierAt(h.x, h.z), got = [], add = (k, n) => { spawnLoot(k, x, z, n, .4); got.push(((ITEMS[k] || {}).n || k) + ' ×' + n); }, c = 50 + 30 * t; spawnLoot('coin', x, z, c, .4); got.push(c + T2(' 余烬币', ' coins')); add('ammo', 20); const u = Math.random();
+  const w = u < .2 && typeof wfrPick === 'function' ? wfrPick() : null; if (w) add('wf_' + w, 1); else if (u < .55) { try { dropGear(makeGear(t, S.level, 2, 1, 3), x, z); got.push(T2('一件装备', 'a piece of gear')); } catch (e) { add('steel', 1); } } else if (u < .75) add('estone', 2); else if (u < .87) add('bpf', 2); else if (u < .97) add('steel', 2); else add('eluck', 1);
+  fxRing(x, z, .3, 2.4, .7, 0xffd27a); srSnd('good'); banner(ttl, got.join(' · '), 2.4); try { saveGame(); } catch (e) { } }
+
+/* sparks breathe, the hollow board */
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { if (S.isl || S.dun) return r; const k = .3 + .14 * Math.sin(S.t * 3.2); for (const h of HSR.L) { if (h.spk) for (const s of h.spk) s.scale.set(k, k, 1); if (h.gls) { const g = 1.4 + .12 * Math.sin(S.t * 7 + h.x); h.gls.scale.set(g, g, 1); }
+      if (h.hat && !h.hat.on && h === curHouse && Math.hypot(player.pos.x - h.hat.x, player.pos.z - h.hat.z) < .95) { h.hat.on = 1; srSnd('thump', 1.6); feed(T2('脚下的声音不一样，这块地板下面是空的', 'It sounds hollow here: there is something under this board'), '#ffd27a'); } }
+    const N = S.hn; if (N && N.p) for (const t in N.p) if (N.p[t] && !fmS().t[t]) { const s = fmTreasureSpot(+t); if (s) { fmS().t[t] = s; N.p[t] = 0; N.d[t] = 1; try { mp2Dirty(); } catch (e) { } } } } catch (e) { } return r; })(petsTick);
+/* the treasure of the notes is a bit more than a bought one */
+fmDig = (o => function (t) { const ex = S.hn && S.hn.d && S.hn.d[t]; const r = o.apply(this, arguments); if (ex) { S.hn.d[t] = 0; try { dropGear(makeGear(+t, S.level, 3, 1, 2), player.pos.x, player.pos.z); matAdd('bpf', 3); feed(T2('箱子里还有一件好装备和 3 张图纸残页', 'Also in the box: a good piece of gear and 3 blueprint scraps'), '#ffd27a'); } catch (e) { } } return r; })(fmDig);
+
+/* ---- the notes: four per land, one small story each ---- */
+const SR_NOTE = [
+  [T2('楼上那家人', 'The Family Upstairs'), [T2('阿财：妈去码头排队买票，锅里有粥。有人敲门先问是谁，说得出名字才开。', 'Ah Cai: Mum is at the harbour queueing for tickets. There is porridge in the pot. If somebody knocks, ask who it is. Only open if they can say a name.'), T2('排了一整天，票只剩一张。他们说小孩可以抱着上船。阿财今年十一，抱不动了。', 'I queued all day. There was one ticket left. They said a child can come if you carry it. Ah Cai is eleven. I can\'t carry him any more.'), T2('我把票给了隔壁抱着婴儿的阿玉。阿财没问为什么，自己把行李又搬回了楼上。', 'I gave the ticket to Ah Yu next door, the one with the baby. Ah Cai didn\'t ask why. He just carried our bags back upstairs.'), T2('我们走路去北边。值钱的搬不动，埋了，地图画在背面。谁找到谁用，不用还。——这张是阿财写的，妈说我字变好看了', 'We are walking north. The good things were too heavy, so we buried them; map on the back. Finders keepers, no need to pay us back. (Ah Cai wrote this one. Mum says my writing got better.)')]],
+  [T2('替他巡夜', 'The Night Watch'), [T2('第一天。伐木队都下山了，我留下来看锯子。就几天。', 'Day 1. The crew went down the mountain. I stay to look after the saws. Just a few days.'), T2('第九天。每晚都有东西绕着屋子走三圈。阿黄不叫，只是看着门摇尾巴。', 'Day 9. Every night something walks round the hut three times. The dog doesn\'t bark. He looks at the door and wags his tail.'), T2('第二十天。昨晚我开门看了。是老队员阿森，还穿着工作服，手里提着一盏早就没油的灯。他在巡夜，和从前一样。', 'Day 20. Last night I opened the door. It was old Sen from the crew, still in his work clothes, carrying a lamp that ran dry long ago. He was doing his rounds, same as ever.'), T2('我对阿森说，今晚换我巡，你去睡。他站了很久，真的走了。天亮我和阿黄下山，好工具埋在老地方，画在背面。', 'I told Sen: I\'ll do the rounds tonight, you go and sleep. He stood there a long time, and then he really left. The dog and I go down at first light. The good tools are buried in the usual spot, drawn on the back.')]],
+  [T2('给下一个人', 'For the Next One'), [T2('井干了。往东走两天，还有一口。', 'The well is dry. Two days east there is another.'), T2('东边那口也干了。可是井底放着一壶水，壶上写着：给下一个人。', 'That one was dry too. But at the bottom stood a jug of water. On it: for the next one.'), T2('我们喝了一半，把自己剩的倒进去，放回井底。壶上的字淡了，我重新描了一遍。', 'We drank half, poured in what we had left and put it back. The words had faded, so I went over them again.'), T2('带不走的埋在沙里，背面有记号。你要是渴，去东边那口井。喝完别忘了给下一个人。', 'What we can\'t carry is under the sand, marked on the back. If you are thirsty, go to the eastern well. And don\'t forget the next one.')]],
+  [T2('每月初一', 'The First of the Month'), [T2('贴给后来住这间屋的人：青蛙不叫的晚上，不要点灯。', 'To whoever lives here next: on nights when the frogs are quiet, don\'t light a lamp.'), T2('屋顶漏水的地方我补好了。第三级楼梯会响，踩两边。米在缸里，不多，够三顿。', 'I mended the leak in the roof. The third stair creaks, step on the sides. There is rice in the jar. Not much, three meals.'), T2('如果有个穿绿裙子的女孩回来，告诉她，妈妈每个月初一都来这里等。', 'If a girl in a green dress comes back, tell her that her mother waits here on the first of every month.'), T2('初一我还会来。箱子太重，剩下的埋在外面，画在背面。你要是饿，先拿去用，她不会怪你的。她从小就这样。', 'I\'ll be back on the first. The chest was too heavy; the rest is buried outside, see the back. If you are hungry, take it. She won\'t mind. She was always like that.')]],
+  [T2('点名', 'Roll Call'), [T2('教室日志。零下三十一度。点名：七。', 'Class log. Minus 31. Roll call: seven.'), T2('零下三十四度。点名：六。小毛说听见有人在外面喊他，出去就没回来。我把门钉死了。', 'Minus 34. Roll call: six. Mao said somebody was calling him outside. He went out and didn\'t come back. I nailed the door shut.'), T2('零下二十九度。点名：六。夜里有人敲窗，不急不慢，敲的是上课铃的节奏。', 'Minus 29. Roll call: six. Somebody knocked on the window at night, not fast, not slow: the rhythm of the school bell.'), T2('我把钉子一颗一颗拔了。门外站着小毛，冻得说不出话，可是他答了「到」。点名：七。我们往南走，书太重，和别的一起埋了，画在背面。', 'I pulled the nails out one by one. There stood Mao, too cold to speak, but he answered "Here". Roll call: seven. We are going south. The books are too heavy; we buried them with the rest, see the back.')]],
+  [T2('加班', 'Overtime'), [T2('电梯停在十四楼，老板在里面。我们每天从门缝塞一块饼干进去。', 'The lift is stuck on the 14th floor with the boss inside. Every day we push a biscuit through the gap.'), T2('第四天，他还在骂人，说季度报表没有交。大家都松了一口气。', 'Day 4. He is still shouting that the quarterly report is late. We were all relieved.'), T2('第六天他不骂了，只在里面轻轻地敲。有人哭了，说从来没想过会想念被他骂。', 'Day 6. No more shouting, only a soft knocking. Somebody cried. She said she never thought she would miss being shouted at.'), T2('我们把报表做完，从门缝塞进去，最后一页写着：都做好了，您可以下班了。敲门声停了。公司的东西埋在外面，画在背面。我们也下班了。', 'We finished the report and pushed it through the gap. On the last page: all done, you can go home now. The knocking stopped. The company\'s things are buried outside, see the back. We are off work too.')]],
+  [T2('三十只碗', 'Thirty Bowls'), [T2('裂开的陶罐不要丢。用红土补，补过的地方最结实。', 'Don\'t throw away a cracked pot. Mend it with red clay. The mended part is the strongest.'), T2('今早门口放着一只碎碗，没有人。我补好了，放回原处。晚上它不见了。', 'This morning a broken bowl stood at my door, nobody around. I mended it and put it back. By evening it was gone.'), T2('后来每晚都有一只。昨夜我没睡，从门缝看：放碗的那双手是灰的，放得很轻，怕吵醒我。', 'After that there was one every night. Last night I stayed up and looked through the crack. The hands that put it down were grey, and very gentle, so as not to wake me.'), T2('补到第三十只，他没有再来。门口放着一把红土，是山顶才有的那种。我的东西埋了，画在背面。那把土我带走了。', 'After the thirtieth bowl he did not come again. At the door lay a handful of red clay, the kind you only find on the mountain top. I buried my things, see the back. The clay I took with me.')]],
+  [T2('热了三次的饭', 'Dinner, Heated Three Times'), [T2('妈：矿上说今天提早下班。等我一起吃。', 'Mum: they say we finish early today. Wait for me with dinner.'), T2('饭热过三次了。你爸说再热就成炭了，他自己倒是一口没动。', 'I\'ve heated dinner three times. Your dad says once more and it\'s charcoal. He hasn\'t touched his either.'), T2('矿口挂工牌的架子上，你那一格是空的。空的是好事。空的就是还没有人把牌子交回来。', 'On the board at the pit head your hook is empty. Empty is good. Empty means nobody has brought your tag back.'), T2('我和你爸下去找你。饭在桌上。攒的钱埋了，画在背面。要是我们三个都没回来，谁拿着，谁就替我们好好吃一顿，要热的。', 'Your dad and I are going down to look for you. Dinner is on the table. Our savings are buried, see the back. If none of us comes back, whoever finds them: have a proper meal for us. A hot one.')]],
+  [T2('小名', 'The Name at Home'), [T2('晚上有人喊你的名字，不要答应。家里人不会站在外面喊，他们会直接进来。', 'If somebody calls your name at night, don\'t answer. Family doesn\'t stand outside and call. They just come in.'), T2('它学会了我丈夫的声音。可是它喊的是我的大名。他十二年没喊过我的大名了。', 'It has learned my husband\'s voice. But it calls me by my full name. He hasn\'t used my full name in twelve years.'), T2('昨晚它喊对了，喊的是小名。我把手放在门闩上，站了一夜。', 'Last night it got it right. It used the name he calls me at home. I stood all night with my hand on the bolt.'), T2('天亮我开了门。他坐在屋顶上，抖得像片叶子，说：我喊了三天，你怎么才开。真是他。我们走了，东西埋在外面，画在背面。', 'At dawn I opened the door. He was sitting on the roof, shaking like a leaf. "I\'ve been calling for three days," he said. "What took you so long?" It really was him. We have gone. Our things are buried outside, see the back.')]],
+  [T2('值班记录', 'Duty Log'), [T2('值班记录。今天没有人回话。', 'Duty log. Nobody answered today.'), T2('值班记录。今天没有人回话。为了省电，我把播报词改短了，只剩一句：我在。', 'Duty log. Nobody answered today. To save power I cut the message down to one line: I am here.'), T2('值班记录。今天没有人回话。不过发报键上的灰少了一块，是个很小的指印。我的手没有这么小。', 'Duty log. Nobody answered today. But in the dust on the key there is a very small fingerprint. My hands aren\'t that small.'), T2('值班记录。今天有人回话。她问：你吃饭了吗？我说还没有。我去找她了。设备带不动，埋了，画在背面。', 'Duty log. Somebody answered today. She asked: have you eaten? I said not yet. I\'m going to find her. The equipment is too heavy; it is buried, see the back.')]]
+];
+function srNoteGet(t) { const N = S.hn = S.hn || { n: {}, p: {}, d: {} }, i = N.n[t] | 0, A = SR_NOTE[t - 1]; if (!A || i > 3) return; N.n[t] = i + 1; srSnd('rustle');
+  srCard(T2('屋子里的纸条 · ', 'Notes from the houses · ') + regionLabel(t) + ' ' + (i + 1) + ' / 4', A[0], '<span style="display:block;padding:16px 16px 18px;background:#e9dfc6;color:#33271c;font:500 17px/1.75 Kaiti SC,STKaiti,Songti SC,serif;box-shadow:0 4px 14px rgba(0,0,0,.55);transform:rotate(-.8deg)">' + A[1][i] + '</span>'); try { addXp(Math.round(xpNeed(S.level) * .02)); } catch (e) { }
+  if (i === 3) { N.p[t] = 1; setTimeout(() => { banner(T2('纸条背面画着一张地图', 'There is a map on the back'), T2('大地图上多了一个红叉', 'A red X is on your big map now'), 2.4); }, 600); } else feed(T2('纸条收好了（任务书 → 档案 可以重看）', 'Note kept (Task Book → Log to read again)'), '#d8b878'); try { saveGame(); } catch (e) { } }
+bokArc = (o => function (box) { const r = o.apply(this, arguments); try { const N = S.hn && S.hn.n || {}; const T = Object.keys(N).filter(t => N[t] > 0).sort((a, b) => a - b); if (!T.length) return r;
+    const d = document.createElement('details'); d.className = 'stcard sarc done'; d.innerHTML = '<summary class="sth"><b>' + T2('屋子里的纸条', 'Notes from the houses') + '</b><span>' + T.reduce((a, t) => a + Math.min(4, N[t]), 0) + ' / 40</span></summary>' + T.map(t => { const A = SR_NOTE[t - 1]; return '<div class="sarl"><b>' + regionLabel(+t) + ' · ' + A[0] + '</b><span>' + N[t] + ' / 4</span></div>' + A[1].slice(0, N[t]).map(x => '<div class="sarl"><span>' + x + '</span></div>').join(''); }).join(''); box.appendChild(d); } catch (e) { } return r; })(bokArc);
+shopSave = (o => function () { const r = o.apply(this, arguments); try { if (S.hn) r.hn = S.hn; } catch (e) { } return r; })(shopSave);
+shopLoad = (o => function (d) { o.apply(this, arguments); S.hn = { n: {}, p: {}, d: {} }; try { const a = d && d.sh && d.sh.hn; if (a) for (const k of ['n', 'p', 'd']) for (const t in a[k] || {}) if (+t >= 1 && +t <= 10) S.hn[k][+t] = clamp(a[k][t] | 0, 0, 4); } catch (e) { } })(shopLoad);
+try { document.head.appendChild(Object.assign(document.createElement('style'), { textContent:
+  '#srSafe{position:fixed;inset:0;z-index:62;display:flex;align-items:center;justify-content:center;background:rgba(4,5,6,.72);padding:12px;box-sizing:border-box}#srSafe .sfb{position:relative;width:min(100%,340px);max-height:94vh;overflow:auto;box-sizing:border-box;padding:16px;background:#1a1d21;border-radius:16px;color:#dfe3e6;font-size:14px;line-height:1.55}' +
+  '#srSafe .sfh{display:block;font-size:17px;color:#fff;margin-bottom:8px}#srSafe .sfx{position:absolute;right:8px;top:8px;width:40px;height:40px;background:#272b31;border:0;border-radius:12px;color:#fff;font-size:16px}#srSafe .sfd{display:flex;justify-content:center;gap:8px;margin:8px 0}#srSafe .sfd i{width:42px;height:50px;display:flex;align-items:center;justify-content:center;font:700 26px ui-monospace,monospace;background:#06120d;border-radius:9px;color:#7dffb0}#srSafe .no i{color:#ff6a5a;background:#2a0c0a}#srSafe .ok i{background:#0c3a24}' +
+  '#srSafe .sfk{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}#srSafe .sfk button{height:46px;font-size:19px;font-weight:700;background:#272b31;border:0;border-radius:12px;color:#eef1f3;touch-action:manipulation}#srSafe .sfk button:active{background:#3a4147}#srSafe .sfk button[data-n=OK]{background:#e0661e;color:#fff}#srSafe p{margin:6px 0}#srSafe .sfhint b{display:block;color:#ffd9a0}#srSafe .sft{color:#8f989e;font-size:12.5px}#srSafe .sfc b{color:#ffd9a0;margin-right:4px}' +
+  '@media (orientation:landscape) and (max-height:520px){#srSafe .sfb{width:min(100%,640px)}#srSafe .sfl{float:left;width:260px;margin-right:18px}#srSafe .sfk button{height:40px}#srSafe .sfd i{height:42px}}' })); } catch (e) { }
 /* ============ 「接下来做什么」 (owner 22 Dec, 前 30 分钟 / 等级不够的时候没人告诉玩家该做什么) ============
    Between two chapters (level or 区域进度 missing) the tracker used to say only "打丧尸、开箱子升级". Now it names ONE concrete thing from the
    land's progress sheet (z_zone.js), with the gold marker, arrow and map on it, and what it pays. A commission or 老陈's tip still comes first. */
@@ -56010,7 +56356,7 @@ function t2Title() {
 function t2Go() { try { audioInit(); } catch (e) { } const first = typeof fbMode === 'function' && !fbMode();
   if (first) { $('goStart').click(); return; } if (!Acct.ready) return; const c = t2Last(); if (!c) { $('goStart').click(); return; }
   coverGo(() => { try { startChar(c); } catch (e) { console.warn('start', e); coverBack(); $('goStart').click(); } }); }
-const T2_NEWS = [['12月23日', ['所有页面重新设计：标题和关闭键一直在上面，从屏幕左边往右滑就能返回', '设置重做：画面、声音、操作、通用四页，每一项都写明有什么用','每把枪有自己的子弹：捡到的弹药会变成你带着的枪用的那种，一份大约一个弹匣，哪把枪都公平', '主界面重做：灰港的灯会，每个回来的人点一盏灯，从码头亮到灯塔；点屏幕任何地方就能进入游戏', '新外观「银霭紫苑」在 商城 → 外观 直售']],
+const T2_NEWS = [['12月23日', ['搜屋子重做：先看门口的线索，再决定轻轻翻还是砸开；声音太大会引来丧尸。有的屋子藏着保险箱、地板暗格和一张张纸条', '所有页面重新设计：标题和关闭键一直在上面，从屏幕左边往右滑就能返回', '设置重做：画面、声音、操作、通用四页，每一项都写明有什么用','每把枪有自己的子弹：捡到的弹药会变成你带着的枪用的那种，一份大约一个弹匣，哪把枪都公平', '主界面重做：灰港的灯会，每个回来的人点一盏灯，从码头亮到灯塔；点屏幕任何地方就能进入游戏', '新外观「银霭紫苑」在 商城 → 外观 直售']],
   ['12月22日', ['任务书和任务界面全部重做：每个区有自己的风景图，奖励用图标显示，区域挑战可以一键领取', '建造：木地基、二楼楼板、半墙高楼板合成一块「地板」，点空地铺地面，点地板往上盖', '建造菜单：同一样东西只占一格，材质、高度、宽度、款式用小按钮选', '海岛可以堆 20 米高的山，陡坡变成岩壁；从山顶画一条河到湖，会自己变成瀑布流进湖里','山坡上的房子：台阶只留一段，其余变成石墙','云存档：角色会自动备份到云端，换手机可以取回（设置 → 账号 → 存档备份）', '第一人称重做：每把武器有自己的拿法和挥法', '小说多了 9 章，写的是潜入、机关和逃跑的任务', '新任务玩法：潜入、机关、逃跑，主线和村庄悬赏都有', '等级不够时，任务栏会直接告诉你接下来去哪里、给多少经验', '区域进度给的经验变多；后期首领更耐打、打人更痛', '联机暂时关闭，竞技场先和人机打', '可以选男 / 女、发型、眼睛、嘴巴、胡子和脸上的图案；老角色在「角色 → 改外观」免费改一次', '首领全部重新建模，每个首领有自己的两个招式', '普通丧尸会拖着腿走、扑人', '城镇房屋、村庄加了很多细节', '海岛可以盖地下室', '小说每个地区加一章支线故事']],
   ['12月21日', ['界面换成末日军工风', '地图打开更快，走得快时不卡', '风景奇观的模型更省']]];
 function t2News() { const o = document.createElement('div'); o.id = 't2news'; o.setAttribute('data-modal', '1');
@@ -56249,7 +56595,7 @@ function bokQuest() { questEnsure(); weekEnsure(); const box = $('questList'), o
     box.appendChild(bokEl('tkah', bokRing(got / AL.length, Math.round(got / AL.length * 100) + '%') + '<div><b>' + T2('成就 ' + got + ' / ' + AL.length, 'Feats ' + got + ' / ' + AL.length) + '</b><small>' + T2('称号 ' + own + ' / ' + TL.length + ' · 在「角色」页面更换', 'Titles ' + own + ' / ' + TL.length) + '</small></div><span class="tktl" style="--rc:' + (tw ? TITLE_R[tw.r].c : '#777') + '">' + (tw ? tw.n : T2('没有称号', 'No title')) + '</span>'));
     AL.sort((a, b) => (S.ach[a.id] ? 1 : 0) - (S.ach[b.id] ? 1 : 0) || (achDone(b) ? 1 : 0) - (achDone(a) ? 1 : 0) || Math.min(1, b.v() / b.g) - Math.min(1, a.v() / a.g)).forEach(a => { const c = a.title ? TITLE_R[a.tr || 1].c : '#9aa1a8';
       box.appendChild(bokRow({ ic: 'ach', col: c, t: a.n, now: a.v(), goal: a.g, rw: a.rw, st: S.ach[a.id] ? 'done' : achDone(a) ? 'ready' : 'act', fn: () => achClaim(a.id), sub: a.d + (a.title ? '<span class="tktt" style="--rc:' + c + '">' + T2('称号 ', 'Title ') + a.title + '<i>' + stTxt(a.ts || {}) + '</i></span>' : '') })); }); }
-  box.appendChild(bokNote('地面上每隔几分钟会随机出现「空投补给」或「精英丧尸」；每栋房子都能走进去搜刮柜子（金色方块），45 分钟后补货。连杀越高，经验和余烬币加成越多。')); }
+  box.appendChild(bokNote('地面上每隔几分钟会随机出现「空投补给」或「精英丧尸」；每栋房子都能走进去搜（金色方块是还没搜过的柜子），45 分钟后补货。进门前先看门口：血脚印 = 里面有怪，窗户亮着 = 有人住过，门被钉死 = 没人搜过。连杀越高，经验和余烬币加成越多。')); }
 
 /* ================= the tracker under the avatar ================= */
 stTrk = (o => function () { o(); try { const e = $('storyTrk'); if (!e || !e.querySelector) return; const b = e.querySelector(':scope > b'), m = e.querySelector(':scope > .stmain'), st = !stDone() && !stLocked() && stStep();
@@ -57507,7 +57853,7 @@ let lockTarget = null;
 function findTarget() {
   let best = null, bs = 1e9;
   for (const z of zombies) {
-    if (z.dead) continue;
+    if (z.dead || z.slp) continue;
     const dx = z.pos.x - player.pos.x, dz = z.pos.z - player.pos.z, d = Math.hypot(dx, dz);
     if (d > rangeNow()) continue;
     let score = d - (z.boss ? 4 : 0) + (z.animal && !z.hostile && !(z.angry > 0) ? 6 : 0);
@@ -57847,7 +58193,7 @@ function drawMap(ctx, W, range, big, k) {
     // crates by tier
     if (vr <= 1000) for (const cr of crates.values()) if (!cr.open) { const s2 = (4 + cr.t.id * 1.2) * k, x = tx(cr.x), y = tz(cr.z); c.fillStyle = 'rgba(20,16,14,.85)'; rrect(c, x - s2 / 2 - k, y - s2 / 2 - k, s2 + 2 * k, s2 + 2 * k, 1.8 * k); c.fill(); c.fillStyle = cr.t.css; rrect(c, x - s2 / 2, y - s2 / 2, s2, s2, k); c.fill(); c.fillStyle = 'rgba(20,16,14,.55)'; c.fillRect(x - s2 / 2, y - s2 * .1, s2, s2 * .16); c.fillStyle = '#fff'; c.fillRect(x - s2 * .09, y - s2 * .14, s2 * .18, s2 * .26); }
     // enemies
-    for (const z of zombies) { if (z.dead || z.boss) continue; const r = (z.type === 'brute' ? 2.6 : 1.8) * k; c.fillStyle = 'rgba(0,0,0,.55)'; c.beginPath(); c.arc(tx(z.pos.x), tz(z.pos.z), r + .9 * k, 0, 7); c.fill(); c.fillStyle = z.animal ? (z.hostile || z.angry > 0 ? '#ffa040' : '#e8dcc8') : '#ff4040'; c.beginPath(); c.arc(tx(z.pos.x), tz(z.pos.z), r, 0, 7); c.fill(); }
+    for (const z of zombies) { if (z.dead || z.boss || z.slp) continue; const r = (z.type === 'brute' ? 2.6 : 1.8) * k; c.fillStyle = 'rgba(0,0,0,.55)'; c.beginPath(); c.arc(tx(z.pos.x), tz(z.pos.z), r + .9 * k, 0, 7); c.fill(); c.fillStyle = z.animal ? (z.hostile || z.angry > 0 ? '#ffa040' : '#e8dcc8') : '#ff4040'; c.beginPath(); c.arc(tx(z.pos.x), tz(z.pos.z), r, 0, 7); c.fill(); }
     if (boss && !boss.dead) { const pr = 1 + Math.sin(S.t * 6) * .15; mapPin(c, tx(boss.pos.x), tz(boss.pos.z), 7 * k * pr, '#ff2a1a', 'B', k); edgeMark(boss, '#ff2a1a'); }
     // region labels
     if (big) { c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -58259,4 +58605,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798038505').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798040175').catch(()=>{});</script></body></html>
