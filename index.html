@@ -1122,7 +1122,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798120200";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798124426";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -1377,6 +1377,26 @@ try { if (window.WebGLRenderingContext && document.createElement('canvas').getCo
   window.addEventListener('pageshow', () => setTimeout(back, 2500));
   setInterval(() => { if (CTX1.lost && Date.now() - CTX1.lost > 2500 || dead()) { if (dead()) { if (!CTX1.lost) CTX1.lost = Date.now(); else back(); } else CTX1.lost = 0; } }, 3000);
 } } catch (e) { console.warn('ctx1', e); }
+/* ============ 灯的数量永远一样 (owner 24 Dec 21:51: 跑图卡死) ============
+   three.js builds EVERY lit shader anew whenever the number of point lights in the picture changes: walking up to the glacier or the mushroom
+   wood (one or two more lamps) froze a phone for a moment, dozens of shaders at once. Now lamps placed in the world (new THREE.PointLight, added to
+   `scene` anywhere) are only NOTES: `LPT.pool` = a fixed number of real lights (2 on the mainland, 4 on the island and in dungeons; it only changes behind
+   the travel screen) which take over the strongest lamps near you and fade from one to the next. Icon and draw scenes keep their own lamps. */
+const LPT = { src: [], pool: [], n: -1, on: false, x: 1e9, z: 1e9, t: 0 };
+try { if (typeof THREE.PointLight === 'function' && typeof renderer.render === 'function' && THREE.PointLight.prototype && THREE.PointLight.prototype.isPointLight) { const PL = THREE.PointLight, WR = typeof WeakRef === 'function';
+  THREE.PointLight = function (c, i, d, k) { const L = new PL(c, i, d, k); LPT.src.push(WR ? new WeakRef(L) : { deref: () => L }); return L; }; THREE.PointLight.prototype = PL.prototype; PL.prototype.constructor = THREE.PointLight; LPT.PL = PL; LPT.on = true; } } catch (e) { }
+function lptRoot(o) { let v = true; while (o.parent) { if (!o.visible) v = false; o = o.parent; } return o === scene ? (v ? 1 : 2) : o.isScene ? 3 : 0; }
+function lptWant() { return S.isl ? (gq === 'low' ? 2 : 4) : S.dun ? 4 : 2; }
+function lptTick() {
+  const n = lptWant(); if (n !== LPT.n) { LPT.n = n; while (LPT.pool.length < 4) { const L = new LPT.PL(0xffffff, 0, 10, 1); LPT.pool.push({ L, s: null, k: 0 }); scene.add(L); } LPT.pool.forEach((p, i) => { p.L.visible = i < n; if (i >= n) { p.s = null; p.k = 0; p.L.intensity = 0; } }); }
+  const now = mtNow(), dt = Math.min(.1, (now - LPT.t) / 1000 || 0); LPT.t = now; const px = player.pos.x, pz = player.pos.z, jump = Math.hypot(px - LPT.x, pz - LPT.z) > 30; LPT.x = px; LPT.z = pz; const C = [];
+  for (let i = LPT.src.length - 1; i >= 0; i--) { const L = LPT.src[i].deref(); if (!L) { LPT.src.splice(i, 1); continue; } const r = lptRoot(L); if (r === 0) continue; if (r === 3) { if (L.isLight === false) L.isLight = true; continue; } if (L.isLight !== false) L.isLight = false; if (r === 2 || !(L.intensity > .01)) continue;
+    const e = L.matrixWorld.elements, d = Math.hypot(e[12] - px, e[14] - pz), R = L.distance || 40; if (d > R + 26) continue; C.push([L.intensity * R / (R + d) * (LPT.pool.some(p => p.s === L) ? 1.25 : 1) * (L === torch ? 9 : 1), L]); }
+  C.sort((a, b) => b[0] - a[0]); const W = C.slice(0, n).map(c => c[1]), P = LPT.pool;
+  for (let i = 0; i < n; i++) { const p = P[i]; if (p.s && !W.includes(p.s)) { p.k = jump ? 0 : p.k - dt * 5; if (p.k <= 0) { p.s = null; p.k = 0; } } else if (p.s) p.k = Math.min(1, jump ? 1 : p.k + dt * 5); }
+  for (const s of W) if (!P.some(p => p.s === s)) { const p = P.find((q, i) => i < n && !q.s); if (p) { p.s = s; p.k = jump || s === torch ? 1 : .05; } }
+  for (let i = 0; i < n; i++) { const p = P[i], s = p.s, L = p.L; if (!s) { L.intensity = 0; continue; } const e = s.matrixWorld.elements; L.position.set(e[12], e[13], e[14]); L.color.copy(s.color); L.distance = s.distance; L.decay = s.decay; L.intensity = s.intensity * p.k; } }
+if (LPT.on) renderer.render = (o => function (sc, cam) { if (sc === scene) { if (cam === camera) try { lptTick(); } catch (e) { if (!LPT.er) { LPT.er = 1; console.warn('lights', e); } } } else for (const w of LPT.src) { const L = w.deref(); if (L && L.isLight === false) { let q = L; while (q.parent) q = q.parent; if (q === sc) L.isLight = true; } } return o.apply(this, arguments); })(renderer.render);
 /* ============ 不卡 (owner 23 Dec 09:04: 开高清去看到底什么让游戏那样卡, 优化一下包括打开界面) ============
    Measured at 高 (profiler + switching parts off one by one):
    ① the picture itself is the biggest cost: every pixel that receives shadow read the shadow map 16 times → 9 reads, still soft (tent filter);
@@ -2738,7 +2758,7 @@ function genChunk(cx, cz) { CHK_PRE.forEach(f => f(cx, cz)); const on = GCK.on; 
 function* genChunkG(cx, cz) {
   const R = mulberry32(hash2(cx, cz)), rr = (a, b) => a + R() * (b - a), rp = arr => arr[Math.floor(R() * arr.length)];
   const x0 = cx * CH, z0 = cz * CH;
-  const L = new Batch(), W = new Batch(), B = biomeAt(x0 + CH / 2, z0 + CH / 2);
+  const L = new Batch(), W = new Batch(), B = biomeAt(x0 + CH / 2, z0 + CH / 2); if (typeof instOn === 'function' && instOn()) L.in = [];   /* repeated models: z_inst.js */
   // biome floor: a coloured slab per chunk plus a few patches, so region borders read on the ground
   groundGrid(L, x0, z0); if (gcOver()) yield;
   for (let i = 0; i < 7; i++) { const px = x0 + rr(4, CH - 4), pz = z0 + rr(4, CH - 4); if (waterAt(px, pz) > -1.2) continue; rr(4, 12); rr(4, 12); rr(-12, 12); rr(-12, 12); rr(0, 3); }   /* the flat colour patches are gone (23 Dec: the ground has real texture, z_ground.js); the same random calls keep the world as it was */
@@ -2800,7 +2820,7 @@ function* genChunkG(cx, cz) {
     const Bp = biomeAt(x + rr(-16, 16), z + rr(-16, 16));        // near a border the two regions' props mix
     const a0 = L.p.length, w0 = W.p.length, r = _g1 && Bp === B ? g1Prop(L, W, x, z, rr, R) : propAt(L, W, Bp.tree, x, z, rr, R);
     if (r) { const tid = 'tr' + Math.round(x * 10) + '_' + Math.round(z * 10);
-      if ((S.pk && S.pk[tid] > Date.now()) || (typeof treeUnderBuild === 'function' && treeUnderBuild({ x, z, r: r.r }))) { L.p.length = L.n.length = L.c.length = a0; W.p.length = W.n.length = W.c.length = w0; }   // chopped down recently: still gone
+      if ((S.pk && S.pk[tid] > Date.now()) || (typeof treeUnderBuild === 'function' && treeUnderBuild({ x, z, r: r.r }))) { instCut(L, a0, x, z); L.p.length = L.n.length = L.c.length = a0; W.p.length = W.n.length = W.c.length = w0; }   // chopped down recently: still gone
       else if (r.g === 'wood') { const o = addCircle(x, z, r.r, { g: r.g }); o.tv = { ch, a: a0, b: L.p.length, wa: w0, wb: W.p.length, id: tid }; ch.obs.push(o); }
       else ch.obs.push(addCircle(x, z, r.r, { g: r.g })); }
   }
@@ -2818,7 +2838,7 @@ function* genChunkG(cx, cz) {
       /* 冰石 (owner 13 Dec): in the snow land about half of the piles are ice-bearing rocks — blue crystals grow out of them, the pick gets 冰块 / 冰晶 */
       const isIce = B.snow && (hash2(Math.round(x * 3), Math.round(z * 3)) % 100) < 55;
       if (isIce && prOk()) L.geo(p3T('ice', Math.abs(Math.round(x)) % 2), x, 0, z, x * 3, .66, .74, .66);
-      if (S.pk && S.pk[sid] > Date.now()) { L.p.length = L.n.length = L.c.length = a0; continue; }   /* mined out recently: still gone */
+      if (S.pk && S.pk[sid] > Date.now()) { instCut(L, a0, x, z); L.p.length = L.n.length = L.c.length = a0; continue; }   /* mined out recently: still gone */
       { const o = addCircle(x, z, 1.1, { g: isIce ? 'ice' : 'stone' }); o.tv = { ch, a: a0, b: L.p.length, wa: w0, wb: W.p.length, id: sid }; ch.obs.push(o); } } }
   if (gcOver()) yield;
   // pools (swamp water, lava)
@@ -2841,7 +2861,7 @@ function* genChunkG(cx, cz) {
       for (const sd of [-1, 1]) L.box(x + sd * 1.6 * Math.cos(rot), .4, z - sd * 1.6 * Math.sin(rot), .5, .3, 2, 0x222222, 0, rot, 0);
       if (B.snow) L.box(x, 1.98, z, 2.2, .1, 1.8, 0xeef4f8, 0, rot, 0); }
       const sw = Math.abs(Math.cos(rot)) > .5;
-      if (S.pk && S.pk[cid] > Date.now()) { L.p.length = L.n.length = L.c.length = ca0; continue; }   /* broken up recently: still gone */
+      if (S.pk && S.pk[cid] > Date.now()) { instCut(L, ca0, x, z); L.p.length = L.n.length = L.c.length = ca0; continue; }   /* broken up recently: still gone */
       { const o = addBox(x, z, sw ? 2.1 : 1.05, sw ? 1.05 : 2.1, { g: 'metal' }); o.tv = { ch, a: ca0, b: L.p.length, wa: cw0, wb: W.p.length, id: cid, car: body }; ch.obs.push(o); }
     } }
   if (gcOver()) yield;
@@ -2864,11 +2884,12 @@ function* genChunkG(cx, cz) {
   }
   if (gcOver()) yield;
   const ml = L.mesh(chunkMatL); if (gcOver()) yield; const mw = W.mesh(chunkMatW);
-  if (ml) { scene.add(ml); ch.meshes.push(ml); } ch.ml = ml;
+  if (ml) { scene.add(ml); ch.meshes.push(ml); } ch.ml = ml; if (L.in) instReg(ch, L);
   if (mw) { scene.add(mw); ch.meshes.push(mw); } ch.mw = mw;
   chunks.set(ckey(cx, cz), ch);
 }
 function unloadChunk(ch) {
+  if (ch.ins) instDrop(ch);
   unloadVillagers(ch);
   for (const o of ch.obs) removeObstacle(o);
   if (ch.houses) for (const h of ch.houses) { const i = HOUSES.indexOf(h); if (i >= 0) HOUSES.splice(i, 1); if (h === curHouse) { curHouse = null; $('houseTxt').classList.remove('on'); } if (typeof _hidden !== 'undefined') _hidden.delete(h); }
@@ -3940,7 +3961,7 @@ function prTpl(key, mk) {
   const o = mk(), parts = []; o.updateMatrixWorld(true);
   o.traverse(m => { if (!m.isMesh || !m.geometry || !m.geometry.attributes.color) return; const g = m.geometry.clone(), e = m.matrixWorld.elements; if (e[0] !== 1 || e[5] !== 1 || e[10] !== 1 || e[12] || e[13] || e[14]) g.applyMatrix4(m.matrixWorld); parts.push(g); });   /* no needless applyMatrix4: it would shorten the leaf normals (z_tree3.js t3Leaf) */
   const g = parts.length > 1 ? prMerge(parts) : parts[0]; let y1 = 0; const P = g.attributes.position.array; for (let i = 1; i < P.length; i += 3) if (P[i] > y1) y1 = P[i];
-  T = PRT[key] = { p: P, n: g.attributes.normal.array, c: g.attributes.color.array, h: y1 }; return T;
+  T = PRT[key] = { p: P, n: g.attributes.normal.array, c: g.attributes.color.array, h: y1, inst: P.length / 9 >= 250 }; return T;
 }
 /* copy a template into a Batch: position, turn ry (same turn as Batch.box), scale sx/sy/sz, colour tint k */
 Batch.prototype.geo = function (T, x, y, z, ry, sx, sy, sz, k) {
@@ -21048,7 +21069,7 @@ const B5PIC = { url: {}, q: [], busy: false };
 function b5Pic(k) {
   const id = 'bt:' + k; if (TH.url[id] != null) return TH.url[id]; if (!thumbInit()) return (TH.url[id] = '');
   let g = null; try { g = buildMesh(k); } catch (e) { return (TH.url[id] = ''); }
-  try { if (g.userData.lit) { _lamps = Math.max(0, _lamps - 1); g.userData.lit = 0; } g.traverse(o => { if (o.isLight) o.intensity = 0; if (o.isSprite) o.visible = false; });
+  try { if (g.userData.lit) { _lamps = Math.max(0, _lamps - 1); g.userData.lit = 0; } g.traverse(o => { if (o.isPointLight) o.intensity = 0; if (o.isSprite) o.visible = false; });
     const hold = new THREE.Group(); hold.add(g); hold.rotation.set(.5, -.62, 0); TH.sc.add(hold); hold.updateMatrixWorld(true);
     const bb = new THREE.Box3().setFromObject(hold), ctr = new THREE.Vector3(), sz = new THREE.Vector3(); bb.getCenter(ctr); bb.getSize(sz); hold.position.sub(ctr);
     const W = 120; TH.R.setSize(W, W, false); TH.cam.aspect = 1; const tf = Math.tan(TH.cam.fov * Math.PI / 360), rad = Math.max(sz.x, sz.y) * .5 * 1.08;
@@ -22356,6 +22377,39 @@ if (vLh.w > .5 && uTq.w > .5) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), 
 try { treeWind(chunkMatL); treeWind(PR_MAT()); } catch (e) { console.warn('tree wind', e); }
 petsTick = (o => function () { const r = o.apply(this, arguments); TWND.u.uTw.value = gq === 'low' ? 0 : 1; TWND.u.uTk.value.copy(camera.position); const p = pm.g.position;   /* (three only hands the camera's place to Phong / shader materials) */
   TWND.u.uTq.value.set(p.x, p.y + 1.1, p.z, (typeof GV !== 'undefined' && GV.on) || S.boat || fpOn() ? 0 : 1); return r; })(petsTick);
+/* ============ 一种模型只存一份 (owner 24 Dec 21:51: 跑图卡死我了) ============
+   Measured: 95-99% of every piece of land were copies of the same trees, rocks and wrecks. Each copy had its 1000-2700 triangles written out again
+   (land 8: 1.16 million triangles, 141 MB around you), built in JS and sent to the graphics chip again and again while you travel: phones choked on it.
+   Now a chunk only writes down [model, place, turn, size, tint]; `INS` keeps ONE InstancedMesh per model (prTpl templates of ≥ 250 triangles, `T.inst`) and
+   puts in just the ones the picture (VIEW) can show, refilled every few metres. Works for every Batch with `.in = []` (genChunkG's L, the land forms,
+   trees on mountains): Batch.geo() then writes a record instead of corners. instReg(ch, batch) after the chunk is built, records die with the chunk.
+   Felling / mining: instTake(ch, o) finds the records standing at that obstacle, removes them and gives back their corners.
+   Taking back what was just placed ("chopped recently"): instCut(L, a0, x, z) beside L.p.length = a0. */
+const INS = { B: new Set(), d: false, cx: 1e9, cz: 1e9, ar: 0, mat: null, key: '', n: 0 };
+const instOn = () => typeof THREE.InstancedMesh === 'function' && ZK_OK;
+Batch.prototype.geo = (o => function (T, x, y, z, ry, sx, sy, sz, k) { if (!this.in || !T.inst) return o.apply(this, arguments); this.in.push([T, x, y, z, ry || 0, sx, sy, sz, k || null, this.p.length, false]); })(Batch.prototype.geo);
+function instCut(L, a0, x, z) { if (!L.in) return; for (let i = L.in.length - 1; i >= 0; i--) { const r = L.in[i]; if (r[9] < a0 || Math.hypot(r[1] - x, r[3] - z) > 3.2) break; L.in.pop(); } }
+function instMat() { if (INS.mat) return INS.mat; const m = INS.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }); m.userData.keep = 1;
+  m.onBeforeCompile = (sh, r) => { if (chunkMatL.onBeforeCompile) chunkMatL.onBeforeCompile.call(m, sh, r); sh.vertexShader = '#ifdef USE_INSTANCING\n#define IWM (modelMatrix * instanceMatrix)\n#else\n#define IWM modelMatrix\n#endif\n' + sh.vertexShader.replace(/\(vec4\(ld, 0\.\) \* modelMatrix\)/g, '(vec4(ld, 0.) * IWM)').replace(/modelMatrix\[1\]/g, '(IWM)[1]').replace(/modelMatrix \* vec4\(/g, 'IWM * vec4('); };
+  m.customProgramCacheKey = () => 'ins' + chunkMatL.customProgramCacheKey(); return m; }
+/* corners shared where they are the same: half the work for the chip */
+function instGeo(T) { if (T.ig) return T.ig; const n = T.p.length / 3, M = new Map(), id = new Uint32Array(n), P = [], N = [], C = []; let q = 0; for (let i = 0; i < n; i++) { const j = i * 3, k = Math.round(T.p[j] * 500) + ',' + Math.round(T.p[j + 1] * 500) + ',' + Math.round(T.p[j + 2] * 500) + ',' + Math.round(T.n[j] * 40) + ',' + Math.round(T.n[j + 1] * 40) + ',' + Math.round(T.n[j + 2] * 40) + ',' + Math.round(T.c[j] * 60) + ',' + Math.round(T.c[j + 1] * 60) + ',' + Math.round(T.c[j + 2] * 60); let v = M.get(k); if (v === undefined) { M.set(k, v = q++); for (let e = 0; e < 3; e++) { P.push(T.p[j + e]); N.push(T.n[j + e]); C.push(T.c[j + e]); } } id[i] = v; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3)); g.setIndex(new THREE.BufferAttribute(q < 65536 ? new Uint16Array(id) : id, 1)); g.computeBoundingSphere(); g.userData.keep = 1; g.userData.keepShadow = 1; T.rr = g.boundingSphere ? g.boundingSphere.radius + g.boundingSphere.center.length() : 6; return T.ig = g; }
+function instReg(ch, L) { if (!L.in || !L.in.length) return; const A = ch.ins || (ch.ins = []); for (const r of L.in) { A.push(r); const T = r[0]; (T.recs || (T.recs = [])).push(r); INS.B.add(T); } L.in = null; INS.d = true; }
+function instDrop(ch) { if (!ch.ins) return; for (const r of ch.ins) { r[10] = true; r[0].pg = true; } ch.ins = null; INS.d = true; }
+function instFill() { INS.d = false; INS.cx = VIEW.cx; INS.cz = VIEW.cz; INS.ar = VIEW.area; let tot = 0;
+  for (const T of INS.B) { if (T.pg) { T.recs = T.recs.filter(r => !r[10]); T.pg = false; if (!T.recs.length) { INS.B.delete(T); if (T.im) T.im.visible = false; continue; } }
+    instGeo(T); let n = 0; const L = T.vis || (T.vis = []); L.length = 0; for (const r of T.recs) if (!VIEW.ok || VIEW.has(r[1], r[3], T.rr * Math.max(r[5], r[6], r[7]) + 5)) L.push(r); n = L.length; let m = T.im;
+    if (!n) { if (m) m.visible = false; continue; }
+    if (!m || m.userData.max < n) { if (m) { scene.remove(m); if (m.dispose) m.dispose(); } const cap = Math.max(8, Math.ceil(n * 1.6)); m = T.im = new THREE.InstancedMesh(T.ig, instMat(), cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.instanceColor.setUsage(THREE.DynamicDrawUsage); m.userData.max = cap; m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); }
+    const A = m.instanceMatrix.array, C = m.instanceColor.array; for (let i = 0; i < n; i++) { const r = L[i], c = Math.cos(r[4]), s = Math.sin(r[4]), o = i * 16, k = r[8]; A[o] = c * r[5]; A[o + 1] = 0; A[o + 2] = -s * r[5]; A[o + 3] = 0; A[o + 4] = 0; A[o + 5] = r[6]; A[o + 6] = 0; A[o + 7] = 0; A[o + 8] = s * r[7]; A[o + 9] = 0; A[o + 10] = c * r[7]; A[o + 11] = 0; A[o + 12] = r[1]; A[o + 13] = r[2]; A[o + 14] = r[3]; A[o + 15] = 1; C[i * 3] = k ? k[0] : 1; C[i * 3 + 1] = k ? k[1] : 1; C[i * 3 + 2] = k ? k[2] : 1; }
+    m.instanceMatrix.updateRange.count = n * 16; m.instanceColor.updateRange.count = n * 3; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; m.count = n; m.visible = true; tot += n; } INS.n = tot; }
+/* right before the picture: refill when something came or went, or the picture moved on */
+function instPaint() { const off = S.isl || S.dun; if (off !== INS.off) { INS.off = off; for (const T of INS.B) if (T.im) T.im.visible = false; INS.d = true; } if (off) return; if (INS.mat) { const k = chunkMatL.customProgramCacheKey(); if (k !== INS.key) { INS.key = k; INS.mat.needsUpdate = true; } }
+  if (INS.d || Math.hypot(VIEW.cx - INS.cx, VIEW.cz - INS.cz) > 2.5 || Math.abs(VIEW.area - INS.ar) > INS.ar * .04) instFill(); }
+renderer.render = (o => function (sc, cam) { if (sc === scene && cam && cam.isPerspectiveCamera && !(this.getRenderTarget && this.getRenderTarget())) try { instPaint(); } catch (e) { if (!INS.er) { INS.er = 1; console.warn('instances', e); } } return o.apply(this, arguments); })(renderer.render);
+/* what stands at a tree / rock / wreck that comes down: its corners relative to the obstacle, as a mesh */
+function instTake(ch, o) { if (!ch.ins) return null; const R = Math.max(.35, o.g === 'metal' ? 1.2 : o.g === 'wood' ? .35 : 1.7), B = new Batch(); for (const r of ch.ins) if (!r[10] && Math.hypot(r[1] - o.x, r[3] - o.z) <= R) { r[10] = true; r[0].pg = true; B.geo(r[0], r[1] - o.x, r[2], r[3] - o.z, r[4], r[5], r[6], r[7], r[8]); } if (!B.p.length) return null; ch.ins = ch.ins.filter(r => !r[10]); INS.d = true; const mt = chunkMatL.clone(); mt.transparent = true; return B.mesh(mt); }
 /* ============ 只画镜头里的海岛地面 (owner 23 Dec: 低画质就是不卡) ============
    The island's ground is one mesh of 115 000 triangles and was drawn whole in every frame. Its faces are now sorted into 15 m tiles and only
    the tiles the picture touches go into the index (`terCull`, before each draw of the scene, inside the wrappers that move the camera).
@@ -23388,7 +23442,7 @@ function smMesh(type) {
 // put a piece (or the ghost) in polished stone
 function smApply(g, type) {
   if (!g) return; const m = smMesh(type);
-  if (m) { for (const c of g.children.slice()) { if (c.isLight) continue; g.remove(c); } while (m.children.length) g.add(m.children[0]); }
+  if (m) { for (const c of g.children.slice()) { if (c.isPointLight) continue; g.remove(c); } while (m.children.length) g.add(m.children[0]); }
   else g.traverse(o => { if (!o.isMesh || o.isSprite) return; const cur = o.material; if (!cur || Array.isArray(cur) || !cur.color || cur.isMeshBasicMaterial || cur.transparent) return;
     const c = cur.color, lum = .3 * c.r + .59 * c.g + .11 * c.b; o.material = lum < .28 ? SMM.b : SMM.a; });
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -29904,6 +29958,7 @@ function gtCut(o) { const T = o.tv, ch = T.ch, out = new THREE.Group();
       if (C) { col[k - a] = C.getX(v); col[k - a + 1] = C.getY(v); col[k - a + 2] = C.getZ(v); } P.setXYZ(v, o.x, -60, o.z); }
     P.needsUpdate = true; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); if (C) g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeBoundingSphere();
     const m = new THREE.Mesh(g, mesh.material.clone()); m.material.transparent = true; out.add(m); };
+  try { const q = instTake(ch, o); if (q) out.add(q); } catch (e) { }
   try { take(ch.ml, T.a, T.b); take(ch.mw, T.wa, T.wb); } catch (e) { }
   return out; }
 function gtBreak(o, kind) { const T = o.tv; if (!T) return; try { removeObstacle(o); const i = T.ch.obs.indexOf(o); if (i >= 0) T.ch.obs.splice(i, 1); } catch (e) { }
@@ -37366,7 +37421,7 @@ function drwModel(spec) { const g = new THREE.Group(), a = String(spec).split(':
     else if (t === 'wsk') { const w = buildWeapon(a[2], 4, v); g.add(w); tick = T => { try { wskAnimate(w, T); } catch (e) { } }; ry = Math.PI / 2 - .3; wide = 1; }
     else if (t === 'pup') { const [c, br] = String(v).split('|'), m = cuteDog(+c, br); g.add(m.g); ry = .6; }
     else if (t === 'gear' || t === 'gsl') { const sl = t === 'gsl' ? a[2] : 'body', si = Math.max(0, GSLOT.indexOf(sl)), h = drwFigure(), G = {}, s0 = S.skin; G[GSLOT[si]] = [si, +v, 60, a[3] != null ? +a[3] : 5, 7, 100, 0, 0]; S.skin = ''; try { outfitOn(h, G); } finally { S.skin = s0; } const keep = new Set(h._outfit); h.g.traverse(o => { if (o.isMesh && !keep.has(o)) o.visible = false; }); g.add(h.g); if (sl === 'pack') ry = Math.PI + .4; }
-    else if (t === 'bt') { const m = buildMesh(v); if (m.userData.lit) { _lamps = Math.max(0, _lamps - 1); m.userData.lit = 0; } m.traverse(o => { if (o.isLight) o.intensity = 0; }); g.add(m); ry = .6; }
+    else if (t === 'bt') { const m = buildMesh(v); if (m.userData.lit) { _lamps = Math.max(0, _lamps - 1); m.userData.lit = 0; } m.traverse(o => { if (o.isPointLight) o.intensity = 0; }); g.add(m); ry = .6; }
     else if (t === 'gem') { const m = new THREE.Mesh(new THREE.OctahedronGeometry(.6), new THREE.MeshPhongMaterial({ color: 0x5ac8f0, emissive: 0x1a4a60, flatShading: true, shininess: 90 })); m.scale.y = 1.35; g.add(m); }
     else if (t === 'item' && /^att_el/.test(v)) { const el = ATT_K.el.find(k => v.indexOf('att_el' + k.el) === 0), C = drwCore({ fire: 0xff6a28, tide: 0x3aa8ff, water: 0x3aa8ff, thun: 0xb48aff, pois: 0x7ad838 }[el && el.el] || 0x5ab8f0); g.add(C.g); tick = T => { C.q.position.y = .86 + Math.sin(T * 1.8) * .03; C.q.rotation.y = T * .9; }; ry = .3; }
     else if (t === 'item') { const m = ATTM[v] ? ATTM[v].clone() : buildItem(v); if (!m.children.length) return null; g.add(m); ry = .4; }
@@ -40448,7 +40503,8 @@ function mtreeClear(x, z) { /* away from streams, falls and tarns */
     const ca = Math.cos(T.a), sa = Math.sin(T.a), rx = x - M.x, rz = z - M.z, d = rx * ca + rz * sa; if (d > T.d0 - 6 && d < T.d1 + 12 && Math.abs(-rx * sa + rz * ca - wfPathOff(T, d)) < T.sw * .5 + 7) return false; }
   return true; }
 onChunkLoad.push((cx, cz) => { try { if (S.isl || !prOk()) return; const x0 = cx * CH, z0 = cz * CH, onM = mtnAny(x0 + CH / 2, z0 + CH / 2, CH); if (!onM && !hillNear(x0 + CH / 2, z0 + CH / 2, CH)) return;
-  const r = mulberry32(hash2(cx * 43 + 7, cz * 19 + 13)), B = new Batch(), obs = [], low = typeof gq !== 'undefined' && gq === 'low', N = low ? 40 : 80; let n = 0;
+  const r = mulberry32(hash2(cx * 43 + 7, cz * 19 + 13)), B = new Batch(), ich = chunks.get(ckey(cx, cz)), obs = [], low = typeof gq !== 'undefined' && gq === 'low', N = low ? 40 : 80; let n = 0;
+  if (ich && instOn()) B.in = [];
   for (let k = 0; k < N; k++) { const x = x0 + r() * CH, z = z0 + r() * CH, u = r(), sv = r(), vv = r(), ry = r() * 6.28; let kind = null, s = .8 + sv * .5;
     const M = mtnAny(x, z) ? mtnAt(x, z) : null, h = hillH(x, z); if (h < .8) continue;
     if (M) { const mh = mtnOne(M, x, z); if (mh < .8 || mh < h - .5) continue; const st = MTREE_ST[M.st] || MTREE_ST.grass, hk = mh / M.H, tl = st[1];
@@ -40463,7 +40519,7 @@ onChunkLoad.push((cx, cz) => { try { if (S.isl || !prOk()) return; const x0 = cx
     const tn = kind === 'oak' ? [.72 + sv * .12, .74 + vv * .1, .66] : kind === 'pine' ? [.85, .88, .85] : null;
     B.geo(prT(kind, Math.floor(vv * PRV) % PRV), x, h - .15, z, ry, s, s * (.95 + u * .2), s, tn);
     obs.push(addCircle(x, z, (BIGT_TR[kind] || .3) * s + .1, {})); n++; }
-  if (!n) { for (const o of obs) removeObstacle(o); return; } const m = B.mesh(chunkMatL); if (!m) return; m.castShadow = true; m.receiveShadow = true; scene.add(m); MTT.set(cx + ',' + cz, { m, obs }); } catch (e) { } });
+  if (!n) { for (const o of obs) removeObstacle(o); return; } if (B.in) instReg(ich, B); const m = B.mesh(chunkMatL) || new THREE.Group(); m.castShadow = true; m.receiveShadow = true; scene.add(m); MTT.set(cx + ',' + cz, { m, obs }); } catch (e) { } });
 onChunkUnload.push((cx, cz) => { const k = cx + ',' + cz, q = MTT.get(k); if (!q) return; scene.remove(q.m); try { q.m.geometry.dispose(); } catch (e) { } for (const o of q.obs) removeObstacle(o); MTT.delete(k); });
 /* ============ ONE aim mode (owner 5 Dec item 9, 2nd version: 统一全部一样，按着拖动一个模式；自动瞄准删除，除非近战；狙击开镜像百里守约二技能) ============
    GUNS (pistol / rifle / shotgun): NO auto-aim any more. Hold the fire button = fire; drag while holding = the shots go the way
@@ -41998,7 +42054,7 @@ function bigTrees(L, W, ch, cx, cz, x0, z0, free, mark) {
     mark(x, z, rad, rad); i++;
     const tid = 'bt' + Math.round(x * 10) + '_' + Math.round(z * 10), a0 = L.p.length, w0 = W.p.length, l = .9 + r() * .2, tn = K[4] || [1, 1, 1];
     L.geo(prT(K[0] === 'oak' ? 'oakB' : K[0], Math.floor(r() * PRV) % PRV), x, 0, z, r() * 6.28, s, s * rv(.95, 1.1), s, [tn[0] * l, tn[1] * l, tn[2] * l]);
-    if (!old && S.pk && S.pk[tid] > Date.now()) { L.p.length = L.n.length = L.c.length = a0; continue; }
+    if (!old && S.pk && S.pk[tid] > Date.now()) { instCut(L, a0, x, z); L.p.length = L.n.length = L.c.length = a0; continue; }
     if (old) ch.obs.push(addCircle(x, z, rad, {}));
     else { const o = addCircle(x, z, rad, { g: 'wood' }); o.tv = { ch, a: a0, b: L.p.length, wa: w0, wb: W.p.length, id: tid }; ch.obs.push(o); }
   }
@@ -49999,7 +50055,7 @@ function rainTrees(L, W, ch, cx, cz, x0, z0, free, mark) {
     L.geo(T, x, 0, z, r() * 6.28, s, s * rv(.95, 1.1), s, tn);
     if (bean === 'cocoa') for (let q = 0, m = 3 + Math.round(s * 2); q < m; q++) { const a = r() * 6.28, y = H * rv(.22, .5), d = rad * .75; L.box(x + Math.cos(a) * d, y, z + Math.sin(a) * d, .2, .34, .2, q % 3 ? 0xd8892a : 0xa8541e, 0, a, .15); }
     else if (bean === 'coffee') for (let q = 0, m = 8 + Math.round(s * 5); q < m; q++) { const a = r() * 6.28, y = H * rv(.5, .85), d = s * rv(.7, 1.8); L.box(x + Math.cos(a) * d, y, z + Math.sin(a) * d, .13, .13, .13, q % 4 ? 0xc02030 : 0xe04a3a); }
-    if (S.pk && S.pk[tid] > Date.now()) { L.p.length = L.n.length = L.c.length = a0; continue; }
+    if (S.pk && S.pk[tid] > Date.now()) { instCut(L, a0, x, z); L.p.length = L.n.length = L.c.length = a0; continue; }
     const o = addCircle(x, z, rad, { g: 'wood' }); o.tv = { ch, a: a0, b: L.p.length, wa: w0, wb: W.p.length, id: tid };
     if (bean) { o.bean = bean; o.bl = 3 + Math.round(s * 2); }
     ch.obs.push(o);
@@ -51650,12 +51706,13 @@ const LFORM = { 2: [['mossy', 3, .45, .8, 1.6, 2]], 5: [['ice', 2, .28, .8, 1.4,
 const LF_R = { mossy: 1.1, ice: .9, conc: 1.4, pipe: 1.3, barr: .5, hoodoo: 1, slab: 1.9, basalt: 1.35, vent: 1.5, lrock: .95, crysB: .8, mono: .7, crys: .5, char: 1.25, wreck: 1 };
 CHK_POST.push((cx, cz) => { const ch = chunks.get(ckey(cx, cz)); if (!ch || !prOk()) return; try { const x0 = cx * CH, z0 = cz * CH, t = tierAt(x0 + CH / 2, z0 + CH / 2), F = LFORM[t]; if (!F) return;
   const R = mulberry32(hash2(cx * 53 + 19, cz * 47 + 23)), L = new Batch(), W = new Batch(), rr = (a, b) => a + R() * (b - a), pat = grsNoise(x0, z0, 210, 6) * 1.6;
+  if (instOn()) L.in = [];
   for (const [k, nv, p, s0, s1, n] of F) { if (R() > p * pat) continue; const gx = x0 + rr(8, CH - 8), gz = z0 + rr(8, CH - 8); for (let i = 0, m = 1 + Math.floor(R() * n); i < m; i++) { const a = R() * 6.283, d = i ? 2.5 + R() * 4.5 : 0, x = gx + Math.cos(a) * d, z = gz + Math.sin(a) * d, s = rr(s0, s1) * (i ? .8 : 1), r = (k === 'arch' ? 4 : LF_R[k]) * s, v = Math.floor(R() * nv), ry = R() * 6.283;
       if (x < x0 + 1 || x > x0 + CH - 1 || z < z0 + 1 || z > z0 + CH - 1 || tierAt(x, z) !== t || waterAt(x, z) > -1 || vilKeep(x, z, r + 3) || nearSpecial(x, z, 0) || !b2Clear(x, z, r + .5) || overlapsAny(x, z, r, r, .5)) continue;
       const y = b2Gy(x, z); (k === 'crys' || k === 'crysB' ? W : L).geo(p3T(k, v), x, y, z, ry, s, s, s); if (k === 'crys' || k === 'crysB') L.geo(p3T('crysF', v % 2), x, y, z, ry, s * 1.3, s, s * 1.3);
       if (k === 'vent') { for (let q = 0; q < 8; q++) { const e = q / 8 * 6.283, f = (q + 1) / 8 * 6.283, h = y + 1.12 * s, u = .84 * s; W.p.push(x, h, z, x + Math.cos(f) * u, h, z + Math.sin(f) * u, x + Math.cos(e) * u, h, z + Math.sin(e) * u); for (let j = 0; j < 3; j++) W.n.push(0, 1, 0); W.c.push(1, .7, .2, 1, .3, .04, 1, .3, .04); } }
       if (k === 'arch') { const c = Math.cos(ry), sn = Math.sin(ry); for (const q of [-1, 1]) ch.obs.push(addCircle(x + c * 3 * s * q, z - sn * 3 * s * q, 1.1 * s, {})); } else if (k === 'barr') { const c = Math.cos(ry), sn = Math.sin(ry); for (const q of [-.9, 0, .9]) ch.obs.push(addCircle(x + c * q * s, z - sn * q * s, .45 * s, {})); } else ch.obs.push(addCircle(x, z, r * .92, {})); } }
-  for (const [B, M] of [[L, chunkMatL], [W, chunkMatW]]) { const m = B.mesh(M); if (m) { scene.add(m); ch.meshes.push(m); } } } catch (e) { console.warn('land forms', e); } });
+  for (const [B, M] of [[L, chunkMatL], [W, chunkMatW]]) { const m = B.mesh(M); if (m) { scene.add(m); ch.meshes.push(m); } } instReg(ch, L); } catch (e) { console.warn('land forms', e); } });
 /* ============ 海 3.0 (owner 23 Dec: the water sample goes into the game) ============
    One water mesh round the island (SURF.sea): 384 columns by angle, rows from the beach out to SURF_RO, on the ground's real heights,
    drawn with the shared water shader (core/k_sea.js) whose swells roll in, raise the level at the shore and run up the sand by
@@ -53686,7 +53743,7 @@ PRK.sheap = v => () => { const R = prRng(5601 + v * 7), g = new THREE.SphereGeom
 const l5Heap = (K, x, z, a, h, b, ry, y) => { const p = K.w([x, (y || 0) - .1, z]); K.L.geo(prT('sheap', Math.abs(Math.round(x * 3 + z)) % 3), p[0], p[1], p[2], K.ry + (ry || 0), a, h, b == null ? a : b); };
 /* animals that only stand or lie there: the soft toy models of the bestiary, made light */
 const _l5an = {}; function l5AniT(kind, col) { const id = kind + col; if (_l5an[id]) return _l5an[id]; const T = prTpl('l5a' + id, () => { const g = animalMesh(kind, col, 1).g, G = []; g.traverse(m => { if (m.isMesh) G.push(m); }); for (const m of G) { if (!m.visible || !m.geometry.attributes.color) { m.geometry = new THREE.BufferGeometry(); continue; } if (m.geometry.index) m.geometry = m.geometry.toNonIndexed(); } return g; }), g = gq === 'low' ? .13 : .065, M = new Map(), n = T.p.length / 3, id2 = []; for (let i = 0; i < n; i++) { const k = Math.round(T.p[i * 3] / g) + ',' + Math.round(T.p[i * 3 + 1] / g) + ',' + Math.round(T.p[i * 3 + 2] / g); let q = M.get(k); if (!q) M.set(k, q = { p: [0, 0, 0], n: [0, 0, 0], c: [0, 0, 0], k: 0 }); for (let j = 0; j < 3; j++) { q.p[j] += T.p[i * 3 + j]; q.n[j] += T.n[i * 3 + j]; q.c[j] += T.c[i * 3 + j]; } q.k++; id2.push(q); }
-  for (const q of M.values()) { const l = Math.hypot(...q.n) || 1; for (let j = 0; j < 3; j++) { q.p[j] /= q.k; q.c[j] /= q.k; q.n[j] /= l; } } const O = { p: [], n: [], c: [] }; for (let i = 0; i < n; i += 3) { const [a, b, c] = [id2[i], id2[i + 1], id2[i + 2]]; if (a === b || b === c || a === c) continue; for (const q of [a, b, c]) { O.p.push(...q.p); O.n.push(...q.n); O.c.push(...q.c); } } return _l5an[id] = O; }
+  for (const q of M.values()) { const l = Math.hypot(...q.n) || 1; for (let j = 0; j < 3; j++) { q.p[j] /= q.k; q.c[j] /= q.k; q.n[j] /= l; } } const O = { p: [], n: [], c: [], inst: true }; for (let i = 0; i < n; i += 3) { const [a, b, c] = [id2[i], id2[i + 1], id2[i + 2]]; if (a === b || b === c || a === c) continue; for (const q of [a, b, c]) { O.p.push(...q.p); O.n.push(...q.n); O.c.push(...q.c); } } return _l5an[id] = O; }
 function l5Ani(K, kind, col, x, z, ry, s, tint, y) { try { const p = K.w([x, y || 0, z]); K.L.geo(l5AniT(kind, col), p[0], p[1], p[2], K.ry + ry, s, s, s, tint); } catch (e) { console.warn('animal', kind, e); } }
 /* the snow house: a real dome of blocks, taller than a man */
 { VHA.igloo = (K, R) => { const r = 2.5, H = 2.9, n = 14; for (let j = 0; j < 6; j++) { const a = j / 6 * 1.45, b = (j + 1) / 6 * 1.45, q = (e, u) => [Math.sin(u) * r * Math.cos(e), Math.sin(e) * H, Math.cos(u) * r * Math.cos(e)]; for (let i = 0; i < n; i++) { const u = (i + (j % 2) * .5) / n * 6.283, v = u + 6.283 / n, g = ((i * 5 + j * 3) % 4) * .035, c = [0x9fb2c4, 0xadc0d0, 0xb8cad8, 0x95aabd][(i * 5 + j * 3) % 4], e = .035; K.face([q(a, u), q(a, v), q(b, v), q(b, u)], 0x6f8499, 0, null); const w = .03, P = [q(a + e, u + w), q(a + e, v - w), q(b - e, v - w), q(b - e, u + w)].map(p => [p[0] * (1.02 + g * .5), p[1] * (1.01 + g * .3), p[2] * (1.02 + g * .5)]); K.face(P, c, BT_.ice, [[0, 0], [1, 0], [1, .5], [0, .5]]); } } K.cyl(0, H - .06, 0, .4, .3, .14, 0xb8cad8, 0, 9);
@@ -62440,7 +62497,7 @@ function treeFell(o, dx, dz) {
     P.needsUpdate = true; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeBoundingSphere();
     const m = new THREE.Mesh(g, mesh.material.clone()); m.material.transparent = true; add.add(m); return m; };
   const piv = new THREE.Group(); piv.position.set(o.x, 0, o.z); scene.add(piv);
-  const inner = new THREE.Group(); piv.add(inner); cut(ch.ml, T.a, T.b, inner); cut(ch.mw, T.wa, T.wb, inner);
+  const inner = new THREE.Group(); piv.add(inner); { const q = instTake(ch, o); if (q) inner.add(q); } cut(ch.ml, T.a, T.b, inner); cut(ch.mw, T.wa, T.wb, inner);
   piv.rotation.y = Math.atan2(dx, dz);   // fall away from the player along local +z
   FELLED.push({ piv, inner, t: 0 }); spawnLoot('wood', o.x + dx * 2, o.z + dz * 2, rint(3, 5), 1);
   feed('树倒了！', '#c9955c'); try { sfx.boom && sfx.boom(); } catch (e) { } burst(o.x, 1.5, o.z, 0x8a5a30, 14, 5); S.shake = Math.max(S.shake, .12);
@@ -63067,4 +63124,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798120200').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798124426').catch(()=>{});</script></body></html>
