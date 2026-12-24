@@ -1126,7 +1126,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798098172";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798098889";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -8140,7 +8140,7 @@ const VIL_BUY = ['wood', 'metal', 'powder', 'circuit', 'steel', 'serum', 'crysta
 function vilOffers(v) {
   const day = Math.floor(Date.now() / 86400000), R = mulberry32(v.seed ^ (day * 2654435761)), m = v.mood, mul = () => m[1] + R() * (m[2] - m[1]);
   const pool = VIL_SELL.slice(), sell = [];
-  for (let k = 0; k < 4 && pool.length; k++) { const it = pool.splice(Math.floor(R() * pool.length), 1)[0]; const o = { k: it[0], n: it[1], label: it[3], p: Math.max(1, Math.round(it[2] * mul())), key: day + ':' + it[0], left: 1 + Math.floor(R() * 3) };
+  for (let k = 0; k < 4 && pool.length; k++) { const it = pool.splice(Math.floor(R() * pool.length), 1)[0]; const o = { k: it[0], n: it[1], label: it[3], p: Math.max(1, Math.round(it[2] * mul() * (it[0] === 'ammo' ? 1 : coinPx()))), key: day + ':' + it[0], left: 1 + Math.floor(R() * 3) };
     if (o.k === 'gear') { const t = tierAt(v.vil.x, v.vil.z), q = Math.min(5, Math.floor(Math.pow(R(), 1.6) * 4 + (t - 1) * .25)); o.g = [Math.floor(R() * 6), q, clamp(10 * t - 9 + Math.floor(R() * 10), 1, 100), t - 1, Math.floor(R() * 2147483647), 100, 0]; o.p = Math.round([60, 140, 320, 800, 2000, 6000][q] * mul()); o.left = 1; o.label = GQ[q].n + '·' + gName(o.g) + ' Lv.' + o.g[2]; }
     sell.push(o); }
   const bp = VIL_BUY.slice(), buy = [];
@@ -15567,14 +15567,15 @@ colGet = (o => function (id) { const C = COLX[id], before = C ? colSetDone(C.d, 
 let relicTab = 1, relicPg = 'sell';
 const RELIC_COIN = '<i class="rlc">遗</i>';
 // what he sells: [item, how many, price in 遗物币]. 'ammo' goes to your reserve
-// owner 24 Dec (合理的价格): every row = twice its 晶石 value (1 遗物币 = 1.5 old units); before it was 2.5 to 10 times, different for each
-const RELIC_SHOP = [['ammo', 60, 16], ['powder', 10, 11], ['metal', 20, 8], ['circuit', 5, 14], ['steel', 2, 22], ['serum', 2, 27], ['heart', 1, 120], ['crystal', 1, 80], ['core', 1, 140]];
+// every row = 3.5 × its 晶石 value (1 遗物币 = 1.5 old units), weekly stock RELIC_LIM (z_stock.js). Owner 24 Dec: twice the value was too cheap
+const RELIC_SHOP = [['ammo', 60, 28], ['powder', 10, 19], ['metal', 20, 14], ['circuit', 5, 24], ['steel', 2, 38], ['serum', 2, 47], ['heart', 1, 210], ['crystal', 1, 140], ['core', 1, 245]];
 const relicItN = k => k === 'ammo' ? '弹药' : _iInfo(k).n;
 function relicSpare(k) { return Math.max(0, colN(k) - 1); }
 function relicSell(k, n) { n = Math.min(n, relicSpare(k)); if (n <= 0) return 0; S.colx[k] = colN(k) - n; const g = n * relicPrice(k); S.relic = (S.relic | 0) + g; return g; }
-function relicBuy(i) { const [k, n, p] = RELIC_SHOP[i]; if ((S.relic | 0) < p) { feed('遗物币不够', '#ff9b8a'); return false; }
+const relicLeft = k => stkLeft('W', 'r:' + k, RELIC_LIM[k] || 3);
+function relicBuy(i) { const [k, n, p] = RELIC_SHOP[i]; if (relicLeft(k) <= 0) { feed('老钱这周没货了，周一再来', '#ff9b8a'); return false; } if ((S.relic | 0) < p) { feed('遗物币不够', '#ff9b8a'); return false; }
   if (k !== 'ammo' && typeof bagRoom === 'function' && bagRoom(k) < n) { feed('背包放不下了', '#ff9b8a'); return false; }
-  S.relic -= p; if (k === 'ammo') { feed(amGive(n), '#f2c14e'); } else gain(k, n); refreshHud(); saveGame(); return true; }
+  S.relic -= p; stkAdd('W', 'r:' + k, 1); if (k === 'ammo') { feed(amGive(n), '#f2c14e'); } else gain(k, n); refreshHud(); saveGame(); return true; }
 function openRelic() { try { audioInit(); } catch (e) { } const old = $('relicM'); if (old) old.remove(); const m = document.createElement('div'); m.id = 'relicM'; m.className = 'dunm'; document.body.appendChild(m);
   const render = () => { const ks = colOf(relicTab), spareAll = COL_ORDER.reduce((a, k) => a + relicSpare(k) * relicPrice(k), 0); let body = '';
     if (relicPg === 'sell') {
@@ -15587,8 +15588,8 @@ function openRelic() { try { audioInit(); } catch (e) { } const old = $('relicM'
         '<button class="go rlall"' + (spareAll ? '' : ' disabled') + '>' + (spareAll ? '多出来的全部卖掉（每种留 1 件）+' + spareAll : '没有多出来的收藏品') + '</button>' +
         '<p class="dunnote intro">每种收藏品的第一件永久保存，不能卖；拿到第二件开始才能卖。越难的副本，收藏品卖得越贵（每难一个副本 ×1.2）。</p>';
     } else {
-      body = '<div class="rlshop">' + RELIC_SHOP.map((x, i) => { const [k, n, p] = x, ok = (S.relic | 0) >= p;
-        return '<div class="rlsi"><span>' + (k === 'ammo' ? svgIcon('ammo') : svgIcon(k)) + '</span><b>' + relicItN(k) + ' ×' + n + '</b><small>' + (k === 'ammo' ? amPlan(n) : '武器升级材料') + '</small><button class="sbtn' + (ok ? '' : ' ghostb') + '" data-i="' + i + '">' + RELIC_COIN + ' ' + p + '</button></div>'; }).join('') + '</div>' +
+      body = '<div class="rlshop">' + RELIC_SHOP.map((x, i) => { const [k, n, p] = x, left = relicLeft(k), ok = left > 0 && (S.relic | 0) >= p;
+        return '<div class="rlsi"><span>' + (k === 'ammo' ? svgIcon('ammo') : svgIcon(k)) + '</span><b>' + relicItN(k) + ' ×' + n + '</b><small>' + (k === 'ammo' ? amPlan(n) : '武器升级材料') + '</small><small>' + (left ? '本周剩 ' + left : '本周卖完了') + '</small><button class="sbtn' + (ok ? '' : ' ghostb') + '" data-i="' + i + '">' + RELIC_COIN + ' ' + p + '</button></div>'; }).join('') + '</div>' +
         '<p class="dunnote">以后这里还会卖皮肤。</p>'; }
     m.innerHTML = '<div class="dunmb rlb"><button class="dunmx" aria-label="关闭">✕</button>' +
       '<div class="rlhead"><div class="rlface" aria-hidden="true">' + qfSvg('idle') + '</div><div><b>老钱 · 遗物商人</b><p>「副本里带出来的老物件，多出来的我都收。第一件你自己留着，那是你的。」</p></div></div>' +
@@ -26033,15 +26034,15 @@ try { document.head.appendChild(Object.assign(document.createElement('style'), {
   '.dmodb p{margin:4px 0;font-size:12.5px;line-height:1.5}.dmoda b{color:#ffd27a}.dmodw{opacity:.8}' })); } catch (e) { }
 /* ============ 资源商店: buy resources with gems, as many times as you like ============
    Real money only ever buys 晶石 (the Google Play packs); everything here costs 晶石.
-   Prices are checked against the island merchant (1000 余烬币 = 50 晶石 here, so 1 晶石 ≈ 20 币): about 1.5× the coin price;
+   Prices are checked against the island merchant (1000 余烬币 = 50 晶石 in old units, so 1 晶石 ≈ 20 币): about 1.5× the coin price;
    ammo is kept dear on purpose (it should stay scarce); relic coins are capped at 5 packs a week (they're the dungeon currency).
    Not sold on purpose: boss seals, collectibles, immortal gear. */
 // (no loop: nothing bought here sells to a villager — even a generous one, ×1.8 — for more coins per gem than buying coins directly)
-/* owner 7 Dec 「我们买的资源都好便宜，全部要贵很多」 → ×5 (GEM_X). Owner 24 Dec 「让全部货币在一个合理的价格上」: ×5 made a 40-晶石 draw give
-   ≈ 100 晶石 worth of materials and one hour of play worth hundreds of 晶石, so the shop was pointless → GEM_X 2: twice the first prices,
-   1 晶石 = 10 余烬币, one draw ≈ what it costs. Prices below stay written in the OLD units; GEM_X is applied right after the list and to every later GSHOP.push.
+/* owner 7 Dec 「我们买的资源都好便宜，全部要贵很多」 → ×5. On 24 Dec GEM_X went to 2 for an hour and he said at once 「东西可以买很多，价格都很便宜」:
+   it is 5 again, and every row has a weekly stock (GS_LIM, shop/z_stock.js). Do not lower it. 1 晶石 = 4 余烬币 when you buy coins.
+   Prices below stay written in the OLD units; GEM_X is applied right after the list and to every later GSHOP.push.
    econGem() (z_econ.js) divides it back out, so loot / rewards / the price rule keep working in the same coin values. */
-const GEM_X = 2;
+const GEM_X = 5;
 const GSHOP = [
   // [item, amount per pack, price in gems, shelf]   priced against the island merchant: 1000 余烬币 = 50 晶石, so 1 晶石 ≈ 20 币,
   // and every pack costs about 1.5× what the same thing costs in coins (buying with gems is the convenient way, not the cheap way)
@@ -26079,13 +26080,15 @@ const gsHave = k => { try { return k === 'coin' ? S.coin | 0 : k === 'relic' ? S
 const gsUse = k => k === 'coin' ? T2('买东西、建造、升级都要用。', 'For buying, building and upgrades.') : k === 'relic' ? T2('在老钱那里换收藏品和皮肤。', 'Trade with Old Qian for keepsakes and skins.')
   : (ITEMS[k] && (ITEMS[k].use || ITEMS[k].d)) || '';
 const gsRegion = k => { const m = /^zs(\d+)$/.exec(k); return m ? (typeof PROV !== 'undefined' && PROV[m[1] - 1] ? PROV[m[1] - 1] : T2('地区 ', 'Region ') + m[1]) : ''; };
+const gsLeft = k => k === 'relic' ? gsRelicLeft() : stkLeft('W', 'g:' + k, gsLim(k));   // packs you may still buy this week
 let _gsArm = '', _gsT = 0;
 function gsBuy(i, times, btn) { const [k, n, p] = GSHOP[i], cost = p * times, key = i + 'x' + times;
-  if (k === 'relic' && gsRelicLeft() < times) { feed(T2('遗物币本周只能再买 ' + gsRelicLeft() + ' 份（每周一刷新）', 'Relic coins: only ' + gsRelicLeft() + ' more packs this week'), '#ff9b8a'); return; }
+  if (gsLeft(k) < times) { feed(T2(gsName(k) + '本周只能再买 ' + gsLeft(k) + ' 份（每周一刷新）', gsName(k) + ': only ' + gsLeft(k) + ' more this week'), '#ff9b8a'); return; }
   if (_gsArm !== key || Date.now() - _gsT > 3000) { _gsArm = key; _gsT = Date.now(); if (btn) { btn.classList.add('armed'); btn.textContent = T2('再点一次确认', 'Tap again to confirm'); } return; }
   _gsArm = ''; if (FREE_TEST && S.gem < cost) addGem(100000 - S.gem, T2('测试版补满', 'test top-up')); if (!payGem(cost)) return;
   const total = n * times;
   if (k === 'relic') { S.relic = (S.relic | 0) + total; const w = gsWeek(); S.gsRw = { w, n: (S.gsRw && S.gsRw.w === w ? S.gsRw.n | 0 : 0) + times }; } else if (k === 'ammo') amGive(total); else gain(k, total);
+  if (k !== 'relic') stkAdd('W', 'g:' + k, times);
   feed(T2('买到 ', 'Bought ') + gsName(k) + ' ×' + total, '#7de0ff'); try { sfx.build(); } catch (e) { } refreshHud(); saveGame();
   const box = $('mallList'), y = box ? box.scrollTop : 0; renderMall(); if (box) box.scrollTop = y; }
 renderMall = (o => function () {
@@ -26105,20 +26108,20 @@ renderMall = (o => function () {
     GSHOP.forEach(([k, n, p, s2], i) => { if (gsCat(k, s2) !== GSC) return;
       if (GSC === 'x') { const sub = /^cf_/.test(k) ? T2('合成零件 · 买了省去工作台的等待', 'Crafted parts · skip the workbench wait') : T2('基础料', 'Basic materials'); if (sub !== sub0) { sub0 = sub; g.appendChild(el('div', 'gssub', sub)); } }
       const it = ITEMS[k], R = it && typeof RAR !== 'undefined' && RAR[it.r] ? RAR[it.r].c : col, reg = gsRegion(k);
-      const lim = k === 'relic' ? '<em class="gslim">' + T2('本周还能买 ' + gsRelicLeft() + '/' + GS_RELIC_WEEK, 'This week ' + gsRelicLeft() + '/' + GS_RELIC_WEEK) + '</em>' : '';
+      const left = gsLeft(k), max = k === 'relic' ? GS_RELIC_WEEK : gsLim(k), many = Math.min(10, left), lim = '<em class="gslim' + (left ? '' : ' out') + '">' + (left ? T2('本周还能买 ' + left + '/' + max, 'This week ' + left + '/' + max) : T2('本周卖完了，周一再来', 'Sold out until Monday')) + '</em>';
       const c = el('div', 'gsr'); c.style.setProperty('--sc', col); c.style.setProperty('--rc', R);
       c.innerHTML = '<span class="gsi">' + gsIcon(k) + '</span><div class="gsm"><b>' + (reg ? '<s>' + reg + '</s>' : '') + gsName(k) + ' <em>×' + n + '</em></b>' +
         '<small>' + gsUse(k) + '</small><u>' + T2('拥有 ', 'Owned ') + gsHave(k) + '</u>' + lim + '</div>' +
-        '<div class="gsbtns"><button class="sbtn gs1">' + skPrice(p) + '</button><button class="sbtn ghostb gs10">' + T2('10 份 ', '×10 ') + (p * 10) + '</button></div>' +
+        '<div class="gsbtns"><button class="sbtn gs1"' + (left ? '' : ' disabled') + '>' + skPrice(p) + '</button>' + (many > 1 ? '<button class="sbtn ghostb gs10">' + T2(many + ' 份 ', '×' + many + ' ') + (p * many) + '</button>' : '') + '</div>' +
         '<div class="gsx">' + (it && it.d ? '<p>' + it.d + '</p>' : '') + (it && it.src ? '<p><b>' + T2('哪里有：', 'Found: ') + '</b>' + it.src + '</p>' : '') + '</div>';
       c.querySelector('.gs1').addEventListener('click', e => { e.stopPropagation(); gsBuy(i, 1, e.currentTarget); });
-      c.querySelector('.gs10').addEventListener('click', e => { e.stopPropagation(); gsBuy(i, 10, e.currentTarget); });
+      { const b = c.querySelector('.gs10'); if (b) b.addEventListener('click', e => { e.stopPropagation(); gsBuy(i, many, e.currentTarget); }); }
       if (it && (it.d || it.src)) c.addEventListener('click', () => c.classList.toggle('open'));
       g.appendChild(c); });
     box.appendChild(g);
     if (tn) box.appendChild(tn);
-    box.appendChild(el('div', 'snote intro', T2('资源商店：用晶石直接买，买几次都可以，买之前再点一次确认。遗物币每周限 ' + GS_RELIC_WEEK + ' 份（每周一刷新）。点一行可以看物品介绍和哪里能找到。价格按海岛商人的价钱算（1000 余烬币 = ' + 50 * GEM_X + ' 晶石），用晶石买大约贵 1.5 倍，图的是方便。首领印记、收藏品、不朽装备不卖，只能自己打出来。',
-      'Resource shop: buy with gems as often as you like, tap twice to confirm. Relic coins: ' + GS_RELIC_WEEK + ' packs a week. Tap a row for the item description and where to find it. Priced against the island merchant (1000 coins = ' + 50 * GEM_X + ' gems); gems cost about 1.5× more, for convenience. Boss seals, collectibles and immortal gear are never sold.')));
+    box.appendChild(el('div', 'snote intro', T2('资源商店：用晶石直接买，买之前再点一次确认。每样东西每周只有几份，越厉害的越少，每周一补货。点一行可以看物品介绍和哪里能找到。价格按海岛商人的价钱算（1000 余烬币 = ' + 50 * GEM_X + ' 晶石），用晶石买大约贵 1.5 倍，图的是方便。首领印记、收藏品、不朽装备不卖，只能自己打出来。',
+      'Resource shop: buy with gems, tap twice to confirm. Every item has a small weekly stock (the stronger, the fewer), refilled on Monday. Tap a row for the item description and where to find it. Priced against the island merchant (1000 coins = ' + 50 * GEM_X + ' gems); gems cost about 1.5× more, for convenience. Boss seals, collectibles and immortal gear are never sold.')));
   } catch (e) { console.warn('gem shop', e); }
 })(renderMall);
 try { const st = document.createElement('style'); st.textContent =
@@ -26141,10 +26144,28 @@ try { const st = document.createElement('style'); st.textContent =
   '.gsx{display:none;grid-column:1/-1;font-size:11.5px;line-height:1.45;opacity:.85;border-top:1px dashed rgba(255,255,255,.12);padding-top:6px}.gsx p{margin:2px 0}.gsr.open .gsx{display:block}.gsr.open .gsm small{-webkit-line-clamp:unset}' +
   '@media (max-height:500px){#mallList .mtab{flex-direction:row;justify-content:center;gap:6px;padding:5px 0}#mallList .mtab i{width:18px;height:18px}.gsch{flex-direction:row;justify-content:center;gap:5px;padding:5px 0}.gsch i{width:3px;height:12px;margin:0}}' +
   '.gssub{text-align:left;grid-column:1/-1;font-size:11.5px;font-weight:700;opacity:.65;margin:4px 2px 0}' +
-  '.gslim{align-self:flex-start;font-style:normal;font-size:9.5px;padding:1px 6px;border-radius:6px;background:rgba(255,210,122,.18);color:#ffd27a}';
+  '.gslim{align-self:flex-start;font-style:normal;font-size:9.5px;padding:1px 6px;border-radius:6px;background:rgba(255,210,122,.18);color:#ffd27a}.gslim.out{background:rgba(255,110,90,.18);color:#ff9b8a}';
   document.head.appendChild(st); } catch (e) { }
 // region materials can be bought now: say so where the item card tells where it comes from
 for (let t = 1; t <= 10; t++) try { ITEMS['zs' + t].src = (ITEMS['zs' + t].src || '') + T2('；也可以在商城「资源 → 地区」用晶石买。', '; also sold for gems in the Mall → Resource Shop.'); } catch (e) { }
+/* ============ how much you can buy, and coin prices that grow with you (owner 24 Dec: 「东西可以买很多，价格都很便宜」) ============
+   1. STOCK: S.stk = { d: day, w: week, D: {key: sold}, W: {key: sold} }, saved r.stk. stkLeft('D' | 'W', key, max) / stkAdd(…).
+      gem shop 'g:<item>' a week (GS_LIM, in packs) · 老钱 'r:<item>' a week (RELIC_LIM) · 福叔 'f:<row>' a day (FU_LIM) · market + 芳姐 'm:<merchant>:<item>' a day.
+      A new row in any of these shops gets the default at the end of gsLim() etc.: give strong things their own number.
+   2. coinPx(): merchants' prices in 余烬币 grow with your level (rewards do too, coinK / lvTier in h_loop.js): ×1 up to Lv.10, then +3% a level
+      (Lv.60 ×2.5, Lv.99 ×3.7). NOT for bullets and the talent reset. Only ever dearer, so the price rule (z_econ.js) holds. */
+const GS_LIM = { coin: 20, wood: 10, stone: 10, metal: 10, powder: 10, circuit: 8, ammo: 10, med: 5, bpf: 4, estone: 4, steel: 4, serum: 3, crystal: 3, heart: 2, core: 2, eluck: 3, elock: 2,
+  vine: 5, rock: 5, flesh: 5, cf_beam: 5, cf_cement: 5, cf_rivet: 5, cf_hide: 5, cf_board: 10, cf_charge: 10, cf_alloy: 5, cf_gear: 5, cf_armor: 5, cf_pcore: 1, cf_bossal: 1, psn1: 10, psn2: 4, psn3: 2 };
+const gsLim = k => GS_LIM[k] || (/^zs/.test(k) ? 3 : 5);
+const RELIC_LIM = { ammo: 5, powder: 5, metal: 5, circuit: 5, steel: 3, serum: 3, heart: 1, crystal: 2, core: 1 };
+const FU_LIM = { med: 10, wood: 10, stone: 10, metal: 10, powder: 5, circuit: 5 }, fuLim = (k, n) => k === 'ammo' ? (n > 60 ? 3 : 10) : FU_LIM[k] || 99;
+const MK_LIM = { mat: 3, dish: 3, cook: 5, raw: 5 };
+function stkNow() { const d = fusDay(), w = gsWeek(); if (!S.stk) S.stk = { d, w, D: {}, W: {} }; if (S.stk.d !== d) { S.stk.d = d; S.stk.D = {}; } if (S.stk.w !== w) { S.stk.w = w; S.stk.W = {}; } return S.stk; }
+function stkLeft(p, k, max) { return Math.max(0, max - (stkNow()[p][k] | 0)); }
+function stkAdd(p, k, n) { const s = stkNow()[p]; s[k] = (s[k] | 0) + n; }
+const coinPx = () => 1 + Math.max(0, Math.min(99, S.level | 0) - 10) * .03;
+shopSave = (o => function () { const r = o(); if (S.stk) r.stk = S.stk; return r; })(shopSave);
+shopLoad = (o => function (d) { o(d); S.stk = null; try { const g = d && d.sh && d.sh.stk; if (g && g.D && g.W) { const c = m => { const r = {}; for (const k in m) r[k] = m[k] | 0; return r; }; S.stk = { d: g.d | 0, w: String(g.w || ''), D: c(g.D), W: c(g.W) }; } } catch (e) { } })(shopLoad);
 /* ============ the fishing fight as a small round badge ============
    The old wide panel covered the middle of the screen. Now it is a circle near the top: a fish leaping out of the water,
    the outer ring is the line tension (green → yellow → red, let go before the red end), the inner ring is how close the fish is. */
@@ -29027,7 +29048,7 @@ function abyShopOpen() { let m = $('abyShopM'); if (m) m.remove(); m = document.
   '@media (orientation:landscape) and (max-height:500px){.absh{padding:4px 10px}.abdf{width:40px;height:40px}.absg{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}}';
   document.head.appendChild(st); } catch (e) { } }
 /* ============ one price rule for every trade (owner 18 Nov) ============
-   (the resource shop charges × GEM_X, z_gemshop.js, 2 since 24 Dec; all values here are in the old unit, 1 = 20 余烬币.)
+   (the resource shop charges × GEM_X, z_gemshop.js, 5; all values here are in the old unit, 1 = 20 余烬币.)
    Exchange rates: 1 晶石 = 20 余烬币 (resource shop: 1000 币 for 50 晶石); 1 遗物币 = 1.5 晶石 = 30 余烬币 (100 for 150 晶石).
    The 晶石 resource shop (GSHOP) is the reference price of every item. Rules, checked here at start-up:
    - buying with anything else costs MORE than the 晶石 price: the island merchant (even with the full 讨价还价 talent -15%),
@@ -39327,7 +39348,7 @@ petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { if (!
 
 /* ---- pet snacks ---- */
 // prices in the old unit × GEM_X = 30 / 125 / 450 晶石 (owner 7 Dec: 零食太便宜 — keep these if GEM_X changes)
-const PSN = { psn1: ['普通宠物零食', 300, 15, 2, '#c98a4a'], psn2: ['特级宠物零食', 1500, 62.5, 3, '#4aa8ff'], psn3: ['传说宠物零食', 6000, 225, 4, '#ffb43a'] };
+const PSN = { psn1: ['普通宠物零食', 300, 6, 2, '#c98a4a'], psn2: ['特级宠物零食', 1500, 25, 3, '#4aa8ff'], psn3: ['传说宠物零食', 6000, 90, 4, '#ffb43a'] };
 const psnP = k => Math.round(PSN[k][2] * (typeof GEM_X !== 'undefined' ? GEM_X : 1));
 for (const k in PSN) { const [n, xp, , r] = PSN[k];
   MAT[k] = { n, c: PSN[k][4], r }; if (!(k in S.inv)) S.inv[k] = 0;
@@ -48307,7 +48328,8 @@ function fu3Daily() {
   FU3.rq = []; for (let j = 0; j < 2 && rq.length; j++) { const o = pick(rq); o.cap = Math.max(3, Math.min(40, Math.round(600 / o.b))); FU3.rq.push(o); }
   if (!S.fus || S.fus.d !== d) S.fus = { d, b: [0, 0, 0], s: [0, 0] };
 }
-function fu3Disc(p) { return Math.max(1, Math.round(p * (1 - ts('shop')))); }
+function fu3Disc(p, k) { return Math.max(1, Math.round(p * (k && k !== 'ammo' ? coinPx() : 1) * (1 - ts('shop')))); }   // k = the item: its price grows with your level (z_stock.js)
+const fu3Lim = i => { const q = fu3Key(SHOP_BUY[i]); return fuLim(q.k, q.n); }, fu3Got = i => { const q = fu3Key(SHOP_BUY[i]); return q.k ? stkLeft('D', 'f:' + i, fu3Lim(i)) : 99; };
 function fu3Face(x, t) { FU3.x = x; const f = document.querySelector('.fu3face'); if (f) f.innerHTML = fu3Svg(x); if (t) fu3Say(t); }
 function fu3Say(t) { FU3.say = t; FU3.sayT = Date.now(); const s = document.querySelector('.fu3say'); if (s) { s.textContent = t; s.classList.remove('pop'); void s.offsetWidth; s.classList.add('pop'); } }
 const FU3_LINES = ['今天的特价不买就亏啦！', '收东西我出价公道。', '海风大，货都是今早新到的。', '缺弹药？福叔这里管够。', '打完丧尸记得回来补货。', '老钱那家伙的货贵，我这里实在。'];
@@ -48316,6 +48338,7 @@ function fu3Left() { const ms = (fusDay() + 1) * 864e5 - (Date.now() + 8 * 36e5)
 function fu3Help() { oddsPop('福记杂货 · 说明',
   '<p><b>今日特价</b>：每天马来西亚时间 0 点换。两件常卖货打折，一件平时不卖的「限定」货。每件每天限购（特价 ' + FU3_SPMAX + ' 份，限定 ' + FU3_LIMMAX + ' 份）。</p>' +
   '<p><b>今日求购</b>：福叔每天点名收两样东西，出平时 1.5 倍的价，每样每天只收一定数量。</p>' +
+  '<p><b>常卖货</b>：每样每天只进几份，明天补货。你的等级越高，价格也越高（子弹和洗点药剂不变）。</p>' +
   '<p><b>讨价还价</b>天赋对常卖货和特价都打折。特价再低也不会比晶石资源商店便宜。</p>' +
   '<p>首领之心是传说材料，只有击败首领或开出红色箱子才有，福叔不收也不卖。</p>'); }
 function fu3Buy(o, q) {   // o = {name, each, max, give(q), after(q)}
@@ -48336,11 +48359,11 @@ function fu3Render() {
   const tile = (key, ic, name, sub, cls, badge) => '<button class="fu3t ' + (cls || '') + (FU3.sel === key ? ' sel' : '') + '" data-s="' + key + '"><span class="fu3ic">' + ic + '</span>' + (badge ? '<i class="fu3bd">' + badge + '</i>' : '') + '<b>' + name + '</b><em>' + sub + '</em></button>';
   if (FU3.tab === 'buy') {
     h += '<div class="fu3sec"><b>今日特价</b><span>' + fu3Left() + '</span></div><div class="fu3sp">';
-    FU3.sp.forEach((s, j) => { const used = S.fus.b[j] | 0, left = s.max - used, each = fu3Disc(s.p);
-      if (s.t === 'b') { const it = SHOP_BUY[s.i], q = fu3Key(it); h += tile('s' + j, fu3Ic(q.k), it.n, '<s>' + fu3Disc(s.o) + '</s> ' + each + ' 币 · 剩 ' + left, 'spc' + (left <= 0 ? ' out' : ''), '-' + Math.round((1 - s.p / s.o) * 100) + '%'); }
+    FU3.sp.forEach((s, j) => { const used = S.fus.b[j] | 0, left = s.max - used, each = fu3Disc(s.p, s.t === 'b' ? fu3Key(SHOP_BUY[s.i]).k : s.k);
+      if (s.t === 'b') { const it = SHOP_BUY[s.i], q = fu3Key(it); h += tile('s' + j, fu3Ic(q.k), it.n, '<s>' + fu3Disc(s.o, q.k) + '</s> ' + each + ' 币 · 剩 ' + left, 'spc' + (left <= 0 ? ' out' : ''), '-' + Math.round((1 - s.p / s.o) * 100) + '%'); }
       else h += tile('s' + j, fu3Ic(s.k), fu3Name(s.k) + ' ×' + s.n, each + ' 币 · 剩 ' + left, 'spc lim' + (left <= 0 ? ' out' : ''), '限定'); });
     h += '</div><div class="fu3sec"><b>常卖货</b></div><div class="fu3grid">';
-    SHOP_BUY.forEach((it, i) => { const q = fu3Key(it); h += tile('b' + i, fu3Ic(q.k), it.n, fu3Disc(it.p) + ' 币', S.coin < fu3Disc(it.p) ? 'poor' : ''); });
+    SHOP_BUY.forEach((it, i) => { const q = fu3Key(it), p = fu3Disc(it.p, q.k), left = fu3Got(i); h += tile('b' + i, fu3Ic(q.k), it.n, p + ' 币' + (q.k ? left ? ' · 剩 ' + left : ' · 卖完了' : ''), left <= 0 ? 'out' : S.coin < p ? 'poor' : ''); });
     h += '</div>';
   } else {
     h += '<div class="fu3sec"><b>今日求购</b><span>出 1.5 倍价 · ' + fu3Left() + '</span></div><div class="fu3sp">';
@@ -48357,11 +48380,11 @@ function fu3Detail(box) {
   const head = (ic, name, txt) => { d.innerHTML = '<div class="fu3dh"><span class="fu3ic">' + ic + '</span><div><b>' + name + '</b><span>' + txt + '</span></div></div>'; };
   if (!s) { d.innerHTML = '<div class="fu3hint">点一样东西看看</div>'; return; }
   const c = s[0], j = s.slice(1);
-  if (c === 'b') { const it = SHOP_BUY[+j]; if (!it) return; const q = fu3Key(it), each = fu3Disc(it.p); head(fu3Ic(q.k), it.n, it.d + ' · 每份 ' + each + ' 币');
-    d.appendChild(qtyCtl(Math.min(99, Math.floor(S.coin / each)) || 0, n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => fu3Buy({ each, max: 99, give: n => { for (let i = 0; i < n; i++) it.f(); } }, n))); }
-  else if (c === 's') { const sp = FU3.sp[+j]; if (!sp) return; const used = S.fus.b[+j] | 0, left = Math.max(0, sp.max - used), each = fu3Disc(sp.p);
+  if (c === 'b') { const it = SHOP_BUY[+j]; if (!it) return; const q = fu3Key(it), each = fu3Disc(it.p, q.k), left = fu3Got(+j); head(fu3Ic(q.k), it.n, it.d + ' · 每份 ' + each + ' 币' + (q.k ? left ? ' · 今天还能买 ' + left + ' 份' : ' · 今天卖完了，明天补货' : ''));
+    d.appendChild(qtyCtl(Math.min(left, Math.floor(S.coin / each)) || 0, n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => fu3Buy({ each, max: left, give: n => { for (let i = 0; i < n; i++) it.f(); }, after: n => stkAdd('D', 'f:' + j, n) }, n))); }
+  else if (c === 's') { const sp = FU3.sp[+j]; if (!sp) return; const used = S.fus.b[+j] | 0, left = Math.max(0, sp.max - used), each = fu3Disc(sp.p, sp.t === 'b' ? fu3Key(SHOP_BUY[sp.i]).k : sp.k);
     const after = n => { S.fus.b[+j] = used + n; };
-    if (sp.t === 'b') { const it = SHOP_BUY[sp.i], q = fu3Key(it); head(fu3Ic(q.k), it.n + ' · 今日特价', it.d + ' · 平时 ' + fu3Disc(sp.o) + '，今天 ' + each + ' 币 · 今天还能买 ' + left + ' 份');
+    if (sp.t === 'b') { const it = SHOP_BUY[sp.i], q = fu3Key(it); head(fu3Ic(q.k), it.n + ' · 今日特价', it.d + ' · 平时 ' + fu3Disc(sp.o, q.k) + '，今天 ' + each + ' 币 · 今天还能买 ' + left + ' 份');
       d.appendChild(qtyCtl(Math.min(left, Math.floor(S.coin / each)), n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => fu3Buy({ each, max: left, give: n => { for (let i = 0; i < n; i++) it.f(); }, after }, n))); }
     else { const nm = fu3Name(sp.k); head(fu3Ic(sp.k), nm + ' ×' + sp.n + ' · 今日限定', '福叔平时不卖这个 · 每份 ' + each + ' 币 · 今天还能买 ' + left + ' 份');
       d.appendChild(qtyCtl(Math.min(left, Math.floor(S.coin / each)), n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => fu3Buy({ each, max: left, give: n => { try { gain(sp.k, sp.n * n); } catch (e) { matAdd(sp.k, sp.n * n); } }, after }, n))); } }
@@ -49014,7 +49037,8 @@ const MKX = { x: 'happy', say: '', sayT: 0, t: null, sel: null, open: false };
 const mkiCur = () => MKI.st[MKI.cur] || MKI.st[0];
 function mkiFaceSet(x, t) { MKX.x = x; const s0 = mkiCur(); const f = document.querySelector('.mkiface'); if (f && s0) f.innerHTML = mkiSvg(s0.P.face, x); if (t) { MKX.say = t; MKX.sayT = Date.now(); const s = document.querySelector('.mkisay'); if (s) { s.textContent = t; s.classList.remove('pop'); void s.offsetWidth; s.classList.add('pop'); } } }
 const mkiNm = k => (ITEMS[k] && ITEMS[k].n) || (MAT[k] && MAT[k].n) || k;
-function mkiGoods(s0) { const m = mkiSave0(), out = [], M = s0.M;
+function mkiGoods(s0) { return mkiGoods0(s0).map(g => { if (g.kind !== 'cub') { g.sk = 'm:' + s0.M.t + ':' + g.k; g.max = stkLeft('D', g.sk, MK_LIM[g.kind] || 5); } return g; }); }   // daily stock (z_stock.js)
+function mkiGoods0(s0) { const m = mkiSave0(), out = [], M = s0.M;
   const food = (k, n, p, sec, kind) => { if (!(ITEMS[k] || MAT[k])) return; out.push({ key: kind + k, k, n, p, kind, sec, name: mkiNm(k) + (n > 1 ? ' ×' + n : ''), d: ((ITEMS[k] && ITEMS[k].d) || '') + (ITEMS[k] && ITEMS[k].use ? '\n' + ITEMS[k].use : '') }); };
   if (s0.role === 'mat') { for (const [k, n] of M.mat) { const p = mkiMatP(k, n); if (p != null) out.push({ key: 'm' + k, k, n, p, kind: 'mat', sec: '本地材料', name: mkiNm(k) + ' ×' + n, d: (ITEMS[k] && ITEMS[k].d) || '' }); } return out; }
   if (s0.role === 'food') { for (const [k, p] of FOODV.cook) food(k, 1, p, '熟食', 'cook'); for (const [k, n] of FOODV.raw) food(k, n, mkiFoodP(k, n), '食材', 'raw'); return out; }
@@ -49022,11 +49046,12 @@ function mkiGoods(s0) { const m = mkiSave0(), out = [], M = s0.M;
   for (const [k, n] of MKI_FOOD[M.t] || []) food(k, n, mkiFoodP(k, n), '本地食材', 'raw');
   const ck = mkiWeekCub(M.t); if (ck) { const used = m.c[M.t] | 0; out.push({ key: 'c', k: 'cub_' + ck, n: 1, p: mkiCubP(M.t), kind: 'cub', sec: '本周幼崽', max: Math.max(0, MKI_SPMAX - used), name: (ITEMS['cub_' + ck] && ITEMS['cub_' + ck].n) || ck, d: '本周只有 ' + MKI_SPMAX + ' 只，每周一换一种。放进宠物窝孵化 / 养大。' }); }
   return out; }
-function mkiEach(g) { return g.kind === 'mat' ? Math.max(1, Math.round(g.p * (1 - ts('shop')))) : g.p; }
+function mkiEach(g) { return g.kind === 'cub' ? g.p : Math.max(1, Math.round(g.p * coinPx() * (g.kind === 'mat' ? 1 - ts('shop') : 1))); }
 const MKI_HELP_TXT = {
   spec: '<p>每完成一个地区的主线，那个地区的商人就会来海上集市开店，十个地区一共十家，每家两个人。</p><p>老板卖<b>当地特色</b>：只有这家才有的招牌料理（吃了 10 分钟增益）、当地的食材，还有每周一只当地能养的幼崽 / 蛋（每家每周限 1 只）。</p><p>材料找旁边的伙计买。商人不收东西，卖东西找海岛上的福叔。</p>',
   mat: '<p>伙计卖这个地区的<b>材料</b>：当地丧尸材料和一样基础材料。价格不会比晶石资源商店便宜，「讨价还价」天赋也打折。</p><p>料理、食材和幼崽找旁边的老板买。商人不收东西，卖东西找海岛上的福叔。</p>',
   food: '<p>芳姐的小吃摊在福叔旁边，卖做好的<b>熟食</b>和常用<b>食材</b>，饿了不用自己煮。</p><p>自己煮更省钱，也有更多料理。各地区的特色料理在海上集市买。</p>' };
+for (const k in MKI_HELP_TXT) MKI_HELP_TXT[k] += '<p>每样每天只有几份，明天补货。你的等级越高，价格也越高。</p>';
 function mkiRender() {
   const box = $('shopList'), s0 = mkiCur(); if (!box || !s0) return; const M = s0.M, Pn = s0.P; const y = box.querySelector('.fu3body') ? box.querySelector('.fu3body').scrollTop : 0;
   $('shopCoin').textContent = S.coin; const G = mkiGoods(s0);
@@ -49036,8 +49061,8 @@ function mkiRender() {
   const tile = (g, sub, cls, badge) => '<button class="fu3t ' + (cls || '') + (MKX.sel === g.key ? ' sel' : '') + '" data-s="' + g.key + '"><span class="fu3ic">' + svgIcon(g.k) + '</span>' + (badge ? '<i class="fu3bd">' + badge + '</i>' : '') + '<b>' + g.name + '</b><em>' + sub + '</em></button>';
   const secs = []; G.forEach(g => { if (!secs.includes(g.sec)) secs.push(g.sec); });
   for (const sec of secs) { h += '<div class="fu3sec"><b>' + sec + '</b>' + (sec === '招牌料理' || sec === '本周幼崽' ? '<span>只有这里有</span>' : '') + '</div><div class="fu3sp">';
-    G.filter(g => g.sec === sec).forEach(g => { const e = mkiEach(g), poor = S.coin < e ? ' poor' : '';
-      h += g.kind === 'cub' ? tile(g, g.p + ' 币 · 本周剩 ' + g.max, 'spc lim' + (g.max <= 0 ? ' out' : ''), '幼崽') : g.kind === 'mat' ? tile(g, e + ' 币', poor) : tile(g, e + ' 币 · 有 ' + matHave(g.k), (g.kind === 'dish' ? 'spc' : '') + poor, g.kind === 'dish' ? '料理' : ''); });
+    G.filter(g => g.sec === sec).forEach(g => { const e = mkiEach(g), st = g.max <= 0 ? ' out' : S.coin < e ? ' poor' : '', lf = g.max > 0 ? ' · 剩 ' + g.max : ' · 卖完了';
+      h += g.kind === 'cub' ? tile(g, g.p + ' 币 · 本周剩 ' + g.max, 'spc lim' + (g.max <= 0 ? ' out' : ''), '幼崽') : g.kind === 'mat' ? tile(g, e + ' 币' + lf, st) : tile(g, e + ' 币' + lf, (g.kind === 'dish' ? 'spc' : '') + st, g.kind === 'dish' ? '料理' : ''); });
     h += '</div>'; }
   h += '</div><div class="fu3det"></div></div></div>';
   box.innerHTML = h;
@@ -49048,14 +49073,14 @@ function mkiRender() {
 }
 function mkiDetail(box) { const d = box.querySelector('.fu3det'), s0 = mkiCur(); if (!d || !s0) return; d.innerHTML = '';
   const g = mkiGoods(s0).find(x => x.key === MKX.sel); if (!g) { d.innerHTML = '<div class="fu3hint">点一样东西看看</div>'; return; }
-  const each = mkiEach(g), max = g.kind === 'cub' ? g.max : 99;
-  d.innerHTML = '<div class="fu3dh"><span class="fu3ic">' + svgIcon(g.k) + '</span><div><b>' + g.name + '</b><span style="white-space:pre-line">' + g.d + '\n每份 ' + each + ' 币' + (g.kind === 'cub' ? ' · 本周还能买 ' + g.max + ' 只' : '') + '</span></div></div>';
+  const each = mkiEach(g), max = g.max;
+  d.innerHTML = '<div class="fu3dh"><span class="fu3ic">' + svgIcon(g.k) + '</span><div><b>' + g.name + '</b><span style="white-space:pre-line">' + g.d + '\n每份 ' + each + ' 币' + (g.kind === 'cub' ? ' · 本周还能买 ' + g.max + ' 只' : (g.max > 0 ? ' · 今天还能买 ' + g.max + ' 份' : ' · 今天卖完了，明天补货') + ' · 你有 ' + matHave(g.k)) + '</span></div></div>';
   d.appendChild(qtyCtl(Math.min(max, Math.floor(S.coin / each)), n => '买 ' + n + ' 份 · ' + n * each + ' 币', n => mkiBuy(g, n)));
 }
-function mkiBuy(g, n) { const each = mkiEach(g), max = g.kind === 'cub' ? g.max : 99; n = Math.min(n, max, Math.floor(S.coin / each));
-  if (n <= 0) { mkiFaceSet('wow', g.kind === 'cub' && g.max <= 0 ? '这周的已经卖完啦，下周一再来。' : '钱不够哦。'); return; }
+function mkiBuy(g, n) { const each = mkiEach(g), max = g.max; n = Math.min(n, max, Math.floor(S.coin / each));
+  if (n <= 0) { mkiFaceSet('wow', g.max <= 0 ? g.kind === 'cub' ? '这周的已经卖完啦，下周一再来。' : '今天的卖完啦，明天再来。' : '钱不够哦。'); return; }
   S.coin -= each * n; try { gain(g.k, g.n * n); } catch (e) { matAdd(g.k, g.n * n); }
-  if (g.kind === 'cub') { const m = mkiSave0(), t = mkiCur().M.t; m.c[t] = (m.c[t] | 0) + n; }
+  if (g.kind === 'cub') { const m = mkiSave0(), t = mkiCur().M.t; m.c[t] = (m.c[t] | 0) + n; } else stkAdd('D', g.sk, n);
   try { sfx.pick(); } catch (e) { } refreshHud(); saveGame(); mkiFaceSet('happy', ['谢谢惠顾！', '好眼光！', '慢走，常来！'][Math.floor(Math.random() * 3)]); mkiRender(); }
 renderShop = (o => function () {
   const sh = $('shop'); if (shopCtx !== 'mki') { MKX.open = false; return o(); }
@@ -61992,4 +62017,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798098172').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798098889').catch(()=>{});</script></body></html>
