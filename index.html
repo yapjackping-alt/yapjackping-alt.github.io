@@ -1126,7 +1126,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798096227";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798098172";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -9798,11 +9798,12 @@ const calDs = () => S.cal.m === monKey() ? S.cal.ds : [];
 const calCanClaim = () => !calDs().includes(calToday()) || calMsReady().length > 0;
 // monthly totals: sign in this many days in a month (any days) for an extra prize
 const CAL_MS = [
-  [7, '首领之心 ×1 · 余烬币 300 · 晶石 50', '心', () => { gain('heart', 1); gain('coin', 300); addGem(50, '签到'); }],
+  [7, '首领之心 ×1 · 余烬币 300 · 晶石 50', '心', () => { gain('heart', 1); gain('coin', 300 * lvTier()); addGem(50, '签到'); }],
   [14, '史诗装备 ×1 · 强化石 ×3 · 晶石 50', '装', () => { giveGear(3); gain('estone', 3); addGem(50, '签到'); }],
   [21, '强化石 ×5 · 腐化晶体 ×2 · 晶石 50', '石', () => { gain('estone', 5); gain('crystal', 2); addGem(50, '签到'); }],
   [28, '黄金装备 ×1（传说）· 限定狗狗 雪橇犬 · 晶石 80', '金', () => { giveGear(4); givePup('雪球', 0xeef2f6, 'snow'); addGem(80, '签到'); }]];
 const calMc = () => S.cal.m === monKey() ? (S.cal.mc || []) : [];
+Object.defineProperty(CAL_MS[0], 1, { get: () => '首领之心 ×1 · 余烬币 ' + 300 * lvTier() + ' · 晶石 50' });
 const calMsReady = () => CAL_MS.filter(m => calDs().length >= m[0] && !calMc().includes(m[0]));
 function calMsClaim(n) { const m = CAL_MS.find(x => x[0] === n); if (!m || calDs().length < n || calMc().includes(n)) return; S.cal.mc = calMc().concat(n);
   try { m[3](); } catch (e) { console.warn(e); } sfx.build(); banner('本月签到 ' + n + ' 天奖励', m[1], 3); renderHub(); saveGame(); hubBadge(); }
@@ -9818,7 +9819,7 @@ const weekBossTp = () => weekIdx() % BOSS_TYPES.length;
 S.wb = '';
 function weeklyBossKill(b) {
   if (S.wb === 'w' + weekIdx()) { if (Math.random() < .5) gain('estone', 1); feed('周王本周奖励已领过', '#ffc94a'); return; }
-  S.wb = 'w' + weekIdx(); stInc('wb'); gain('heart', 2); try { gain('apart', 25); gain('elem', 5); } catch (e) { } gain('estone', 6); gain('crystal', 2); gain('coin', 300); giveGear(3); seaXp(120);
+  S.wb = 'w' + weekIdx(); stInc('wb'); gain('heart', 2); try { gain('apart', 25); gain('elem', 5); } catch (e) { } gain('estone', 6); gain('crystal', 2); gain('coin', 300 * lvTier()); giveGear(3); seaXp(120);
   banner('击败本周周王！', '首领之心 ×2 · 强化石 ×6 · 史诗装备 · 下周一换新的周王', 4.5);
 }
 // the nearest lair of this week's boss type, around the region that fits your level
@@ -10377,6 +10378,10 @@ function wearSkin(k) { S.skin = S.skin === k || !k ? '' : k; redressPlayer(); fe
 /* ---- 晶石 ---- */
 S.gem = 0;
 const PACKS = [[60, '¥6'], [300, '¥30'], [680, '¥68'], [1980, '¥198'], [3280, '¥328'], [6480, '¥648']];
+/* owner 24 Dec (合理的价格): every pack used to cost the same per 晶石. Bigger packs now add some (the first purchase of a pack is doubled instead) */
+const PACK_ADD = [0, 20, 60, 240, 460, 1100], packGem = (i, first) => PACKS[i][0] + (first ? PACKS[i][0] : PACK_ADD[i]);
+const packTag = (i, first) => first ? '<small>+' + PACKS[i][0] + ' 赠送</small>' : PACK_ADD[i] ? '<small>+' + PACK_ADD[i] + ' 加赠</small>' : '';
+const PASS_LV10 = 300;   /* 直升 10 级: was 150, less than the 晶石 those levels pay back with both books */
 /* ---- real payment (phone build): the Android side (Pay.java) talks to Google Play Billing.
    Flow: buy → Google takes the money → payDone(id, token) → gems added + saved → token consumed.
    A purchase that was paid but not yet given (app closed, no character open) is delivered again on next start,
@@ -10394,9 +10399,9 @@ function payTokMark(t) { try { const a = JSON.parse(localStorage.getItem('ember_
 function payFlush() {
   if (!Acct.cur || !PAYQ.length) return;
   while (PAYQ.length) { const [id, tok] = PAYQ.shift(), i = PAY_IDS.indexOf(id);
-    if (i >= 0 && !S.payTok.includes(tok) && !payTokSeen(tok)) { payTokMark(tok); const n = PACKS[i][0]; S.gemFirst = S.gemFirst || []; const f = !S.gemFirst.includes(i); if (f) S.gemFirst.push(i);
+    if (i >= 0 && !S.payTok.includes(tok) && !payTokSeen(tok)) { payTokMark(tok); S.gemFirst = S.gemFirst || []; const f = !S.gemFirst.includes(i); if (f) S.gemFirst.push(i);
       S.payTok.push(tok); if (S.payTok.length > 60) S.payTok.splice(0, S.payTok.length - 60);
-      addGem(n * (f ? 2 : 1), f ? '首充双倍' : '充值'); banner('充值成功', n * (f ? 2 : 1) + ' 晶石已到账', 3); sfx.build(); }
+      addGem(packGem(i, f), f ? '首充双倍' : '充值'); banner('充值成功', packGem(i, f) + ' 晶石已到账', 3); sfx.build(); }
     saveGame(); try { flushSave(); } catch (e) { }
     try { EmberPay.consume(tok); } catch (e) { } }
   try { if ($('mall').classList.contains('show')) renderMall(); } catch (e) { }
@@ -10535,7 +10540,7 @@ function passEliteRw(i) {
 }
 function eliteClaim(i) { seaEnsure(); S.sea.ec = S.sea.ec || []; if ((S.sea.prem | 0) < 2 || i > seaLv() || S.sea.ec.includes(i)) return; S.sea.ec.push(i); try { passEliteRw(i).f(); } catch (e) { console.warn(e); } sfx.build(); renderMall(); saveGame(); hubBadge(); }
 
-function buyLevels() { seaEnsure(); if (seaLv() >= SEA_MAX) return; if (!payGem(150)) return; S.sea.xp += SEA_STEP * 10; S.sea.xp = Math.min(S.sea.xp, SEA_STEP * SEA_MAX); feed('赛季等级 +10', '#ffc94a'); renderMall(); saveGame(); hubBadge(); }
+function buyLevels() { seaEnsure(); if (seaLv() >= SEA_MAX) return; if (!payGem(PASS_LV10)) return; S.sea.xp += SEA_STEP * 10; S.sea.xp = Math.min(S.sea.xp, SEA_STEP * SEA_MAX); feed('赛季等级 +10', '#ffc94a'); renderMall(); saveGame(); hubBadge(); }
 function premClaim(i) { seaEnsure(); S.sea.pc = S.sea.pc || []; if (!S.sea.prem || i > seaLv() || S.sea.pc.includes(i)) return; S.sea.pc.push(i); try { premReward(i).f(); } catch (e) { console.warn(e); } sfx.build(); renderMall(); saveGame(); hubBadge(); }
 const premClaimable = () => { seaEnsure(); return Array.from({ length: seaLv() }, (_, i) => i + 1).some(i => (!!S.sea.prem && !(S.sea.pc || []).includes(i)) || ((S.sea.prem | 0) >= 2 && !(S.sea.ec || []).includes(i))); };
 
@@ -10663,7 +10668,7 @@ function renderMall() {
     top.innerHTML = '<div><b>' + seaName() + '</b><span>赛季等级 ' + L + ' / ' + SEA_MAX + ' · 还剩 ' + (28 - dayNum() % 28) + ' 天</span><u><i style="width:' + Math.round(L / SEA_MAX * 100) + '%"></i></u></div>';
     const acts = el2('div', 'acts');
     const b1 = el2('button', 'go', '一键领取'); b1.disabled = !passCanClaim(); b1.addEventListener('click', passClaimAll); acts.appendChild(b1);
-    const b2 = el2('button', 'go ghost', '直升 10 级 · 150 晶石'); b2.disabled = L >= SEA_MAX; b2.addEventListener('click', buyLevels); acts.appendChild(b2); top.appendChild(acts); passBooks(box); box.appendChild(top);
+    const b2 = el2('button', 'go ghost', '直升 10 级 · ' + PASS_LV10 + ' 晶石'); b2.disabled = L >= SEA_MAX; b2.addEventListener('click', buyLevels); acts.appendChild(b2); top.appendChild(acts); passBooks(box); box.appendChild(top);
     const prev = el2('div', 'pprev'); ['skin:scout', 'skin:warden', 'skin:pion', 'skin:lord'].forEach((sp, i) => { const c = el2('div', 'ppi' + (i >= 2 ? ' elite' : ' prem'), icHtml(sp) + '<small>' + ['高级 20 级 · 暗紫斥候', '高级 40 级 · 余烬守卫', '特级 20 级 · 赛季先锋', '特级 40 级 · 余烬领主'][i] + '</small>'); c.addEventListener('click', () => { try { skinPreview(sp.split(':')[1]); } catch (e) { } }); prev.appendChild(c); }); box.appendChild(prev);
     box.appendChild(el2('div', 'snote intro', '每一级有免费、高级、特级三份奖励。史诗外观在高级，传说外观在特级（点上面的外观可以预览）。能领的排在最上面。'));
     const list = el2('div', 'plist'); const gotBoth = i => S.sea.c.includes(i) && (!S.sea.prem || (S.sea.pc || []).includes(i)) && ((S.sea.prem | 0) < 2 || (S.sea.ec || []).includes(i));
@@ -10679,7 +10684,7 @@ function renderMall() {
     box.appendChild(el2('div', 'snote', APP_PAY ? '付款由 Google Play 处理，付款成功后晶石马上到账。首次购买每一档双倍。' : '网页版不能充值。想充值请下载安卓版（Google Play），同一个游戏。'));
     if (APP_PAY) { const g = el2('div', 'gemg');
       PACKS.forEach(([n], i) => { const id = PAY_IDS[i], first = !(S.gemFirst || []).includes(i), pr = PAY_PRICE[id];
-        const c = el2('button', 'gemc', (first ? '<em>首充双倍</em>' : '') + '<div class="rwi">' + icHtml('gem:1') + '</div><b>' + n + ' 晶石</b>' + (first ? '<small>+' + n + ' 赠送</small>' : '') + '<span>' + (pr || '读取价格中…') + '</span>');
+        const c = el2('button', 'gemc', (first ? '<em>首充双倍</em>' : '') + '<div class="rwi">' + icHtml('gem:1') + '</div><b>' + n + ' 晶石</b>' + packTag(i, first) + '<span>' + (pr || '读取价格中…') + '</span>');
         c.addEventListener('click', () => { if (!pr) { feed('还没读到价格，请稍等再试（要连网）', '#ff9b8a'); try { EmberPay.prices(); } catch (e) { } return; } try { EmberPay.buy(id); } catch (e) { feed('付款打不开', '#ff9b8a'); } }); g.appendChild(c); });
       box.appendChild(g); }
     box.appendChild(el2('div', 'snote', '也可以在游戏里免费领晶石：'));
@@ -10690,8 +10695,8 @@ function renderMall() {
   } else {
     box.appendChild(el2('div', 'snote intro', '晶石用来抽补给箱、直升赛季等级。'));
     const g = el2('div', 'gemg');
-    PACKS.forEach(([n, p], i) => { const first = !(S.gemFirst || []).includes(i), c = el2('button', 'gemc', (first ? '<em>首充双倍</em>' : '') + '<div class="rwi">' + icHtml('gem:1') + '</div><b>' + n + ' 晶石</b>' + (first ? '<small>+' + n + ' 赠送</small>' : '') + '<span>' + (FREE_TEST ? '免费领取' : p) + '</span>');
-      c.addEventListener('click', () => { if (!FREE_TEST) { feed('正式付款还没接入', '#ff9b8a'); return; } S.gemFirst = S.gemFirst || []; const f = !S.gemFirst.includes(i); if (f) S.gemFirst.push(i); addGem(n * (f ? 2 : 1), f ? '首充双倍' : ''); renderMall(); saveGame(); }); g.appendChild(c); });
+    PACKS.forEach(([n, p], i) => { const first = !(S.gemFirst || []).includes(i), c = el2('button', 'gemc', (first ? '<em>首充双倍</em>' : '') + '<div class="rwi">' + icHtml('gem:1') + '</div><b>' + n + ' 晶石</b>' + packTag(i, first) + '<span>' + (FREE_TEST ? '免费领取' : p) + '</span>');
+      c.addEventListener('click', () => { if (!FREE_TEST) { feed('正式付款还没接入', '#ff9b8a'); return; } S.gemFirst = S.gemFirst || []; const f = !S.gemFirst.includes(i); if (f) S.gemFirst.push(i); addGem(packGem(i, f), f ? '首充双倍' : ''); renderMall(); saveGame(); }); g.appendChild(c); });
     box.appendChild(g);
   }
 }
@@ -11310,7 +11315,7 @@ function passBuy(k) {
 // paid passes come back through payDone like gems do
 payFlush = (orig => function () {
   if (Acct.cur) for (let i = PAYQ.length - 1; i >= 0; i--) { const [id, tok] = PAYQ[i]; if (!/^pass_/.test(id)) continue; PAYQ.splice(i, 1);
-    if (!S.payTok.includes(tok)) { S.payTok.push(tok); passGrant(id === 'pass_adv' ? 1 : 2); } saveGame(); try { flushSave(); } catch (e) { } try { EmberPay.consume(tok); } catch (e) { } }
+    if (!S.payTok.includes(tok) && !payTokSeen(tok)) { payTokMark(tok); S.payTok.push(tok); passGrant(id === 'pass_adv' ? 1 : 2); } saveGame(); try { flushSave(); } catch (e) { } try { EmberPay.consume(tok); } catch (e) { } }
   return orig();
 })(payFlush);
 // claim every reward you can (free row + premium row)
@@ -11901,8 +11906,8 @@ const FGPOOL = {
     [() => ({ n: '武器外观「' + wskName('galaxy', 'blade') + '」', f: () => giveWSkin('galaxy', 'blade') }), null, '武器外观「星河·武士刀」']],
   4: [['外观「烈焰战神」', () => giveSkin('fire')], ['外观「冰霜行者」', () => giveSkin('frost')], ['外观「暗夜刺客」', () => giveSkin('night')], FG_WSK('dragon'), FG_WSK('neon'), FG_WSK('lava')],
   3: [['外观「荒野游侠」', () => giveSkin('ranger')], ['外观「战地医生」', () => giveSkin('medic')], FG_WSK('gold'), FG_WSK('ice'), FG_WSK('sakura'), FG_MAT('steel', 5), FG_MAT('crystal', 2), FG_MAT('zs', 15)],
-  2: [FG_MAT('stone', 30), FG_MAT('wood', 30), FG_MAT('flesh', 20), FG_MAT('vine', 15), FG_MAT('rock', 10), FG_MAT('metal', 20), FG_MAT('zs', 8), FG_MAT('steel', 2), FG_MAT('powder', 8), FG_MAT('circuit', 5)],
-  0: [FG_MAT('stone', 12), FG_MAT('wood', 12), FG_MAT('flesh', 8), FG_MAT('vine', 5), FG_MAT('metal', 8), FG_MAT('zs', 3), FG_MAT('powder', 4), ['余烬币 ×200', () => gain('coin', 200)]]
+  2: [FG_MAT('stone', 99), FG_MAT('wood', 99), FG_MAT('flesh', 80), FG_MAT('vine', 45), FG_MAT('rock', 30), FG_MAT('metal', 40), FG_MAT('zs', 12), FG_MAT('steel', 2), FG_MAT('powder', 15), FG_MAT('circuit', 6)],
+  0: [FG_MAT('stone', 50), FG_MAT('wood', 50), FG_MAT('flesh', 40), FG_MAT('vine', 20), FG_MAT('metal', 20), FG_MAT('zs', 6), FG_MAT('powder', 8), ['余烬币 ×200', () => gain('coin', 200)]]
 };
 BOXES.fash = { n: '时装补给箱', ic: 'skin:seraph', big: 'skin:seraph', d: '神话「炽天之翼」（移速 +20%）· 神话武器外观「凤鸣·散弹枪」「星河·武士刀」· 传说外观和武器外观，还有全部武器升级材料' };
 S.mp4 = 0;
@@ -11926,7 +11931,7 @@ function packBuy() {
 }
 payFlush = (orig => function () {
   if (Acct.cur) for (let i = PAYQ.length - 1; i >= 0; i--) { const [id, tok] = PAYQ[i]; if (id !== PACK_W5) continue; PAYQ.splice(i, 1);
-    if (!S.payTok.includes(tok)) { S.payTok.push(tok); packGrant(); } saveGame(); try { flushSave(); } catch (e) { } try { EmberPay.consume(tok); } catch (e) { } }
+    if (!S.payTok.includes(tok) && !payTokSeen(tok)) { payTokMark(tok); S.payTok.push(tok); packGrant(); } saveGame(); try { flushSave(); } catch (e) { } try { EmberPay.consume(tok); } catch (e) { } }
   return orig();
 })(payFlush);
 function packRender(box, el2) {
@@ -15562,7 +15567,8 @@ colGet = (o => function (id) { const C = COLX[id], before = C ? colSetDone(C.d, 
 let relicTab = 1, relicPg = 'sell';
 const RELIC_COIN = '<i class="rlc">遗</i>';
 // what he sells: [item, how many, price in 遗物币]. 'ammo' goes to your reserve
-const RELIC_SHOP = [['ammo', 60, 20], ['powder', 5, 18], ['metal', 10, 15], ['circuit', 3, 30], ['steel', 2, 55], ['serum', 1, 70], ['heart', 1, 240], ['crystal', 1, 160], ['core', 1, 280]];   // one run's spares (about 20-25 coins) ≈ one pack of ammo
+// owner 24 Dec (合理的价格): every row = twice its 晶石 value (1 遗物币 = 1.5 old units); before it was 2.5 to 10 times, different for each
+const RELIC_SHOP = [['ammo', 60, 16], ['powder', 10, 11], ['metal', 20, 8], ['circuit', 5, 14], ['steel', 2, 22], ['serum', 2, 27], ['heart', 1, 120], ['crystal', 1, 80], ['core', 1, 140]];
 const relicItN = k => k === 'ammo' ? '弹药' : _iInfo(k).n;
 function relicSpare(k) { return Math.max(0, colN(k) - 1); }
 function relicSell(k, n) { n = Math.min(n, relicSpare(k)); if (n <= 0) return 0; S.colx[k] = colN(k) - n; const g = n * relicPrice(k); S.relic = (S.relic | 0) + g; return g; }
@@ -25034,7 +25040,9 @@ let ABY_CG = null;
 function abyCoinGeo() { if (ABY_CG) return ABY_CG; ABY_CG = { face: new THREE.CylinderGeometry(.26, .26, .07, 14), rim: new THREE.TorusGeometry(.26, .05, 5, 14),
   fm: new THREE.MeshLambertMaterial({ color: 0x1f9aa6, emissive: 0x0a3a40 }), rm: new THREE.MeshLambertMaterial({ color: 0xf0c040, emissive: 0x4a3000 }) }; return ABY_CG; }
 ABY.drops = [];
-function abyDrop(x, z, n) { if (!n || !ABY.acOk) return; const G = abyCoinGeo(), k = Math.min(6, n);
+/* rooms without a fight (23 Dec) had cut the week's coins by a third: a skin (15000) took a year instead of the owner's half a year */
+const ABY_ACX = 1.4;
+function abyDrop(x, z, n) { if (!n || !ABY.acOk) return; n = Math.floor(n * ABY_ACX + Math.random()); const G = abyCoinGeo(), k = Math.min(6, n);
   for (let i = 0; i < k; i++) { const g = new THREE.Group(), f = new THREE.Mesh(G.face, G.fm), r = new THREE.Mesh(G.rim, G.rm); f.rotation.x = Math.PI / 2; g.add(f); g.add(r); g.position.set(x, 1, z); scene.add(g);
     const a = Math.random() * 6.28, sp = 2 + Math.random() * 2; ABY.drops.push({ g, v: Math.floor(n / k) + (i < n % k ? 1 : 0), vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: 5 + Math.random() * 2, t: 0 }); } }
 function abyAmmoDrop(x, z, n) { const g = new THREE.Group(), L = c => new THREE.MeshLambertMaterial({ color: c });
@@ -26029,10 +26037,11 @@ try { document.head.appendChild(Object.assign(document.createElement('style'), {
    ammo is kept dear on purpose (it should stay scarce); relic coins are capped at 5 packs a week (they're the dungeon currency).
    Not sold on purpose: boss seals, collectibles, immortal gear. */
 // (no loop: nothing bought here sells to a villager — even a generous one, ×1.8 — for more coins per gem than buying coins directly)
-/* owner 7 Dec 「我们买的资源都好便宜，全部要贵很多」 → everything here ×5 (GEM_X), the 余烬币 pack too, so 1 晶石 is now worth 4 余烬币
-   (was 20). Prices below stay written in the OLD units; the ×5 is applied right after the list and to every later GSHOP.push.
+/* owner 7 Dec 「我们买的资源都好便宜，全部要贵很多」 → ×5 (GEM_X). Owner 24 Dec 「让全部货币在一个合理的价格上」: ×5 made a 40-晶石 draw give
+   ≈ 100 晶石 worth of materials and one hour of play worth hundreds of 晶石, so the shop was pointless → GEM_X 2: twice the first prices,
+   1 晶石 = 10 余烬币, one draw ≈ what it costs. Prices below stay written in the OLD units; GEM_X is applied right after the list and to every later GSHOP.push.
    econGem() (z_econ.js) divides it back out, so loot / rewards / the price rule keep working in the same coin values. */
-const GEM_X = 5;
+const GEM_X = 2;
 const GSHOP = [
   // [item, amount per pack, price in gems, shelf]   priced against the island merchant: 1000 余烬币 = 50 晶石, so 1 晶石 ≈ 20 币,
   // and every pack costs about 1.5× what the same thing costs in coins (buying with gems is the convenient way, not the cheap way)
@@ -29018,7 +29027,7 @@ function abyShopOpen() { let m = $('abyShopM'); if (m) m.remove(); m = document.
   '@media (orientation:landscape) and (max-height:500px){.absh{padding:4px 10px}.abdf{width:40px;height:40px}.absg{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}}';
   document.head.appendChild(st); } catch (e) { } }
 /* ============ one price rule for every trade (owner 18 Nov) ============
-   (owner 7 Dec: the resource shop is ×5 now — GEM_X in z_gemshop.js; all values here are in the old unit, 1 = 20 余烬币.)
+   (the resource shop charges × GEM_X, z_gemshop.js, 2 since 24 Dec; all values here are in the old unit, 1 = 20 余烬币.)
    Exchange rates: 1 晶石 = 20 余烬币 (resource shop: 1000 币 for 50 晶石); 1 遗物币 = 1.5 晶石 = 30 余烬币 (100 for 150 晶石).
    The 晶石 resource shop (GSHOP) is the reference price of every item. Rules, checked here at start-up:
    - buying with anything else costs MORE than the 晶石 price: the island merchant (even with the full 讨价还价 talent -15%),
@@ -32412,7 +32421,7 @@ questEnsure = (o => function () {
   const R = mulberry32(strSeed(today + '|' + (Acct.cur || S.name || '') + '|td')), t = [];
   const fight = QPOOL.filter(q => TD_FIGHT.includes(q.k) && (q.k !== 'boss' || S.level >= 6)), other = QPOOL.filter(q => !TD_FIGHT.includes(q.k) && tdOk(q));
   const take = (pool, n) => { for (let i = 0; i < n && pool.length; i++) { const q = pool.splice(Math.floor(R() * pool.length), 1)[0], nn = Math.round(q.n[0] + R() * (q.n[1] - q.n[0])), m = QMAT[Math.floor(R() * QMAT.length)];
-    t.push({ k: q.k, n: nn, p: 0, c: 0, tier: lvTier(), coin: Math.round(18 * (1 + S.level * .06) * (q.k === 'boss' ? 1.6 : q.x || 1)), mat: m[0], mq: m[1] }); } };
+    t.push({ k: q.k, n: nn, p: 0, c: 0, tier: lvTier(), coin: Math.round(18 * (1 + S.level * .06) * coinK() * (q.k === 'boss' ? 1.6 : q.x || 1)), mat: m[0], mq: m[1] }); } };
   take(fight, 1); take(other, 2); if (t.length < 3) take(QPOOL.filter(q => !t.some(x => x.k === q.k) && tdOk(q)), 3 - t.length);
   for (const q of t) { const x = keep.find(y => y && y.k === q.k); if (x && Number.isFinite(x.p)) { q.p = Math.min(q.n, x.p); q.c = x.c ? 1 : 0; } }
   S.daily = { d: today, t, bonus: 0 };
@@ -39317,8 +39326,8 @@ petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { if (!
   } catch (e) { } return r; })(petsTick);
 
 /* ---- pet snacks ---- */
-// prices in the old unit; the resource shop's ×5 (GEM_X, owner 7 Dec: 零食太便宜 / 全部要贵很多) makes them 30 / 125 / 450 晶石
-const PSN = { psn1: ['普通宠物零食', 300, 6, 2, '#c98a4a'], psn2: ['特级宠物零食', 1500, 25, 3, '#4aa8ff'], psn3: ['传说宠物零食', 6000, 90, 4, '#ffb43a'] };
+// prices in the old unit × GEM_X = 30 / 125 / 450 晶石 (owner 7 Dec: 零食太便宜 — keep these if GEM_X changes)
+const PSN = { psn1: ['普通宠物零食', 300, 15, 2, '#c98a4a'], psn2: ['特级宠物零食', 1500, 62.5, 3, '#4aa8ff'], psn3: ['传说宠物零食', 6000, 225, 4, '#ffb43a'] };
 const psnP = k => Math.round(PSN[k][2] * (typeof GEM_X !== 'undefined' ? GEM_X : 1));
 for (const k in PSN) { const [n, xp, , r] = PSN[k];
   MAT[k] = { n, c: PSN[k][4], r }; if (!(k in S.inv)) S.inv[k] = 0;
@@ -41657,8 +41666,8 @@ function palHead(ov, box, on) { ov.classList.add('palw'); box.innerHTML = ''; co
   if (on === 'comp') { const q = compReady(); if (q.length) palBtn(r, 'plget', S.isl ? '领取今天的收获' : '回海岛领取收获', () => compCollect(), !S.isl); palEl(r, 'plcap', '床位 <b>' + S.comps.length + '</b>/' + compCap()); }
   else palBtn(r, 'plcap', '宠物窝 <b>' + S.pets.length + '</b>/' + pcap() + (pcap() < 8 ? PAL_PLUS : ''), palRoom, pcap() >= 8);
   palBtn(r, 'pt3i', '!', () => oddsPop(on === 'comp' ? '伙伴说明' : '宠物说明', on === 'comp' ? cp3Help() : pt3Help())); return P; }
-function palRoom() { const c = 1500 * (pcap() - 3), up = f => { f(); S.pcap = pcap() + 1; try { sfx.build(); } catch (e) { } refreshHud(); const g = $('ginfo'); if (g) g.remove(); palDraw(); saveGame(); };
-  oddsPop('宠物窝加 1 个位置', '<div class="plroom"></div>'); const h = document.querySelector('#ginfo .plroom'); if (!h) return; palBtn(h, 'plgo', c + ' 余烬币', () => up(() => { S.coin -= c; }), S.coin < c); palBtn(h, 'plgo two', '120 晶石', () => up(() => { S.gem -= 120; }), (S.gem || 0) < 120); }
+function palRoom() { const c = 1500 * (pcap() - 3), gm = Math.round(c * GEM_X / ECON.GEM_COIN), up = f => { f(); S.pcap = pcap() + 1; try { sfx.build(); } catch (e) { } refreshHud(); const g = $('ginfo'); if (g) g.remove(); palDraw(); saveGame(); };
+  oddsPop('宠物窝加 1 个位置', '<div class="plroom"></div>'); const h = document.querySelector('#ginfo .plroom'); if (!h) return; palBtn(h, 'plgo', c + ' 余烬币', () => up(() => { S.coin -= c; }), S.coin < c); palBtn(h, 'plgo two', gm + ' 晶石', () => up(() => { S.gem -= gm; }), (S.gem || 0) < gm); }
 
 /* list | figure | details */
 function palBody(P, kind, list, tile, sel, pick) { const b = palEl(P, 'plbd'), ro = palEl(b, 'plro'), st = palEl(b, 'plsg'), sd = palEl(b, 'plside');
@@ -59878,7 +59887,7 @@ function bokRch(box) { box.innerHTML = ''; const nc = rchClaimable();
 function bokArc(box) { sarcRender(box); box.querySelectorAll('.sarc').forEach(d => { const i = d.dataset.ch; if (i != null) d.classList.add('tka-' + bokArtN(+i)); }); }
 
 /* ================= 任务 (每日 / 每周 / 成就) ================= */
-const LOGIN_IT = [{ coin: 40 }, { med: 3 }, { powder: 8, ammo: 90 }, { circuit: 4 }, { steel: 2, coin: 120 }, { serum: 2, crystal: 1 }, { heart: 1, coin: 300 }];   // the same as LOGIN[i].f in h_loop.js
+const LOGIN_IT = [{ get coin() { return 40 * lvTier(); } }, { med: 3 }, { powder: 8, ammo: 90 }, { circuit: 4 }, { steel: 2, get coin() { return 120 * lvTier(); } }, { serum: 2, crystal: 1 }, { heart: 1, get coin() { return 300 * lvTier(); } }];   // the same as LOGIN[i].f in h_loop.js
 renderQuest = function () { try { bokQuest(); } catch (e) { console.warn('quest page', e); } };
 function bokQuest() { questEnsure(); weekEnsure(); const box = $('questList'), ov = $('quest'); if (!box || !ov) return;
   const nD = S.login && S.login.pend || S.daily.t.some(q => q.p >= q.n && !q.c) || S.daily.t.every(q => q.c) && !S.daily.bonus, nW = S.weekly.t.some(q => q.p >= q.n && !q.c) || S.weekly.t.every(q => q.c) && !S.weekly.bonus, nA = ACH.filter(a => !a.gone && achDone(a) && !S.ach[a.id]).length;
@@ -59893,7 +59902,7 @@ function bokQuest() { questEnsure(); weekEnsure(); const box = $('questList'), o
     box.appendChild(bokBtn(T2('打开任务书', 'Open the task book') + ' ›', 'line', () => { closePanel('quest'); openPanel('story', renderStory); }));
   } else if (qTab === 'week') {
     box.insertAdjacentHTML('beforeend', bokSec(T2('本周挑战', 'Weekly challenges'), bokLeft(bokMon()) + T2(' 后刷新', ' left')));
-    box.appendChild(bokChest(S.weekly.t, S.weekly.bonus, T2('每周大奖', 'Weekly prize'), { coin: 300, gem: 100, heart: 1, core: 1 }, weekBonus));
+    box.appendChild(bokChest(S.weekly.t, S.weekly.bonus, T2('每周大奖', 'Weekly prize'), { coin: 300 * lvTier(), gem: 100, heart: 1, core: 1 }, weekBonus));
     S.weekly.t.forEach((q, i) => box.appendChild(bokQRow(q, () => weekClaim(i))));
   } else {
     const TL = titleList(), own = TL.filter(t => t.own).length, tw = titleNow(), AL = ACH.filter(a => !a.gone || S.ach[a.id]), got = AL.filter(a => S.ach[a.id]).length;
@@ -60954,6 +60963,7 @@ function pn2Fit(id) { const ov = $(id); if (!ov || !ov.classList.contains('show'
 const dateKey = (d) => { d = d || new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
 const yKey = () => { const d = new Date(); d.setDate(d.getDate() - 1); return dateKey(d); };
 const strSeed = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+const coinK = () => 1 + S.level * .04;   /* daily / weekly goal coins grow with your level (Lv.50 x3, Lv.99 x5) */
 const lvTier = () => Math.max(1, Math.min(10, Math.ceil(S.level / 10)));
 
 /* ---- daily tasks: three a day, picked per character per date ---- */
@@ -60976,7 +60986,7 @@ function questEnsure() {
   const keep = S.daily && S.daily.d === today && Array.isArray(S.daily.t) ? S.daily.t : [];
   const R = mulberry32(strSeed(today + '|' + (Acct.cur || S.name || ''))), pool = QPOOL.slice(), t = [];
   for (let i = 0; i < 3; i++) { const q = pool.splice(Math.floor(R() * pool.length), 1)[0], n = Math.round(q.n[0] + R() * (q.n[1] - q.n[0])), m = QMAT[Math.floor(R() * QMAT.length)];
-    t.push({ k: q.k, n, p: 0, c: 0, tier: lvTier(), coin: Math.round(18 * (1 + S.level * .06) * (q.k === 'boss' ? 1.6 : 1)), mat: m[0], mq: m[1] }); }
+    t.push({ k: q.k, n, p: 0, c: 0, tier: lvTier(), coin: Math.round(18 * (1 + S.level * .06) * coinK() * (q.k === 'boss' ? 1.6 : 1)), mat: m[0], mq: m[1] }); }
   for (const q of t) { const o = keep.find(x => x && x.k === q.k); if (o && Number.isFinite(o.p)) { q.p = Math.min(q.n, o.p); q.c = o.c ? 1 : 0; } }
   S.daily = { d: today, t, bonus: 0 };
 }
@@ -61003,12 +61013,12 @@ function weekEnsure() {
   const keep = S.weekly && S.weekly.d === wk && Array.isArray(S.weekly.t) ? S.weekly.t : [];
   const R = mulberry32(strSeed(wk + '|' + (Acct.cur || S.name || ''))), pool = WPOOL.slice(), t = [];
   for (let i = 0; i < 3; i++) { const q = pool.splice(Math.floor(R() * pool.length), 1)[0], n = Math.round(q.n[0] + R() * (q.n[1] - q.n[0]));
-    t.push({ k: q.k, n, p: 0, c: 0, wk: 1, tier: lvTier(), coin: Math.round(120 * (1 + S.level * .06)), mat: ['steel', 'serum', 'crystal'][i], mq: i === 2 ? 1 : 2 }); }
+    t.push({ k: q.k, n, p: 0, c: 0, wk: 1, tier: lvTier(), coin: Math.round(120 * (1 + S.level * .06) * coinK()), mat: ['steel', 'serum', 'crystal'][i], mq: i === 2 ? 1 : 2 }); }
   for (const q of t) { const o = keep.find(x => x && x.k === q.k); if (o && Number.isFinite(o.p)) { q.p = Math.min(q.n, o.p); q.c = o.c ? 1 : 0; } }
   S.weekly = { d: wk, t, bonus: 0 };
 }
 function weekClaim(i) { const q = S.weekly.t[i]; if (!q || q.p < q.n || q.c) return; q.c = 1; try { gain('coin', q.coin); if (MAT[q.mat]) gain(q.mat, q.mq); sfx.build(); } catch (e) { console.warn(e); } renderQuest(); questBadge(); saveGame(); }
-function weekBonus() { if (!S.weekly.t.every(q => q.c) || S.weekly.bonus) return; S.weekly.bonus = 1; try { addGem(100, '每周大奖'); } catch (e) { } gain('heart', 1); gain('core', 1); gain('coin', 300); banner('每周大奖', '首领之心 + 终焉核心 + 300 余烬币', 3.4); renderQuest(); questBadge(); saveGame(); }
+function weekBonus() { if (!S.weekly.t.every(q => q.c) || S.weekly.bonus) return; S.weekly.bonus = 1; try { addGem(100, '每周大奖'); } catch (e) { } gain('heart', 1); gain('core', 1); gain('coin', 300 * lvTier()); banner('每周大奖', '首领之心 + 终焉核心 + ' + 300 * lvTier() + ' 余烬币', 3.4); renderQuest(); questBadge(); saveGame(); }
 
 /* ---- achievements: milestones with a reward; many unlock a title. A worn title adds a little to your stats
    (and so to 战力). Titles come in five grades; the 神话 ones take months of play. Switch titles on the 角色 page. ---- */
@@ -61111,10 +61121,11 @@ function questBonus() {
 }
 
 /* ---- login streak: 7 days, day 7 gives a Boss Heart, then it starts again ---- */
+/* owner 24 Dec (合理的价格): daily / weekly / sign-in coins hardly grew with your level while a late dungeon run pays 7000 */
 const LOGIN = [
-  { d: '余烬币 ×40', f() { gain('coin', 40); } }, { d: '医疗包 ×3', f() { gain('med', 3); } }, { d: '火药 ×8 · 弹药 ×90', f() { gain('powder', 8); gain('ammo', 90); } },
-  { d: '电子元件 ×4', f() { gain('circuit', 4); } }, { d: '精钢锭 ×2 · 余烬币 ×120', f() { gain('steel', 2); gain('coin', 120); } },
-  { d: '变异血清 ×2 · 腐化晶体 ×1', f() { gain('serum', 2); gain('crystal', 1); } }, { d: '首领之心 ×1 · 余烬币 ×300', f() { gain('heart', 1); gain('coin', 300); } }
+  { get d() { return '余烬币 ×' + 40 * lvTier(); }, f() { gain('coin', 40 * lvTier()); } }, { d: '医疗包 ×3', f() { gain('med', 3); } }, { d: '火药 ×8 · 弹药 ×90', f() { gain('powder', 8); gain('ammo', 90); } },
+  { d: '电子元件 ×4', f() { gain('circuit', 4); } }, { get d() { return '精钢锭 ×2 · 余烬币 ×' + 120 * lvTier(); }, f() { gain('steel', 2); gain('coin', 120 * lvTier()); } },
+  { d: '变异血清 ×2 · 腐化晶体 ×1', f() { gain('serum', 2); gain('crystal', 1); } }, { get d() { return '首领之心 ×1 · 余烬币 ×' + 300 * lvTier(); }, f() { gain('heart', 1); gain('coin', 300 * lvTier()); } }
 ];
 function loginCheck() {
   const today = dateKey(); S.login = S.login || { d: '', s: 0, pend: 0 };
@@ -61981,4 +61992,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798096227').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798098172').catch(()=>{});</script></body></html>
