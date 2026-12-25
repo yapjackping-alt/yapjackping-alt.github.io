@@ -1122,7 +1122,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798185030";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798186015";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -4454,7 +4454,7 @@ function houseTick() {
   // cut away the building you are in, and any building standing between the camera and you
   const hide = new Set(); if (h && !h.roofless) hide.add(h);
   const px = player.pos.x, pz = player.pos.z;
-  for (const o of HOUSES) { if (o.roofless || o === h) continue; if (px > o.x0 - 1.2 && px < o.x1 + 1.2 && o.z0 > pz - .5 && o.z0 < pz + camD + 1) hide.add(o); }
+  for (const o of HOUSES) { if (o.roofless || o === h) continue; if (chsHides(o.x0, o.x1, o.z0, o.z1, 1.2)) hide.add(o); }
   for (const o of _hidden) if (!hide.has(o)) o.shell.forEach(m => { m.visible = true; });
   for (const o of hide) if (!_hidden.has(o)) o.shell.forEach(m => { m.visible = false; });
   _hidden = hide;
@@ -5741,9 +5741,9 @@ function dnState(t) {
 // sky canvas, repainted a few times a second
 const skyCv = document.createElement('canvas'); skyCv.width = 4; skyCv.height = 256; const skyTex = new THREE.CanvasTexture(skyCv);
 (() => { const d = scene.getObjectByName('skydome'); if (d) { d.material.map = skyTex; d.material.needsUpdate = true; } })();
-function paintSky(c) {
+function paintSky(c, m) {
   const g = skyCv.getContext('2d'); if (!g || !g.createLinearGradient) return; const gr = g.createLinearGradient(0, 0, 0, 256);
-  gr.addColorStop(0, c[0]); gr.addColorStop(.3, c[1]); gr.addColorStop(.47, c[2]); gr.addColorStop(.52, c[2]); gr.addColorStop(1, c[3]);
+  gr.addColorStop(0, c[0]); gr.addColorStop(m || .3, c[1]); gr.addColorStop(m ? .487 : .47, c[2]); gr.addColorStop(.52, c[2]); gr.addColorStop(1, c[3]);
   g.fillStyle = gr; g.fillRect(0, 0, 4, 256); skyTex.needsUpdate = true;
 }
 // stars and moon
@@ -5767,17 +5767,22 @@ function placeSky(cam) {
   if (sn) { sn.position.set(cam.position.x - Math.cos(sa) * 300, 25 + Math.sin(sa) * 85, cam.position.z - 330); sn.visible = DN.night < .9; { const w = fpOn() ? (camera.aspect > 1 ? 80 : 60) : 190; if (sn.scale.x !== w) sn.scale.set(w, w, 1); }   /* first person looks right at it: half as big */ if (sn.material) sn.material.opacity = 1 - DN.night * .9; }
   moon.position.set(cam.position.x - Math.cos(ma) * 260, 40 + Math.sin(ma) * 80, cam.position.z - 330); moon.material.opacity = Math.max(0, DN.night - .3) * 1.3; moon.visible = DN.night > .3;
 }
+/* [zenith, half way up, clouds, horizon = the fog as the camera behind you sees it] by day */
+const DN_LAND = { 1: [0x5b8cb0, 0xa6c0cc, 0xf2ece2, 0xc9d6d8], 2: [0x6488a0, 0xb4c0b8, 0xe9e2d6, 0xcfd2c4], 3: [0x5488b4, 0xcfc6a6, 0xf6ead2, 0xe8d6b0], 4: [0x5f7a74, 0x9caa8e, 0xc9ceb8, 0xbac4aa], 5: [0x6596c4, 0xbfd4e4, 0xffffff, 0xe0e9f0], 6: [0x64788a, 0xaaa79e, 0xd2ccc4, 0xc2bcb2], 7: [0x4a84b6, 0xd2b898, 0xf8e6d0, 0xeccba6], 8: [0x46323c, 0x94604e, 0x8a5a50, 0xa8604a], 9: [0x3a3158, 0x7a6896, 0x9a88b4, 0x9c88b2], 10: [0x46282e, 0x9a5746, 0x86504a, 0xa85a44] };
 function dayNightTick(dt) {
   DN.t = DN.fix != null ? DN.fix : !S.started && typeof COVER !== 'undefined' && COVER.on ? COVER.t : ((Date.now() / 1000) % DN_CYCLE) / DN_CYCLE;   /* DN.fix = photo mode's chosen time (z_photo.js) */   // the title screen is always at dusk
   DN.tSky -= dt; if (DN.tSky > 0 && DN._s) { torchTick(); return; } DN.tSky = .25;
   const s = dnState(DN.t); DN._s = s; DN.night = s.night;
   /* owner 23 Dec: over the island (the only place you look at the sky) the day is blue with white clouds, not dusty brown */
   const isl = S.isl && !S.dun ? s.day : 0; if (isl > 0) { s.sky = s.sky.map((c, j) => hexS(lerpC(hexN(c), hexN(DN_BLUE[j]), isl))); s.fog = lerpC(s.fog, 0xbcd6e4, isl); s.fa += (.85 - s.fa) * isl; }
-  paintSky(s.sky);
+  /* mainland: the camera behind you (z_chase.js) sees the horizon. Every land has its own day sky (DN_LAND), and the sky meets the ground in the colour of the fog, so there is no edge where the world ends */
+  const out = !S.isl && !S.dun && S.started; if (out) { let t = 1; try { t = tierAt(player.pos.x, player.pos.z); } catch (e) { } const L = DN_LAND[t] || DN_LAND[1], q = DN.land = DN.land && DN.landT != null ? DN.land.map((c, i) => c === L[i] ? c : lerpC(c, L[i], .22)) : L.slice(); DN.landT = t; const f0 = scene.fog.color.getHex(), fg = DN.hor = lerpC(f0, q[3], s.day * .8), d = s.day * .92 + .08 * (1 - s.night);
+    s.sky = [hexS(lerpC(hexN(s.sky[0]), q[0], d)), hexS(lerpC(lerpC(hexN(s.sky[1]), q[1], d), fg, .12)), hexS(fg), hexS(fg)]; } else { DN.landT = null; DN.hor = null; }
+  paintSky(s.sky, out ? .375 : 0);
   sunLight.color.setHex(s.sun); sunLight.intensity = s.si; fillLight.color.setHex(s.fc); fillLight.intensity = s.fi;
   hemiLight.color.setHex(s.hs); if (hemiLight.groundColor) hemiLight.groundColor.setHex(s.hg); hemiLight.intensity = s.hi;
   scene.fog.near = s.near * (S.isl ? 1.35 : 1); scene.fog.far = s.far * (S.isl ? 1.6 : 1); if (S.isl || !S.started) scene.fog.color.setHex(dnFog(0xa4504a)); starMat.opacity = Math.max(0, s.night - .4) * 1.6;
-  scene.children.forEach(o => { if (o.name === 'cloud' && o.userData.c0 != null) o.material.color.setHex(lerpC(0x000000, o.userData.c0, Math.min(1, s.cl)) ); if (o.name === 'cloud' && S.isl && s.night > .3) o.material.color.setHex(lerpC(o.material.color.getHex(), 0x222c48, Math.min(1, s.night)));   /* moonlit, not dark red */ if (o.name === 'cloud' && isl > 0) o.material.color.setHex(lerpC(o.material.color.getHex(), 0xffffff, isl)); });
+  scene.children.forEach(o => { if (o.name === 'cloud' && o.userData.c0 != null) o.material.color.setHex(lerpC(0x000000, o.userData.c0, Math.min(1, s.cl)) ); if (o.name === 'cloud' && S.isl && s.night > .3) o.material.color.setHex(lerpC(o.material.color.getHex(), 0x222c48, Math.min(1, s.night)));   /* moonlit, not dark red */ if (o.name === 'cloud' && out) o.material.color.setHex(lerpC(o.material.color.getHex(), DN.land[2], s.day * .85)); if (o.name === 'cloud' && isl > 0) o.material.color.setHex(lerpC(o.material.color.getHex(), 0xffffff, isl)); });
   const lab = s.night > .6 ? '夜晚' : s.phase === 'dawn' ? '黎明' : s.phase === 'dusk' ? '黄昏' : '白天';
   if (lab !== DN.label) { const prev = DN.label; DN.label = lab;
     if (prev && S.started && !S.isl) { if (lab === '夜晚') { banner('夜幕降临', '尸潮会来 · 丧尸更多更敏锐 · 经验 +20%', 3.4); sfx.growl(); } else if (lab === '黎明') banner('天快亮了', '撑过了这一夜，尸潮散去', 2.6); } }
@@ -10901,7 +10906,7 @@ const GUIDE = [
     ['bReload', '换弹', '点一下换弹。快速连点两下，切换手上的武器和备用武器'],
     ['bMed', '医疗包', '马上回复生命，右下角小数字是还剩几个'],
     ['skhUp', '神马飞行', '骑着神马时右边出现 ▲ ▼：按住 ▲ 飞高、▼ 降低，降到贴近地面就跟着地面跑；最高能飞到比世界最高的山再高一点。高空不能攻击、也不会被打，要先降下来才能下马（电脑：空格 / F）'],
-    ['bSprint', '奔跑', '把摇杆一直推到最边上就会跑（摇杆变金色），推一半是走路；收回一点或松手就停。翻滚或体力用完也会停。跑会消耗体力，用完会自己慢慢恢复'],
+    ['bSprint', '奔跑', '把摇杆一直推到最边上就会跑（摇杆变金色），推一半是走路；收回一点或松手就停。翻滚或体力用完也会停。跑会消耗体力，用完会自己慢慢恢复。跑一会儿镜头会降到你背后：在画面空的地方滑动可以转头，打架时自动升回上方（设置 → 操作 可以关）'],
     ['bGather', '采集 / 砍树 / 采矿', '靠近树、石头、野果时出现。砍树要斧头，采矿要镐子']]],
   ['海岛和建造', [
     ['bBuild', '建造', '打开建造菜单：墙、地板、楼梯、炮塔、家具。「移动」可以挪东西，「拆除」可以拆掉'],
@@ -13601,7 +13606,7 @@ function rollGo() {
   if (!S.started || S.dead || S.paused || ROLL.cd > 0 || ROLL.t > 0 || (typeof SW !== 'undefined' && SW.b) || S.boat || S.up) return;
   if (S.sta < ROLL.cost) { feed('体力不够翻滚', '#ff9b8a'); return; }
   S.sta -= ROLL.cost * (typeof staCostMul === 'function' ? staCostMul() : 1);
-  let dx = input.mx, dz = input.mz; const l = Math.hypot(dx, dz); if (l < .2) { dx = Math.sin(player.face); dz = Math.cos(player.face); } else { dx /= l; dz /= l; }
+  let [dx, dz] = chsRot(input.mx, input.mz); const l = Math.hypot(dx, dz); if (l < .2) { dx = Math.sin(player.face); dz = Math.cos(player.face); } else { dx /= l; dz /= l; }
   ROLL.dx = dx; ROLL.dz = dz; ROLL.t = ROLL.dur; ROLL.cd = .85; S.invT = Math.max(S.invT || 0, ROLL.dur + .08); player.face = Math.atan2(dx, dz);
   burst(player.pos.x, .3, player.pos.z, 0xc8b8a0, 6, 2.5); try { if (AC) sfxNoise(.18, .08, 900, { f1: 300 }); } catch (e) { }
 }
@@ -22231,9 +22236,10 @@ if (lfW > -.5 && uTw > .5) { vec3 lp = (modelMatrix * vec4(position, 1.)).xyz; v
 if (length(normal) > 2.5) { vLightBack = vLightFront; vIndirectBack = vIndirectFront; }
 #endif`);
     sh.fragmentShader = 'varying vec4 vLh;uniform vec4 uTq;uniform vec3 uTk;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-if (uTq.w > .5 && (vLh.w > .5 || vLh.y + uTk.y > uTq.y + .8)) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), ht = dot(vLh.xyz, hl) / hL;
-  if (hL > 4. && ht > 1. && ht < hL - .8) { float hr = ht / hL * 1.9 + .3, ha = smoothstep(hr * .78, hr, length(vLh.xyz - hl / hL * ht)); if (ha < .99) { vec2 hf = floor(mod(gl_FragCoord.xy, 4.)); float hb = mod(hf.x * 2. + hf.y * 3. + floor(hf.x / 2.) * 5. + floor(hf.y / 2.) * 9., 16.) / 16.; if (hb >= ha) discard; } } }`); };
-  m.customProgramCacheKey = (k => () => 'tw2' + (k || ''))(m === chunkMatL ? 'c' : 'p'); m.needsUpdate = true; }
+if (uTq.w > .5 && (vLh.w > .5 || vLh.y + uTk.y > uTq.y + (uTq.w > 1.5 ? -.65 : .8))) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), ht = dot(vLh.xyz, hl) / hL;
+  if (uTq.w > 1.5 && vLh.w > .5 && length(vLh.xyz) < 3.4) discard;   /* camera behind you: never a crown right before the lens */
+  if (hL > 4. && ht > 1. && ht < hL - .8) { float hr = ht / hL * 1.9 + (uTq.w > 1.5 ? .75 : .3), ha = smoothstep(hr * .78, hr, length(vLh.xyz - hl / hL * ht)); if (ha < .99) { vec2 hf = floor(mod(gl_FragCoord.xy, 4.)); float hb = mod(hf.x * 2. + hf.y * 3. + floor(hf.x / 2.) * 5. + floor(hf.y / 2.) * 9., 16.) / 16.; if (hb >= ha) discard; } } }`); };
+  m.customProgramCacheKey = (k => () => 'tw3' + (k || ''))(m === chunkMatL ? 'c' : 'p'); m.needsUpdate = true; }
 /* the lit windows and lamps of the same buildings */
 function seeThru(m) { const ob = m.onBeforeCompile, k0 = m.customProgramCacheKey; m.onBeforeCompile = (sh, r) => { if (ob) ob.call(m, sh, r); sh.uniforms.uTq = TWND.u.uTq; sh.uniforms.uTk = TWND.u.uTk;
     sh.vertexShader = 'uniform vec3 uTk;varying vec3 vLw;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
@@ -22243,12 +22249,12 @@ sw = instanceMatrix * sw;
 #endif
 vLw = (modelMatrix * sw).xyz - uTk; }`);
     sh.fragmentShader = 'uniform vec4 uTq;uniform vec3 uTk;varying vec3 vLw;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-if (uTq.w > .5 && vLw.y + uTk.y > uTq.y + .8) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), ht = dot(vLw, hl) / hL; if (hL > 4. && ht > 1. && ht < hL - .8 && length(vLw - hl / hL * ht) < ht / hL * 1.7 + .27) discard; }`); };
-  m.customProgramCacheKey = () => 'st1' + (k0 ? k0.call(m) : ''); m.needsUpdate = true; }
+if (uTq.w > .5 && vLw.y + uTk.y > uTq.y + (uTq.w > 1.5 ? -.65 : .8)) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), ht = dot(vLw, hl) / hL; if (uTq.w > 1.5 && length(vLw) < 3.) discard; if (hL > 4. && ht > 1. && ht < hL - .8 && length(vLw - hl / hL * ht) < ht / hL * 1.7 + .27) discard; }`); };
+  m.customProgramCacheKey = () => 'st2' + (k0 ? k0.call(m) : ''); m.needsUpdate = true; }
 try { seeThru(chunkMatW); } catch (e) { console.warn('see through', e); }
 try { treeWind(chunkMatL); treeWind(PR_MAT()); } catch (e) { console.warn('tree wind', e); }
 petsTick = (o => function () { const r = o.apply(this, arguments); TWND.u.uTw.value = gq === 'low' ? 0 : 1; TWND.u.uTk.value.copy(camera.position); const p = pm.g.position;   /* (three only hands the camera's place to Phong / shader materials) */
-  TWND.u.uTq.value.set(p.x, p.y + 1.1, p.z, (typeof GV !== 'undefined' && GV.on) || S.boat || fpOn() ? 0 : 1); return r; })(petsTick);
+  TWND.u.uTq.value.set(p.x, p.y + 1.1, p.z, (typeof GV !== 'undefined' && GV.on) || S.boat || fpOn() ? 0 : CHS.k > .35 ? 2 : 1); return r; })(petsTick);
 /* ============ 一种模型只存一份 (owner 24 Dec 21:51: 跑图卡死我了) ============
    Measured: 95-99% of every piece of land were copies of the same trees, rocks and wrecks. Each copy had its 1000-2700 triangles written out again
    (land 8: 1.16 million triangles, 141 MB around you), built in JS and sent to the graphics chip again and again while you travel: phones choked on it.
@@ -26269,7 +26275,7 @@ function perfAuto(live) { const max = perfMaxPr(), cur = APERF.pr != null ? APER
 /* fewer pixels were not enough: 12 slow seconds (net) in real play → one 画质 step down (高 → 中 → 低), kept for the next start. A 画质 chosen by hand stays; the player only gets one hint. */
 const PDROP = { bad: 0, told: 0 };
 function perfDrop(live) { if (!APERF.auto || !live || gq === 'low') { PDROP.bad = 0; return; }
-  const cap = typeof FPSC !== 'undefined' && FPSC.cap === 30; PDROP.bad = APERF.fps < (cap ? 22 : 26) ? PDROP.bad + 1 : Math.max(0, PDROP.bad - 2); if (PDROP.bad < 12) return; PDROP.bad = 0;
+  const cap = typeof FPSC !== 'undefined' && FPSC.cap === 30; PDROP.bad = APERF.fps < (cap ? 22 : 26) ? PDROP.bad + 1 : Math.max(0, PDROP.bad - 2); if (PDROP.bad >= 7 && CHS.k > .5 && CHS.set == null) { PDROP.bad = 0; chsSlow(); return; } if (PDROP.bad < 12) return; PDROP.bad = 0;
   if (qualityManual()) { if (!PDROP.told) { PDROP.told = 1; feed(T2('手机有点吃力，可以在「设置 → 画面」把画质调低', 'Your phone is struggling: lower the graphics in Settings'), '#ffd089'); } return; }
   applyQuality(gq === 'high' ? 'mid' : 'low'); feed(T2('为了不卡，画质自动调到「' + QUALITY[gq].n + '」，设置里可以改回来', 'Graphics lowered to keep the game smooth (Settings to change)'), '#7de0ff'); }
 function perfLoop(now) { if (!PERF_ON) return;
@@ -28850,7 +28856,7 @@ function wrunOverWater() { try { const x = player.pos.x, z = player.pos.z; if (S
 terOff = (o => function () { const v = o(); return WRUN.k > .001 && !(typeof WFLY !== 'undefined' && WFLY.on) ? v + WRUN.L * WRUN.k : v; })(terOff);
 skinFxTick = (o => function (dt) { o(dt); try { const want = wrunCan(), T = S.t || 0; wrunLiftTick(dt);
     if (want && !WRUN.on && S.skin !== 'xuanlong') { try { burst(player.pos.x, (fxPY()) + .1, player.pos.z, 0xfff4d8, 10, 3); sfx.pick && sfx.pick(); } catch (e) { } }
-    WRUN.on = want; WRUN.k += ((want ? 1 : 0) - WRUN.k) * Math.min(1, dt * 6); if (WRUN.k < .002) WRUN.k = 0;
+    WRUN.on = want; WRUN.k += ((want ? 1 : 0) - WRUN.k) * Math.min(1, dt * (!want && S.skin === 'xuanlong' ? 4.2 : 6)); if (WRUN.k < .002) WRUN.k = 0;
     const k = WRUN.k;
     if (k > 0) { if (!S.isl && pm && pm.g) pm.g.position.y = ((typeof playerY === 'function' && playerY()) || (typeof hillGy === 'function' ? hillGy() : 0)) + WRUN.L * k + Math.sin(T * 2.4) * .05 * k;
       // gliding pose (owner 28 Nov: lean forward, legs TOGETHER trailing back — no running stride, no running bounce)
@@ -40128,7 +40134,7 @@ drawExtraRadar = (o => function (tx, tz, edgeMark) { o(tx, tz, edgeMark);
    angle, so it looks the same, only "closer"); inside the square of loaded chunks it is cut away so the real ground shows.
    The old fake purple cones round the horizon (a2_world `mountains`) are removed. ---- */
 try { for (const c of mountains.children.slice()) mountains.remove(c); } catch (e) { }
-const MLOD = { list: [], u: { uBox: { value: new THREE.Vector4(0, 0, 0, 0) }, uCam: { value: new THREE.Vector3() }, uFog: { value: new THREE.Color(.6, .5, .5) }, uFN: { value: 50 }, uFF: { value: 150 } } };
+const MLOD = { list: [], u: { uBox: { value: new THREE.Vector4(0, 0, 0, 0) }, uCam: { value: new THREE.Vector3() }, uFog: { value: new THREE.Color(.6, .5, .5) }, uFN: { value: 50 }, uFF: { value: 150 }, uLo: { value: 0 } } };
 function mlodBuild(M) { const N = 64, RR = MTN_REACH(M), st = 2 * RR / N, P = [], C = [], I = [], idx = [], gc = new THREE.Color(biomeOf(M.t).g), T = MTN_ST[M.st];
   for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const x = M.x - RR + i * st, z = M.z - RR + j * st, h = mtnOne(M, x, z); idx.push(h);
     P.push(x, Math.max(0, h) - .4, z); const hk = Math.max(0, h) / M.H, g = mtnGrad(x, z).s, rock = Math.min(1, Math.max(0, (g - .3) / .55) * .9 + Math.max(0, hk - .25) * .7), bl = .85 + .3 * _vn(x / 20, z / 20);
@@ -40140,9 +40146,9 @@ function mlodBuild(M) { const N = 64, RR = MTN_REACH(M), st = 2 * RR / N, P = []
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
   mat.onBeforeCompile = sh => { Object.assign(sh.uniforms, MLOD.u);
     sh.vertexShader = 'varying vec3 vML;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvML = position;');
-    sh.fragmentShader = 'varying vec3 vML;\nuniform vec4 uBox;\nuniform vec3 uCam;\nuniform vec3 uFog;\nuniform float uFN;\nuniform float uFF;\n' + sh.fragmentShader
+    sh.fragmentShader = 'varying vec3 vML;\nuniform vec4 uBox;\nuniform vec3 uCam;\nuniform vec3 uFog;\nuniform float uFN;\nuniform float uFF;\nuniform float uLo;\n' + sh.fragmentShader
       .replace('void main() {', 'void main() {\nif (vML.x > uBox.x && vML.x < uBox.y && vML.z > uBox.z && vML.z < uBox.w) discard;')
-      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uFog, min(0.74 + 0.12 * clamp((length(vML - uCam) - 600.0) / 6000.0, 0.0, 1.0), clamp((length(vML - uCam) - uFN) / (uFF - uFN), 0.0, 1.0)));'); };
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uFog, min(0.74 + 0.12 * clamp((length(vML - uCam) - 600.0) / 6000.0, 0.0, 1.0), clamp((length(vML - uCam) - uFN) / (uFF - uFN), 0.0, 1.0)));\ngl_FragColor.rgb = mix(gl_FragColor.rgb, uFog, uLo * (1.0 - smoothstep(0.0, 42.0, vML.y)));'); };   /* uLo: seen from behind you (z_chase.js) the feet of far mountains melt into the haze */
   mat.customProgramCacheKey = () => 'mlod2';
   const m = new THREE.Mesh(g, mat); m.userData.keep = 1; m.userData.M = M; m.matrixAutoUpdate = true; scene.add(m); MLOD.list.push(m); return m; }
 petsTick = (o => function (dt) { o(dt);
@@ -40298,7 +40304,7 @@ try { const b = $('bFire'); if (b && b.addEventListener) {
     if (e.pointerId !== AIM.id) return; const ox = e.clientX - AIM.sx, oy = e.clientY - AIM.sy, d = Math.hypot(ox, oy);
     if (!AIM.on) { if (d < AIM_DEAD || !aimOk()) return; AIM.on = true; if (aimSnp()) { AIM.sc = true; AIM.st0 = aimNow(); } }
     AIM.cancel = AIM.sc && d < AIM_DEAD * .7;
-    if (d >= AIM_DEAD * .7) { AIM.dx = ox / d; AIM.dz = oy / d; }      // the camera looks north: screen right = +x, screen down = +z
+    if (d >= AIM_DEAD * .7) { [AIM.dx, AIM.dz] = chsRot(ox / d, oy / d); }      // the camera looks north: screen right = +x, screen down = +z
     const k = Math.min(1, AIM_R / Math.max(d, 1)); aimKnob(true, ox * k, oy * k);
   });
   b.addEventListener('pointerup', e => { if (e.pointerId === AIM.id) aimEnd(true); });
@@ -40364,7 +40370,7 @@ function aimMove(cx, cy) {
   const ox = cx - AIM.sx, oy = cy - AIM.sy, d = Math.hypot(ox, oy);
   if (!AIM.on) { if (d < AIM_DEAD || !aimOk()) return; AIM.on = true; if (aimSnp()) { AIM.sc = true; AIM.st0 = aimNow(); } }
   AIM.cancel = AIM.sc && d < AIM_DEAD * .7;
-  if (d >= AIM_DEAD * .7) { AIM.dx = ox / d; AIM.dz = oy / d; }
+  if (d >= AIM_DEAD * .7) { [AIM.dx, AIM.dz] = chsRot(ox / d, oy / d); }
   const k = Math.min(1, AIM_R / Math.max(d, 1)); aimKnob(true, ox * k, oy * k);
 }
 function aimFireOff() { try { if (typeof FIREP !== 'undefined') FIREP.clear(); } catch (e) { } if (!keys.Space) input.fire = false; try { $('bFire').classList.remove('on'); } catch (e) { } }
@@ -47196,7 +47202,7 @@ const drM = () => suMat('drm7', { uniforms: { tN: { value: xlSky() } }, transpar
       o *= mix(1., mix(.80, 1.03, hz), ar); o += (vec3(1., .99, 1.05) * (bx * .60 + bt * .30) + vec3(.34, .46, .95) * f2 * .55 * hz + vec3(.60, .16, .55) * f2 * .35 * (1. - hz)) * ar; o += vec3(.9, .88, 1.) * ds(vO.xy * 260. + vO.z * 190., .90, .22) * .16 * ar * smoothstep(.02, .004, fw.y); } o += vec3(.85, .80, 1.) * smoothstep(.72, 1., vC.b) * .12 * arm; { float px = vU.x / 13., q1 = abs(abs(px - .5) - .33), q2 = abs(abs(px - .5) - .285), w1 = fw.x / 13. + .0001, on = (1. - step(.5, vC.r)) * arm * smoothstep(.05, .012, w1); float l1 = smoothstep(.010 + w1, .004, q1), l2 = smoothstep(.0045 + w1, .001, q2); o *= 1. - .72 * l1 * on; o += mix(vec3(.10, .45, 1.), vec3(.75, .10, .70), gr) * l2 * on * (.35 + .35 * sin(uT * 1.4 - vO.y * 4.)); } o *= 1. - uN * .3; gl_FragColor = vec4(o, 1.); }` });
 const drFire = () => suMat('drf5', { transparent: false, vertexColors: false, vertexShader: `varying vec3 vO; void main(){ vO = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`, fragmentShader: `uniform float uT; varying vec3 vO; void main(){ float w = .5 + .5 * sin(uT * 2.1 - vO.y * 6.); gl_FragColor = vec4(mix(vec3(.16, .66, 1.), vec3(.70, .95, 1.), w), 1.); }` });
 /* the cloak: folds in the vertex shader; long uneven tongues that thin out into star dust */
-const drCape = () => suMat('drc5', { uniforms: { tN: { value: xlSky() }, uF: { value: 0 }, uB: { value: new THREE.Vector3(0, -.7, -.7) }, uPh: { value: 0 } }, transparent: true, depthWrite: true, vertexShader: SU_V + `varying float vF, vD; uniform float uF, uPh; uniform vec3 uB; void main(){ vU = uv; vC = color; float t = 1. - uv.y, u = color.r; float ph = u * 30. * color.g + sin(t * 3.4 + uT * .9 + u * 6.) * 1.3 + color.b * 2., fo = sin(ph) + .4 * sin(ph * 2.3 + 1.); float am = (.018 + .10 * t) * color.g; vec3 n = normalize(normal); vF = cos(ph) + .9 * cos(ph * 2.3 + 1.); vD = fo; vec3 p = position + n * fo * am; /* flying: the wind runs through the cloth in waves from the shoulders to the hem, the hem beats, the whole cloak is drawn out behind him */ if (uF > .001) { float c = u - .5 + color.b * .13, q = t * t * (3. - 2. * t), w1 = t * 8.5 - uPh + c * 2.4, w2 = t * 15. - uPh * 1.7 + c * 9., s1 = sin(w1), s2 = sin(w2); vec3 up = normalize(vec3(0., -uB.z, uB.y)); p += (uB * q * 1.25 + up * (s1 * .27 * q + s2 * .085 * t) + vec3(1., 0., 0.) * (sin(uPh * .55 - t * 4. + color.b) * .20 * q + c * q * .55)) * uF; vF += (cos(w1) * 1.5 + cos(w2) * 1.1) * t * uF; vD += (s1 * .7 + s2 * .5) * t * uF; } vec4 w = modelViewMatrix * vec4(p, 1.); vN = normalMatrix * n; vP = w.xyz; gl_Position = projectionMatrix * w; }`,
+const drCape = () => suMat('drc5', { uniforms: { tN: { value: xlSky() }, uF: { value: 0 }, uB: { value: new THREE.Vector3(0, -.7, -.7) }, uPh: { value: 0 } }, transparent: true, depthWrite: true, vertexShader: SU_V + `varying float vF, vD; uniform float uF, uPh; uniform vec3 uB; void main(){ vU = uv; vC = color; float t = 1. - uv.y, u = color.r; float ph = u * 30. * color.g + sin(t * 3.4 + uT * .9 + u * 6.) * 1.3 + color.b * 2., fo = sin(ph) + .4 * sin(ph * 2.3 + 1.); float am = (.018 + .10 * t) * color.g; vec3 n = normalize(normal); vF = cos(ph) + .9 * cos(ph * 2.3 + 1.); vD = fo; vec3 p = position + n * fo * am; /* flying: the wind runs through the cloth in waves from the shoulders to the hem, the hem beats, the whole cloak is drawn out behind him */ if (uF > .001) { float c = u - .5 + color.b * .13, q = t * t * (3. - 2. * t), w1 = t * 6.2 - uPh + c * 1.7, w2 = t * 12. - uPh * 1.6 + c * 5., s1 = sin(w1), s2 = sin(w2); vec3 up = normalize(vec3(0., -uB.z, uB.y)); p += (uB * q * 1.25 + up * (s1 * .17 * q + s2 * .05 * t) + vec3(1., 0., 0.) * (sin(uPh * .55 - t * 4. + color.b) * .20 * q + c * q * .55)) * uF; vF += (cos(w1) * 1.5 + cos(w2) * 1.1) * t * uF; vD += (s1 * .7 + s2 * .5) * t * uF; } vec4 w = modelViewMatrix * vec4(p, 1.); vN = normalMatrix * n; vP = w.xyz; gl_Position = projectionMatrix * w; }`,
   fragmentShader: `uniform sampler2D tW; uniform float uN; varying float vF, vD; ` + SU_V + DR_NEB + `void main(){ float t = 1. - vU.y, u = vC.r; vec3 N = normalize(vN), V = normalize(-vP); if (dot(N, V) < 0.) N = -N; vec3 T = normalize(cross(vec3(0., 1., 0.), N)); N = normalize(N - T * vF * .72); float nv = abs(dot(N, V)), fr = pow(1. - nv, 2.);
     float uu = u + (df4(vec2(u * 5., t * 3. - uT * .10)) - .5) * .12 * t, hp = uu * 5. + .5 + vC.b, hf = abs(fract(hp) - .5) * 2., hm = .50 + (.24 + .28 * dh(vec2(floor(hp), 4.))) * pow(1. - hf, .75), hd = hm - t + (df4(vec2(u * 20., t * 6. - uT * .3)) - .5) * .10; float al = smoothstep(0., .16, hd); if (al < .03) discard; float he = smoothstep(.16, 0., hd);
     vec3 c = neb(vec2(u * 1.6 + vC.b, t * 1.5), V.xy * -1., 1.0 + .35 * t); c *= mix(.26, 1.30, smoothstep(-1.2, 1.2, vD)); vec3 S = normalize((viewMatrix * vec4(.45, .75, .5, 0.)).xyz), H = normalize(S + V); c += vec3(.36, .16, .62) * fr * .8 + vec3(.92, .78, 1.) * pow(max(0., dot(N, H)), 26.) * .34;
@@ -55508,7 +55514,7 @@ function c6Big(L, ch, q) { if (q.kind === 'court' || q.kind === 'play' || q.kind
   ch.obs.push(addBox(q.x, q.z, q.hw, q.hd, { g: 'metal' })); C6.solid.push({ x0: q.x - q.hw, x1: q.x + q.hw, z0: q.z - q.hd, z1: q.z + q.hd, m, ch, h });
   /* what stays when the house is lifted out of your view: the outline of its foot */ const F = new BKit(L, q.x, 0, q.z, 0); for (const s of [-1, 1]) { F.box(0, .5, s * (q.hd - .16), q.hw * 2 - .04, 1, .28, 0x7c766c, BT_.conc); F.box(s * (q.hw - .16), .5, 0, .28, 1, q.hd * 2 - .04, 0x7c766c, BT_.conc); } F.top(0, .06, 0, q.hw * 2 - .5, q.hd * 2 - .5, 0x5a5650, BT_.conc); }
 /* a building between the camera and you is lifted out of view (same rule as houseTick for the ones you can enter) */
-function c6Hide() { const px = player.pos.x, pz = player.pos.z, A = C6.solid, off = S.isl || S.dun || fpOn(); for (let i = A.length - 1; i >= 0; i--) { const o = A[i]; if (!o.m.parent || chunks.get(ckey(o.ch.cx, o.ch.cz)) !== o.ch) { A.splice(i, 1); continue; } o.m.visible = off || !(px > o.x0 - 1.6 && px < o.x1 + 1.6 && (o.deck ? o.z1 : o.z0) > pz - .5 && o.z0 < pz + camD + 1.5); } }
+function c6Hide() { const px = player.pos.x, pz = player.pos.z, A = C6.solid, off = S.isl || S.dun || fpOn(); for (let i = A.length - 1; i >= 0; i--) { const o = A[i]; if (!o.m.parent || chunks.get(ckey(o.ch.cx, o.ch.cz)) !== o.ch) { A.splice(i, 1); continue; } o.m.visible = off || !(CHS.k > 0 || CHS.h !== Math.PI ? chsHides(o.x0, o.x1, o.z0, o.z1, 1.6) : px > o.x0 - 1.6 && px < o.x1 + 1.6 && (o.deck ? o.z1 : o.z0) > pz - .5 && o.z0 < pz + camD + 1.5); } }
 houseTick = (o => function () { o.apply(this, arguments); if (C6.solid.length) c6Hide(); })(houseTick);
 
 /* goods wagons along z: 0 box 1 open with coal 2 tank */
@@ -63417,7 +63423,9 @@ function mrgNode(node, skip) { const plain = [], other = new Map(), rest = []; l
   return out; }
 /* ---- 1. plants ---- */
 function mrgPlant(g, kind) { const fr = g.userData.fruit; if (!fr || kind === 'coop') return null;
-  const body = mrgNode(g, [fr]), fruit = mrgNode(fr); for (const m of body.concat(fruit)) if (m.geometry) m.geometry.userData.keep = 1; return { body, fruit }; }
+  const body = mrgNode(g, [fr]), fruit = mrgNode(fr); for (const m of body.concat(fruit)) { if (m.geometry) m.geometry.userData.keep = 1; if (m.material === MRG.m) m.material = mrgPlantMat(); } return { body, fruit }; }
+/* own material: bushes and fruit trees open between you and the camera too (z_treewind.js) */
+function mrgPlantMat() { if (!MRG.pm) { MRG.pm = new THREE.MeshLambertMaterial({ vertexColors: true }); try { seeThru(MRG.pm); } catch (e) { } } return MRG.pm; }
 function mrgPlantMake(T) { const g = new THREE.Group(), fr = new THREE.Group(); g.add(fr); g.userData = { fruit: fr }; for (const m of T.body) g.add(m.clone()); for (const m of T.fruit) fr.add(m.clone()); return g; }
 const mrgOk = (() => { try { const g = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat(0x123456)); g.add(m); const c = m.clone(); return c !== m && new THREE.Matrix4().determinant() === 1 && mrgNode(g).length === 1; } catch (e) { return false; } })();   /* false in the headless tests: everything stays as before */
 if (mrgOk) {
@@ -63580,7 +63588,7 @@ wflapTick = (o => function () { if (S.skin !== 'feiying') return o(); })(wflapTi
 /* ============ 玄龙·御星: how he flies (owner 25 Dec 02:57; second make 03:19: 飞行的尾巴很奇怪像蛇，连接也没有很棒，斗篷不会动) ============
    No wings, no halo, and NO dragon body / tail behind him any more (it looked like a snake stuck to his back). The CLOAK flies him: it is torn open by the wind, waves run through it from the shoulders
    to the hem, it is drawn out long (uniforms uF uPh uB in drCape), and out of his two soles come jets of starlight (xlJets). Nothing else lies in the air or on the ground (no discs, no sheets). He lies flat like an arrow; the chest comes up when he shoots or strikes. Lean and drift in turns: flbTick (z_su6.js). */
-const XLF = { due: 0, jk: 0, sp: 0, P: [], od: 0, len: 0, up: 1, was: 0, ph: 0, k: 0, a: new THREE.Vector3(), b: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), q: new THREE.Quaternion() };
+const XLF = { lie: 0, lv: 0, vs: 0, yw: 0, t0: -9, t1: -9, br: 0, pt: 0, bk: 0, gm: null, gp: new THREE.Vector3(), gq: new THREE.Quaternion(), due: 0, jk: 0, sp: 0, P: [], od: 0, len: 0, up: 1, was: 0, ph: 0, k: 0, a: new THREE.Vector3(), b: new THREE.Vector3(), d: new THREE.Vector3(), e: new THREE.Vector3(), q: new THREE.Quaternion() };
 /* two jets of starlight out of the SOLES (owner 25 Dec 03:50: 飞行下面生成的那些好像凭空浮现的贴纸，去贴合他的脚就可以了): each begins exactly at a sole, as wide as the foot, follows the way that foot went, and thins out.
    Per foot a soft sheath of night sky and a bright core, both always turned to the camera, so they never look like a flat picture lying in the air */
 function xlJets() { if (XLF.R) return XLF.R; const N = gq === 'low' ? 14 : gq === 'mid' ? 20 : 28, n = 4 * (N + 1) * 2, U = new Float32Array(n * 3), I = []; for (let s = 0, v = 0; s < 4; s++) for (let i = 0; i <= N; i++) for (let j = 0; j < 2; j++, v++) { U[v * 3] = j; U[v * 3 + 1] = i / N; U[v * 3 + 2] = s; if (i < N && !j) I.push(v, v + 2, v + 1, v + 1, v + 2, v + 3); }
@@ -63590,15 +63598,30 @@ function xlJets() { if (XLF.R) return XLF.R; const N = gq === 'low' ? 14 : gq ==
       vec3 c; float a; if (core > .5) { a = smoothstep(0., .75, e) * pow(1. - t, 2.2); c = mix(vec3(.62, .40, 1.), vec3(1., .97, 1.), smoothstep(.35, .95, e) * (1. - t)); } else { a = smoothstep(.0, .7, e * 1.15 - (n - .3) * (.2 + 1.3 * t)) * out1 * .85; c = neb(vec2(vK.x * .4 + f, d * .22 - uT * .35), vec2(0.), 1.35) + vec3(.16, .05, .30); }
       float st = ds(vec2(vK.x * 5. + f * 7.1, d * 7. - uT * 9.), .80, .20) * smoothstep(0., .3, e) * out1 * (1. - core); gl_FragColor = vec4(c * a + vec3(.95, .9, 1.) * st, clamp(a + st * .6, 0., 1.)) * uK; }` }); M.userData.keep = M.userData.noGlow = 1;
   const m = new THREE.Mesh(g, M); m.frustumCulled = false; m.renderOrder = 5.4; m.visible = false; return XLF.R = { m, N, M }; }
-function xlfCape(dt, k, sp) { const F = SU.M.drc5; if (!F) return; const u = F.uniforms, q = XLF.q; XLF.k += (k * (.35 + .65 * sp) - XLF.k) * Math.min(1, dt * 5); u.uF.value = XLF.k < .004 ? 0 : XLF.k; XLF.ph += dt * (3 + 8.5 * sp); u.uPh.value = XLF.ph; if (k < .01) return; /* straight back in the world, seen from the figure (the cloth is computed in its space) */ pm.g.getWorldQuaternion(q); q.invert(); const f = FCE.on ? FCE.base : pm.g.rotation.y; u.uB.value.set(-Math.sin(f), .06, -Math.cos(f)).applyQuaternion(q).normalize(); }
+function xlfCape(dt, k, sp) { const F = SU.M.drc5; if (!F) return; const u = F.uniforms, q = XLF.q; XLF.k += (k * (.35 + .65 * sp) - XLF.k) * Math.min(1, dt * 5); u.uF.value = XLF.k < .004 ? 0 : XLF.k; XLF.ph += dt * (2.6 + 6 * sp); u.uPh.value = XLF.ph; if (k < .01) return; /* straight back in the world, seen from the figure (the cloth is computed in its space) */ pm.g.getWorldQuaternion(q); q.invert(); const f = FCE.on ? FCE.base : pm.g.rotation.y; u.uB.value.set(-Math.sin(f), -.10, -Math.cos(f)).applyQuaternion(q).normalize(); }
 function xlfTick(dt) { const on = xlOn() && !xlFp(), k = on ? WRUN.k : 0, P = XLF.P; if (!on) { P.length = 0; XLF.due = 0; XLF.len = 0; XLF.was = 0; if (XLF.R) XLF.R.m.visible = false; if (XLF.k) { XLF.k = 0; if (SU.M.drc5) SU.M.drc5.uniforms.uF.value = 0; } return; }
   const v = Math.hypot(FLB.vx, FLB.vz), sp = Math.min(1, v / 7), T = S.t || 0;
-  if (WRUN.on && !XLF.was) { XLF.was = 1; xlSnd(.6, 1); } if (!WRUN.on) XLF.was = 0;
+  if (WRUN.on && !XLF.was) { XLF.was = 1; XLF.t0 = T; XLF.yw = pm.g.rotation.y; xlSnd(.6, 1); } if (!WRUN.on && XLF.was) { XLF.was = 0; XLF.t1 = T; XLF.br = XLF.vs; } XLF.vs += (sp - XLF.vs) * Math.min(1, dt * 5);
   if (k > .01) { let fight = mtNow() - XLA.at < 900; try { fight = fight || fceAim() != null || (isMelee() && !!lockTarget); } catch (e) { } XLF.up += ((fight ? 1 : 0) - XLF.up) * Math.min(1, dt * (fight ? 10 : 3.5));
-    const u = 1 - XLF.up, A = (.16 + .62 * u * sp) * k, p = pm.g.rotation.x, f = pm.g.rotation.y, c = 1.15, bz = -c * (Math.sin(p + A) - Math.sin(p)); pm.g.rotation.order = 'YXZ'; pm.g.rotation.x = p + A; pm.g.position.x += bz * Math.sin(f); pm.g.position.z += bz * Math.cos(f); pm.g.position.y += c * (Math.cos(p) - Math.cos(p + A)) + .12 * u * k;
-    pm.body.rotation.x = (.10 + .06 * u) * k; const w = Math.sin(T * 2.2) * .04; pm.legL.rotation.x += ((.12 + .10 * u + w) - pm.legL.rotation.x) * k; pm.legR.rotation.x += ((.42 - .12 * u - w) - pm.legR.rotation.x) * k; pm.legL.rotation.z = -.03 * k; pm.legR.rotation.z = .03 * k; }
+    /* third make (owner 25 Dec 15:27: 飞行怪怪的，动作调一下). u = cruising; lie = how flat he lies: grows with his speed on a soft spring, dips forward when he pushes off and is thrown back when he stops
+       (feet first, chest up), so no pose ever snaps into another. He looks where he flies, his gun points there too, he leans deep into turns and his body comes round a moment after the turn. */
+    const u = 1 - XLF.up, h = Math.min(.05, dt), a0 = T - XLF.t0, a1 = T - XLF.t1, kick = WRUN.on && a0 < .55 ? Math.sin(Math.PI * a0 / .55) * .24 : 0, brake = !WRUN.on && a1 < .8 ? Math.sin(Math.PI * Math.min(1, a1 / .8)) * .62 * XLF.br : 0;
+    const want = (.10 + .56 * u) * XLF.vs * (WRUN.on ? 1 : 0) + (.06 + kick) * u - brake; XLF.lv += ((want - XLF.lie) * 70 - XLF.lv * 13.5) * h; XLF.lie += XLF.lv * h;
+    const f0 = pm.g.rotation.y; { const q = Math.atan2(Math.sin(f0 - XLF.yw), Math.cos(f0 - XLF.yw)); XLF.yw += q * Math.min(1, dt * (6.5 + 14 * XLF.up)); const lag = Math.max(-.8, Math.min(.8, Math.atan2(Math.sin(XLF.yw - f0), Math.cos(XLF.yw - f0)))) * u; pm.g.rotation.y = f0 + lag * k; }
+    const A = XLF.lie * k, B = FLB.r * 1.15 * u * k, p = pm.g.rotation.x, r = pm.g.rotation.z, f = pm.g.rotation.y, c = 1.15, bz = -c * (Math.sin(p + A) - Math.sin(p)), bx = c * (Math.sin(r + B) - Math.sin(r)); pm.g.rotation.order = 'YXZ'; pm.g.rotation.x = p + A; pm.g.rotation.z = r + B; pm.g.position.x += bz * Math.sin(f) + bx * Math.cos(f); pm.g.position.z += bz * Math.cos(f) - bx * Math.sin(f); pm.g.position.y += c * (Math.cos(p) * Math.cos(r) - Math.cos(p + A) * Math.cos(r + B)) + (.12 * u + Math.sin(T * 1.55) * .05) * k;
+    /* one slow wave runs down his back into the legs; braking he pulls the knees in and puts the feet forward */
+    const w = Math.sin(T * 2.1), bt = .10 + .05 * u + .035 * w; pm.body.rotation.x = bt * k; const bk = Math.max(0, -XLF.lie) * 1.2; XLF.bk = bk; const L = (l, x, z) => { l.rotation.x += (x - l.rotation.x) * k; l.rotation.z = z * k; }; L(pm.legL, .10 + .10 * u + .05 * Math.sin(T * 2.1 - 1.1) - bk * .9, -.03); L(pm.legR, .34 - .10 * u + .05 * Math.sin(T * 2.1 - 1.6) - bk * .5, .03);
+    XLF.pt = pm.g.rotation.x + bt * k; if (pm.head) { pm.head.rotation.x = -Math.max(-.3, Math.min(.85, XLF.pt * .80)) * k; pm.head.rotation.y = Math.max(-.5, Math.min(.5, Math.atan2(Math.sin(f0 - f), Math.cos(f0 - f)))) * k; pm.head.rotation.z = -pm.g.rotation.z * .55 * k; } }
+  else { XLF.lie = XLF.lv = XLF.vs = 0; XLF.yw = pm.g.rotation.y; XLF.pt = 0; XLF.bk = 0; }
   pm.g.updateWorldMatrix(true, true); xlfCape(dt, k, sp);
   XLF.due += dt; XLF.jk = k; XLF.sp = sp; }
+/* the weapon while he flies (called by xmTick, z_su13.js, before the hands are laid round it): held where the game holds it, but turned up round his shoulders as far as he lies, so it points the way he flies instead of at the ground */
+function xlfGun() { const k = WRUN.k; if (!(k > .01) || !gun.visible || !wpnModel || XLF.pt === 0) return false; const mel = isMelee(); if (mel && S.swingT > 0) return false;
+  if (!mel && XLF.gm !== wpnModel) { XLF.gm = wpnModel; XLF.gp.copy(gun.position); XLF.gq.copy(gun.quaternion); }
+  if (mel) { /* cruising: one hand. Blades, axes, the disc lie back along his side, spear and trident go ahead like a lance; the free arm lies along the body */ const w = k * (1 - XLF.up); if (w < .01) return false; const ln = S.wp === 'spear' || S.wp === 'trident', f = ln ? [.06, .93, .16] : [.30, -.90, -.30], e = eulerFrom(f, ln ? [1, 0, .2] : [.3, .1, 1]), g = XLF.gp.set(.43, pm.hip + (ln ? .22 : .06), ln ? .20 : .10);
+    gun.position.lerp(g, w); gun.quaternion.slerp(XLF.gq.setFromEuler(new THREE.Euler(e[0], e[1], e[2], gun.rotation.order)), w); const G = [gun.position.x, gun.position.y, gun.position.z]; aimArm(pm.armR, G); const A = pm.armL.rotation; A.set(A.x + (.10 + Math.sin((S.t || 0) * 2.1) * .04 - A.x) * w, A.y * (1 - w), A.z + (-.26 - A.z) * w); pm.armL.scale.y += (1 - pm.armL.scale.y) * w; return false; }
+  const u = 1 - XLF.up, a = -Math.max(-.5, Math.min(1.1, XLF.pt)) * (1 - .22 * u), q = XLF.q.setFromAxisAngle(XLF.e.set(1, 0, 0), a), y = pm.hip + .72;
+  XLF.b.copy(XLF.gp); XLF.b.y -= y; XLF.b.applyQuaternion(q); XLF.b.y += y - .16 * u * k; XLF.b.z -= .05 * u * k; XLF.b.x += .04 * u * k; gun.position.copy(XLF.b); gun.quaternion.copy(XLF.gq).premultiply(q); return true; }
 /* the way each sole went. Runs right before the picture is taken: on the island the figure is lifted (ground height + gliding height) only AFTER skinFxTick, so read there the soles were still on the ground and the jets lay on the grass (owner 25 Dec 04:09) */
 function xlfJet() { const T = S.t || 0, dt = XLF.due, k = XLF.jk, sp = XLF.sp, P = XLF.P; XLF.due = 0; pm.g.updateWorldMatrix(true, true);
   const want = WRUN.on ? .7 + 2.5 * sp : 0; XLF.len += (want - XLF.len) * Math.min(1, dt * (want > XLF.len ? 4 : 7)); const L0 = XLF.len; if (L0 < .12) { if (XLF.R) XLF.R.m.visible = false; if (!WRUN.on) P.length = 0; }
@@ -63610,6 +63633,60 @@ function xlfJet() { const T = S.t || 0, dt = XLF.due, k = XLF.jk, sp = XLF.sp, P
 skinFxTick = (o => function (dt) { o(dt); try { if (S.paused || !pm || !pm.g || !(dt > 0)) return; xlfTick(dt); } catch (e) { if (!XLF.er) { XLF.er = 1; console.warn('xlf', e); } } })(skinFxTick);
 wflapTick = (o => function () { if (S.skin !== 'xuanlong') return o(); })(wflapTick);
 renderer.render = (o => function (sc, cam) { if (XLF.due && sc === scene && cam === camera) { try { xlfJet(); } catch (e) { XLF.due = 0; if (!XLF.ej) { XLF.ej = 1; console.warn('xljet', e); } } } return o.call(this, sc, cam); })(renderer.render);
+/* ============ 背后视角 (owner 25 Dec 15:27: 「可以去做吧」; he had asked for more cameras, I proposed one low camera behind you) ============
+   Running, riding, flying, sailing: the camera comes down behind you, you see where you go and the land in front of you. As soon as you fight (or something comes for you) it rises
+   to the usual view from above, and comes down again when you travel on. Never in dungeons, houses, caves, upstairs, while building or in first person.
+   CHS.h   = the way the camera looks, as an angle like player.face (π = north = the old fixed camera). EVERYTHING that turns a finger into a direction must go through chsRot(x, y)
+             (screen right / down → world x / z): walking (d_main.js), rolling (z_juice.js), dragging the fire button (z_aim2.js). A new control has to do the same.
+   CHS.k   = 0 from above … 1 behind you. The heading stays the same when it rises, so your thumb never suddenly means another direction. It comes slowly round behind you while you
+             travel (not while you run toward the camera), and you turn it yourself by dragging on the open picture (PC: right mouse button).
+   Never inside the ground: chsClear lifts it over slopes. Walls and trees between it and you: the hole of z_treewind.js reaches lower down while CHS.k > .35 (uTq.w = 2).
+   How far you see: fog ends where the loaded world ends (chsFog), VIEW.cap = grass. Setting: 操作 → 跑动时镜头在背后 (ember_chase; nobody has chosen: on, except on 低画质, because seeing further costs more; when a phone gets too slow it is switched off before the quality is lowered, chsSlow). */
+const CHS = { set: (() => { try { return localStorage.getItem('ember_chase'); } catch (e) { return null; } })(), get on() { return CHS.set == null ? gq !== 'low' : CHS.set !== '0'; }, h: Math.PI, k: 0, e: 0, want: 0, go: 0, fT: -99, man: -99, tilt: 0, lift: 0, x: 0, y: 0, z: 0, px: null, pz: 0, v: 0, dir: 0, drag: null, hs: 0, cap0: 0, p: new THREE.Vector3(), a: new THREE.Vector3() };
+const chsW = a => Math.atan2(Math.sin(a), Math.cos(a));
+function chsRot(x, y) { const h = CHS.h; if (h === Math.PI || fpOn()) return [x, y]; const s = Math.sin(h), c = Math.cos(h); return [-c * x - s * y, s * x - c * y]; }
+/* places that are built to be looked into from above */
+function chsInside() { if (S.dun || S.up || S.fall || S.climbA || (S.fl | 0) || (typeof GV !== 'undefined' && GV.on) || curHouse || S.dead) return true; if (S.isl && typeof ID !== 'undefined' && ID.on) return true;
+  if (typeof WRUN !== 'undefined' && WRUN.rf) return true; try { if (CVAE.k > .01 || AR.u.uArOn.value || GL.u.uArOn.value || TKW.cu.uTkOn.value) return true; } catch (e) { } return typeof pvpIn === 'function' && pvpIn(); }
+function chsFight() { const T = S.t || 0; if (input.fire || AIM.on || AIM.sc || AIM.keep > 0 || (AIM.pc && aimPcDown()) || S.swingT > 0 || T - (S.lastHit || -99) < .5) return true; const r = CHS.v > 9 ? 6 : 10, px = player.pos.x, pz = player.pos.z;
+  for (const z of zombies) { if (z.dead || z.mirror || z.slp || !(z.boss || z.chasing || z.angry > 0) || (z.animal && !z.hostile && !(z.angry > 0))) continue; const R = z.boss ? 26 : r; if (Math.abs(z.pos.x - px) < R && Math.abs(z.pos.z - pz) < R && Math.hypot(z.pos.x - px, z.pos.z - pz) < R) return true; } return false; }
+function chsGround(x, z) { let g = -99; try { g = S.isl ? terH(x, z) : hillH(x, z); if (g < -.3 && (S.isl || waterAt(x, z) > .1)) g = -.3; } catch (e) { } return g; }
+/* before you move (d_main.js): what the camera wants */
+function chsTick(dt) { const C = CHS, T = S.t || 0, px = player.pos.x, pz = player.pos.z; if (C.px == null || Math.hypot(px - C.px, pz - C.pz) > 12) { C.px = px; C.pz = pz; C.v = 0; C.jump = 1; }
+  if (dt > 0) { const vx = (px - C.px) / dt, vz = (pz - C.pz) / dt, v = Math.hypot(vx, vz); C.v += (v - C.v) * Math.min(1, dt * 6); if (v > 1.2) C.dir = Math.atan2(vx, vz); } C.px = px; C.pz = pz;
+  const off = !C.on || fpOn() || (typeof newQuiet === 'function' && newQuiet()) || (typeof CINE !== 'undefined' && CINE.on), ins = off || chsInside(); if (ins || chsFight()) { C.fT = T; C.want = 0; C.go = 0; }
+  else if (T - C.fT > 2.2) { const run = C.v > 3.5 && (S.sprint || PT.ride || JSW.on || WRUN.on || S.boat); C.go = run ? C.go + dt : 0; if (C.go > .45 && !C.want) { C.want = 1; if (C.k < .02) { C.lift = 0; C.tilt = 0; chsTip(); } } }
+  if (C.jump) { C.jump = 0; if (ins) { C.k = 0; C.h = Math.PI; } }
+  C.k = Math.max(0, Math.min(1, C.k + (C.want ? dt / 1.15 : -dt / (ins ? .5 : .55)))); C.e = C.k * C.k * (3 - 2 * C.k);
+  /* inside, or switched off: back to north */ if (ins) { const d = chsW(Math.PI - C.h), s = Math.min(Math.abs(d), dt * 2.6); C.h = Math.abs(d) < .004 ? Math.PI : chsW(C.h + Math.sign(d) * s); C.hs = 0; }
+  else { /* round behind you: strongest when you go sideways, nothing when you come toward the camera, soft start and stop */ const d = chsW(C.dir - C.h), a = Math.abs(d), w = C.want && !C.drag && C.v > 1.6 && T - C.man > 1.6 && a < 2.6 ? Math.sin(Math.min(a, 1.5708)) * Math.sign(d) * (.55 + .75 * Math.min(1, C.v / 12)) * (a > 2 ? (2.6 - a) / .6 : 1) : 0; C.hs += (w - C.hs) * Math.min(1, dt * 3.5); C.h = chsW(C.h + C.hs * dt); if (T - C.man > 2.5) C.tilt *= Math.exp(-dt * .8); } }
+function chsTip() { try { if (localStorage.getItem('ember_chtip')) return; localStorage.setItem('ember_chtip', '1'); } catch (e) { return; } banner(T2('镜头到你背后了', 'The camera is behind you now'), T2('在画面空的地方滑动，可以转头看', 'Swipe on the open picture to look round'), 5); }
+function chsSlow() { CHS.set = '0'; try { localStorage.setItem('ember_chase', '0'); } catch (e) { } feed(T2('为了不卡，镜头改回上方；「设置 → 操作」可以再打开背后视角', 'Camera back above you to keep the game smooth (Settings → Controls)'), '#7de0ff'); }
+/* the camera (d_main.js, after its own has been set): from above and from behind are the same thing with other numbers, so it glides from one to the other */
+function chsCam(dt) { const C = CHS; if (C.k <= 0 && C.h === Math.PI) return false; const up = camera.aspect < 1, e = C.e, z = Math.pow(CZ.k, .8), L = (a, b) => a + (b - a) * e;
+  const big = (typeof skhFly === 'function' && skhFly() ? 1.5 : 1) * (PT.ride ? 1.22 : 1) * (S.boat ? 1.9 : 1) * (WRUN.k > .3 ? 1.1 : 1) * (1 + .12 * Math.min(1, C.v / 20));
+  const s = Math.min(1, 1 - Math.exp(-(9 + C.v * .25) * dt)), gy = camGy() + (PT.ride ? .5 : 0); if (C.k < .03) { C.x = camPos.x; C.y = camPos.y - camH; C.z = camPos.z - camD; } C.x += (player.pos.x - C.x) * s; C.z += (player.pos.z - C.z) * s; C.y += (gy - C.y) * Math.min(1, dt * 7);
+  const H0 = camH - .8, D0 = camD * .96, p0 = Math.atan2(H0, D0), r0 = Math.hypot(H0, D0), p1 = Math.max(.10, Math.min(1.05, (up ? .36 : .30) + C.tilt)), r1 = (up ? 10.2 : 8.4) * z * big, p = L(p0, p1) + C.lift * e, r = L(r0, r1);
+  const tx = L(camPos.x, C.x), tz = L(camPos.z - camD * .96, C.z), ty = L(.8 + camPos.y - camH, C.y + 1.5), f = C.h, sx = Math.sin(f), sz = Math.cos(f), P = C.p, A = C.a;
+  const at = q => { const c = Math.cos(q) * r; P.set(tx - sx * c, ty + Math.sin(q) * r, tz - sz * c); return P; };
+  if (e > .02) { /* over the slopes: the smallest extra tilt that clears the ground between you and the camera */ let need = 0; const q0 = L(p0, p1); for (let i = 0; i < 9; i++) { need = i * .11; at(q0 + need); let ok = true; for (let j = 2; j <= 6 && ok; j++) { const u = j / 6; if (ty + (P.y - ty) * u < chsGround(tx + (P.x - tx) * u, tz + (P.z - tz) * u) + .35 + .5 * u) ok = false; } if (ok) break; } C.lift += (need - C.lift) * Math.min(1, dt * (need > C.lift ? 9 : 1.6)); at(q0 + Math.max(C.lift, 0) * e); const g = chsGround(P.x, P.z) + .6; if (P.y < g) P.y = g; } else at(p);
+  /* looking a little over your head, so you stand in the lower half and see far */ A.set(tx + sx * 2.4 * e, ty + (up ? .1 : .5) * e, tz + sz * 2.4 * e); const k = S.shake * (1 - .6 * e); camera.position.set(P.x + rand(-1, 1) * k, P.y + rand(-1, 1) * k * .6, P.z); camera.lookAt(A.x, A.y, A.z); return true; }
+/* a building between you and the camera (houses z = south only, before): asked by houseTick and c6Hide. From behind: only when the camera itself stands in it, the rest is done by the hole */
+function chsHides(x0, x1, z0, z1, m) { const px = player.pos.x, pz = player.pos.z; if (CHS.k <= .35 && CHS.h === Math.PI) return px > x0 - m && px < x1 + m && z0 > pz - .5 && z0 < pz + camD + 1; const c = camera.position; if (CHS.k > .35) return c.x > x0 - .8 && c.x < x1 + .8 && c.z > z0 - .8 && c.z < z1 + .8;
+  /* from above, turned: does the line from you toward the camera cross it? */ const dx = -Math.sin(CHS.h) * (camD + 1), dz = -Math.cos(CHS.h) * (camD + 1); let a = 0, b = 1; for (const [p, d, lo, hi] of [[px, dx, x0 - m, x1 + m], [pz, dz, z0 - m * .3, z1 + m * .3]]) { if (Math.abs(d) < 1e-4) { if (p < lo || p > hi) return false; continue; } let u = (lo - p) / d, v = (hi - p) / d; if (u > v) [u, v] = [v, u]; a = Math.max(a, u); b = Math.min(b, v); } return a <= b; }
+/* how far the picture goes: grass and shadows, and the fog that hides the end of the loaded world */
+const chsQ = () => gq === 'low' ? { cap: 42, ring: 2 } : gq === 'mid' ? { cap: 46, ring: 2 } : { cap: 50, ring: 3 };
+viewRing = (o => function (px, pz, max) { const n = o(px, pz, max); return CHS.want && !S.isl ? Math.max(n, chsQ().ring) : n; })(viewRing);
+renderer.render = (o => function (sc, cam) { const e = CHS.e; if (sc !== scene || cam !== camera || e <= .001 || (typeof PH !== 'undefined' && PH.on)) { if (CHS.cap0) { MLOD.u.uLo.value = 0; VIEW.cap = CHS.cap0; CHS.cap0 = 0; } return o.apply(this, arguments); }
+  if (!CHS.cap0) CHS.cap0 = VIEW.cap; VIEW.cap = CHS.cap0 + (chsQ().cap - CHS.cap0) * e; const F = sc.fog; if (!F || S.isl) return o.apply(this, arguments);
+  const n = F.near, f = F.far, end = (LOAD_R + .1) * CH, f1 = Math.min(f, end), hi = typeof SKH !== 'undefined' && SKH.L > 8; F.far = hi ? f : f + (f1 - f) * e; F.near = hi ? n : n + (Math.min(n, f1 * .30) - n) * e; const c0 = F.color.getHex(); if (DN.hor != null) { F.color.setHex(lerpC(c0, DN.hor, e)); MLOD.u.uFog.value.copy(F.color); } MLOD.u.uLo.value = e; try { return o.apply(this, arguments); } finally { F.near = n; F.far = f; F.color.setHex(c0); } })(renderer.render);
+/* ---- turning it yourself: one finger on the open picture ---- */
+{ const ok = e => CHS.k > .3 && CHS.want && !S.paused && !fpOn() && !(typeof PH !== 'undefined' && PH.on) && !(typeof GV !== 'undefined' && GV.on) && (e.pointerType !== 'mouse' || e.button === 2);
+  canvas.addEventListener('pointerdown', e => { if (CHS.drag && CHS.drag.id !== e.pointerId) { CHS.drag = null; return; } if (ok(e)) CHS.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, n: 0 }; });
+  window.addEventListener('pointermove', e => { const D = CHS.drag; if (!D || e.pointerId !== D.id) return; if (CZ.pinch || !CHS.want) { CHS.drag = null; return; } const dx = e.clientX - D.x, dy = e.clientY - D.y; D.x = e.clientX; D.y = e.clientY; D.n += Math.abs(dx) + Math.abs(dy); if (D.n < 8) return; CHS.h = chsW(CHS.h - dx * .0068); CHS.tilt = Math.max(-.24, Math.min(.65, CHS.tilt + dy * .0042)); CHS.hs = 0; CHS.man = S.t || 0; });
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, e => { if (CHS.drag && e.pointerId === CHS.drag.id) CHS.drag = null; }, true); }
+renderSettings = (o => function () { const r = o.apply(this, arguments); try { const box = $('setBox'); if (!box) return r; const w = document.createElement('div'); w.className = 'setrow'; const s = document.createElement('span'); s.textContent = '背后视角'; w.appendChild(s); const op = document.createElement('div'); op.className = 'opts';
+  [[true, '开'], [false, '关']].forEach(([k, n]) => { const b = document.createElement('button'); b.className = 'sbtn' + (CHS.on === k ? ' on' : ''); b.textContent = n; b.addEventListener('click', () => { CHS.set = k ? '1' : '0'; try { localStorage.setItem('ember_chase', CHS.set); } catch (e) { } renderSettings(); }); op.appendChild(b); }); w.appendChild(op); box.appendChild(w); } catch (e) { } return r; })(renderSettings);
 /* ============ first person: your hands and weapon in front of the camera (like PUBG) ============
    A small model hangs off the camera: two sleeved arms holding the weapon in hand (with its skin). It bobs while you
    walk, kicks back and flashes when you shoot, dips while reloading and slashes when you swing a melee weapon.
@@ -63953,7 +64030,7 @@ function xmLegs(dt, f, k) { const B = pm.body; B.updateMatrix(); const inv = XN[
   XM.ex += (Math.min(.14, need + (need ? XM.ex * .9 : 0)) - XM.ex) * Math.min(1, dt * (need ? 20 : 5)); }
 /* not on his feet: the game's leg, with a living knee and ankle */
 function xmLoose(dt, k) { const T = S.t || 0; [pm.legL, pm.legR].forEach((leg, i) => { const g = xmLeg(leg); if (!g) return; const o = i ? -1 : 1; let kn = .12, an = .1;
-    if (PT.ride) { kn = 1.05; an = -.15; } else if (WRUN.on || WRUN.k > .02 || WFLY.on) { kn = (i ? .42 : .14) + Math.sin(T * 2.2 + i * 2) * .05; an = .85; } else if (SWN.on || SW.b) { kn = .30 + .22 * Math.sin(T * 9 + i * Math.PI); an = .95; } else if (ROLL.t > 0) { const q = Math.sin(Math.PI * (1 - ROLL.t / ROLL.dur)); kn = 2.0 * q; an = .5 * q; } else if (S.climbA) { kn = .5 + .45 * Math.sin(T * 6 + i * Math.PI); an = -.1; } else if (S.dead) { kn = i ? .75 : .25; an = .5; }
+    if (PT.ride) { kn = 1.05; an = -.15; } else if (WRUN.on || WRUN.k > .02 || WFLY.on) { const b = XLF.bk; kn = (i ? .40 : .12) + Math.sin(T * 2.1 - 2 - i * .5) * .06 + b * 1.1; an = .85 - Math.min(.9, b * 1.5); } else if (SWN.on || SW.b) { kn = .30 + .22 * Math.sin(T * 9 + i * Math.PI); an = .95; } else if (ROLL.t > 0) { const q = Math.sin(Math.PI * (1 - ROLL.t / ROLL.dur)); kn = 2.0 * q; an = .5 * q; } else if (S.climbA) { kn = .5 + .45 * Math.sin(T * 6 + i * Math.PI); an = -.1; } else if (S.dead) { kn = i ? .75 : .25; an = .5; }
     leg.updateMatrix(); const M = XN[1].copy(leg.matrix); M.multiply(XN[4].makeTranslation(-g.s * .05, 0, 0)); if (ROLL.t > 0) { XN[2].makeRotationX(-kn * .75); M.multiply(XN[2]); } const j = (m, base, y, a) => m.copy(base).multiply(XN[4].makeTranslation(0, y, 0)).multiply(XN[5].makeRotationX(a)).multiply(XN[4].makeTranslation(0, -y, 0)); j(XN[2], M, XML.KN, kn); j(XN[3], XN[2], XML.AN, an); xmEase(i, [XN[1], XN[2], XN[3]], k); xmPut(leg, g, XN[1], XN[2], XN[3]); }); }
 
 /* ---- guns ---- */
@@ -63992,7 +64069,7 @@ function xmFree(a, arm) { if (!(XM.on > 0) || !XM.G) return false; const s = a.s
 function xmTick(dt) { if (S.skin !== 'xuanlong' || !pm || !pm.legL || !xmLeg(pm.legL) || xlFp()) { XM.lx = null; XM.on = 0; XM.own = 0; XM.lh = null; XM.G = null; if (XM.dirty) { XM.dirty = 0; pm.body.position.set(0, 0, 0); pm.body.rotation.z = 0; if (pm.head) pm.head.rotation.set(0, 0, 0); gun.rotation.set(0, 0, 0); wpnKey = ''; equipModel(); } return; }
   XM.dirty = 1; const P = pm.g.position, f = pm.g.rotation.y, gr = xmGround(), px = player.pos.x, pz = player.pos.z; let vx = 0, vz = 0; if (XM.lx != null && dt > 0) { vx = (px - XM.lx) / dt; vz = (pz - XM.lz) / dt; } const jump = XM.lx == null || Math.hypot(px - XM.lx, pz - XM.lz) > 2.5; XM.lx = px; XM.lz = pz; if (jump) vx = vz = 0;
   const k = Math.min(1, dt * 16), ox = XM.vx, oz = XM.vz; XM.vx += (vx - XM.vx) * k; XM.vz += (vz - XM.vz) * k; if (dt > 0) { const q = Math.min(1, dt * 9); XM.ax += ((XM.vx - ox) / dt - XM.ax) * q; XM.az += ((XM.vz - oz) / dt - XM.az) * q; } if (jump) { XM.ax = XM.az = 0; }
-  if (!gr) { XM.eq = XM.on > 0 ? 0 : XM.eq + dt; if (XM.on > 0) { XM.on = 0; pm.body.position.x = pm.body.position.z = 0; pm.body.rotation.z = 0; if (pm.head) pm.head.rotation.z = 0; if (!isMelee() && gun.visible) { wpnKey = ''; equipModel(); } } XM.own = 0; XM.lh = null; XM.G = null; XM.lunge = 0; xmLoose(dt, XM.eq < .25 ? Math.min(1, dt * 14) : 1); return; }
+  if (!gr) { XM.eq = XM.on > 0 ? 0 : XM.eq + dt; if (XM.on > 0) { XM.on = 0; XLF.gm = null; pm.body.position.x = pm.body.position.z = 0; pm.body.rotation.z = 0; if (pm.head) pm.head.rotation.z = 0; if (!isMelee() && gun.visible) { wpnKey = ''; equipModel(); } } XM.own = 0; XM.lh = null; XM.G = null; XM.lunge = 0; if (xlfGun()) XM.own = 1; xmLoose(dt, XM.eq < .25 ? Math.min(1, dt * 14) : 1); return; }
   if (!(XM.on > 0) || jump) { /* he lands / appears: the feet come down from where they are */ const sf = Math.sin(f), cf = Math.cos(f); XM.F.forEach((q, i) => { const s = i ? 1 : -1; q.x = px + cf * s * .14 + sf * (i ? -.12 : .12); q.z = pz - sf * s * .14 + cf * (i ? -.12 : .12); q.yaw = f + s * .13; q.sw = null; q.y = 0; q.pit = 0; }); XM.eq = jump ? 9 : 0; } XM.on = Math.min(1, (XM.on || 0) + dt * 5 + .001); XM.eq += dt;
   /* he spins round faster than feet can step: he turns on the balls of his feet */ XM.F.forEach(q => { const e = xmW(q.yaw - f), o = e - Math.max(-.95, Math.min(.95, e)); if (Math.abs(o) > .001 && !XM.mv) { const c = Math.cos(-o), s = Math.sin(-o), a = q.x - px, b = q.z - pz; q.x = px + a * c + b * s; q.z = pz - a * s + b * c; q.yaw -= o; if (q.sw) { const u = q.sw.x - px, w = q.sw.z - pz; q.sw.x = px + u * c + w * s; q.sw.z = pz - u * s + w * c; q.sw.yaw -= o; } } });
   { const sw = isMelee() && S.swingT > 0 ? 1 - S.swingT / (S.swingD || (RIG[S.wp] || {}).dur || .4) : -1, t = sw < 0 ? 0 : Math.sin(Math.PI * Math.min(1, sw * 1.05)); XM.lunge += (t - XM.lunge) * Math.min(1, dt * 18); }
@@ -64152,6 +64229,7 @@ const SET4 = [
   [/性能|Perf/i, 'gfx', 'more', 'num', '显示帧数', 'Show frame rate'], [/自检|Self/i, 'gfx', 'more', 'check', '画面自检', 'Picture check'],
   [/总音量|Master/i, 'snd', 'vol', 'snd', '总音量', 'Master volume'], [/^音效|SFX|effects/i, 'snd', 'vol', 'bolt', '音效', 'Sound effects', '枪声、脚步、怪物', 'Guns, steps, monsters'], [/环境音|Ambien/i, 'snd', 'vol', 'wind', '环境音', 'Ambience', '风、海浪、虫鸣', 'Wind, waves, insects'],
   [/音乐音量|Music vol/i, 'snd', 'mus', 'snd', '音乐音量', 'Music volume'], [/背景音乐|Music/i, 'snd', 'mus', 'note', '播放背景音乐', 'Play music'],
+  [/背后视角|Camera behind/i, 'ctl', 'view', 'eye', '跑动时镜头在背后', 'Camera behind you while travelling', '跑步、骑马、飞行、开船时镜头降到背后；战斗时自动升回来', 'Comes down behind you when you run, ride or fly; rises again in a fight'],
   [/海岛视角|Island view/i, 'ctl', 'view', 'eye', '海岛上的视角', 'View on the island'],
   [/灵敏度|look speed/i, 'ctl', 'fp', 'hand', '转头速度', 'Look speed'], [/左右位置|left \/ right/i, 'ctl', 'fp', 'arrow', '武器左右位置', 'Weapon left / right'], [/武器大小|weapon: size/i, 'ctl', 'fp', 'size', '武器大小', 'Weapon size'],
   [/指引箭头|Arrow/i, 'ctl', 'help', 'arrow', '脚下的指引箭头', 'Guide arrows at your feet', '指向任务和你在地图上做的标记', 'Point to your quest and map marks'],
@@ -64164,7 +64242,7 @@ function set2Reset(tab) {
   const rm = k => { try { localStorage.removeItem(k); } catch (e) { } };
   if (tab === 'gfx') { rm('ember_qm'); applyQuality(qualityPick()); rm('ember_fps'); FPSC.cap = 60; rm('ember_autopr'); APERF.auto = true; rm('ember_perf'); APERF.show = false; rm('ember_nlight'); try { fxReset(); } catch (e) { } }
   else if (tab === 'snd') { VOL.all = .8; VOL.sfx = 1; VOL.amb = .7; VOL.musOn = true; VOL.mus = .4; try { applyVol(); } catch (e) { } }
-  else if (tab === 'ctl') { rm('ember_garw'); rm('ember_fpsens'); FPX.sens = 100; rm('ember_fpwx'); rm('ember_fpws'); FPX.wx = 0; FPX.ws = 1; }
+  else if (tab === 'ctl') { rm('ember_garw'); rm('ember_chase'); CHS.set = null; rm('ember_fpsens'); FPX.sens = 100; rm('ember_fpwx'); rm('ember_fpws'); FPX.wx = 0; FPX.ws = 1; }
   else { rm('ember_dmgn'); DMGN_OFF = NUM.full = false; }
   renderSettings(); }
 function set4Row(r) { const s = r.querySelector(':scope > span'), old = (s ? s.textContent : r.textContent).trim(), D = SET4.find(d => d[0].test(old)) || [0, 'gen', 'oth', 'dot']; r.dataset.p = D[1]; r.dataset.g = D[2];
@@ -65171,6 +65249,7 @@ function update(dt) {
   if (keys.KeyA || keys.ArrowLeft) mx -= 1; if (keys.KeyD || keys.ArrowRight) mx += 1; if (keys.KeyW || keys.ArrowUp) mz -= 1; if (keys.KeyS || keys.ArrowDown) mz += 1;
   if (S.climbA) { mx = mz = 0; }
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
+  chsTick(dt); [mx, mz] = chsRot(mx, mz);   /* the camera can look any way (z_chase.js) */
   if (!S.dead) {
     sprintTick(dt, ml > .05);
     const spd = moveSpeed() * (S.reload > 0 ? .85 : 1) * (S.sprint ? 1.7 : 1);
@@ -65200,12 +65279,14 @@ function update(dt) {
   // every system runs on its own: one that breaks can't stop the others (effects that never vanish, frozen zombies)
   if (S.isl) SF(islandTick, dt); SF(idefTick, dt); SF(regionTick, dt); SF(portTick); SF(benchTick); SF(gearTick, dt); if (!S.isl) SF(villageTick, dt); SF(waterTick, dt); SF(evTick, dt); SF(streakTick); SF(houseTick); SF(zombieAudio, dt); SF(bodyAudio, dt, ml > .05 && !S.paused); SF(shadowTick, dt, player.pos.x, player.pos.z);
   pm.g.position.x = player.pos.x; pm.g.position.z = player.pos.z; pm.g.rotation.y = player.face;
+  /* what the poses of the last picture added to the height goes first: on the island it stayed in and piled up (flying looks hung 3 m too high there, and higher the more pictures a second) */
+  if (pm.addY && !S.dead) pm.g.position.y -= pm.addY; pm.addY = 0;
   if (!S.dead) { const wd = S.isl || S.up || _wingW() || dryOver(player.pos.x, player.pos.z) ? -1 : waterAt(player.pos.x, player.pos.z), py = playerY(); if (py != null && (S.climbA || Math.abs(pm.g.position.y - py) < .6)) pm.g.position.y = py; else { const hg = py == null && wd <= 0 && typeof hillGy === 'function' ? hillGy() : 0; pm.g.position.y += ((py != null ? py : typeof SWN !== 'undefined' && SWN.on && !S.isl ? SWN.y : wd > 0 ? -Math.min(wd, 1.3) * .55 : hg) - pm.g.position.y) * Math.min(1, dt * (hg ? 14 : 8)); } }      // wading: you sink into rivers
   const sw = Math.sin(player.walk) * .75 * Math.min(1, ml);
   if (S.skin === 'seraph' && typeof WFLY !== 'undefined' && WFLY.on) { const b = Math.sin(S.t * 2.2) * .04; pm.legL.rotation.x = .1 + b; pm.legR.rotation.x = .32 - b; pm.body.position.y = .5 + Math.sin(S.t * 2.2) * .08; }   // floating: legs hang still, no walking   // the winged outfit floats, legs hanging
   else { pm.legL.rotation.x = sw; pm.legR.rotation.x = -sw; pm.body.position.y = Math.abs(Math.sin(player.walk)) * .07 * Math.min(1, ml); }
   SF(updateWorld, player.pos.x, player.pos.z);
-  SF(updateEnemies, dt); SF(zSpecialTick, dt); SF(skinFxTick, dt); SF(fpvTick, dt); SF(merchTick, dt); SF(updateLoot, dt); SF(updateCrates, dt); SF(updateBuilds, dt); SF(updateGhost); SF(updateFx, dt);
+  SF(updateEnemies, dt); SF(zSpecialTick, dt); { const y0 = pm.g.position.y; SF(skinFxTick, dt); if (S.isl) pm.addY = pm.g.position.y - y0; } SF(fpvTick, dt); SF(merchTick, dt); SF(updateLoot, dt); SF(updateCrates, dt); SF(updateBuilds, dt); SF(updateGhost); SF(updateFx, dt);
   // camera follow with shake
   S.shake = Math.max(0, S.shake - dt * 2.2);
   const tx = player.pos.x, tz = player.pos.z + camD, ty = camH + camGy();
@@ -65216,7 +65297,7 @@ function update(dt) {
   if (fp) { const f = player.face, p = FP.pitch + FPX.rec, eye = 1.62 + (typeof PT !== 'undefined' && PT.ride ? .8 : 0) + camGy() + Math.abs(Math.sin(player.walk)) * .05 * Math.min(1, ml);
     camera.position.set(player.pos.x + rand(-1, 1) * S.shake * .2, eye, player.pos.z);   /* riding: a little higher, so you look over the head of your mount */
     camera.lookAt(player.pos.x + Math.sin(f) * Math.cos(p) * 10, eye + Math.sin(p) * 10, player.pos.z + Math.cos(f) * Math.cos(p) * 10); }
-  else camera.lookAt(camPos.x, 0.8 + (camPos.y - camH), camPos.z - camD * .96);
+  else if (!chsCam(dt)) camera.lookAt(camPos.x, 0.8 + (camPos.y - camH), camPos.z - camD * .96);
   if (camera.updateMatrixWorld) camera.updateMatrixWorld(); SF(staRingTick, dt); SF(xpPopTick, dt); SF(gatherTick, dt); SF(felledTick, dt); SF(foodSysTick, dt); SF(climbTick, dt); SF(farmTick, dt); SF(dailyTick, dt);
   miniT -= dt; if (miniT <= 0) { miniT = .14; drawMini(); }
   S.saveT += dt; if (S.saveT > 12) { S.saveT = 0; S.dirty = true; saveGame(); markLive(); }
@@ -65272,4 +65353,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798185030').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798186015').catch(()=>{});</script></body></html>
