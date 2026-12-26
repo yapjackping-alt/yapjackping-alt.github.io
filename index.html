@@ -1115,7 +1115,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798279408";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798287146";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -2762,6 +2762,12 @@ function waterSurface(ch, x0, z0) {
    genChunkG is a generator: the same code in the same order (same random stream = same world), it only pauses (yield)
    when this frame's time budget GCK is used up. genChunk() still builds a whole chunk at once (teleports, tests). */
 const GCK = { on: false, end: 0, ms: 4 };
+/* WORK IN THE BACKGROUND SHARES ONE PURSE (25 Dec 16:47, 卡): chunks, grass tiles, animal skins, waterfalls, map tiles each took its own 2-4 ms of the same picture, together more than the picture
+   had. BGT.u = what this frame has already spent; bgLeft(max) = what a job may still take (0 = come back next frame; after 25 hungry frames it gets a little anyway). bgRun(f) books the time.
+   Chunks and grass come first (you see them), everything new that builds in slices must ask here. */
+const BGT = { u: 0, max: 5, w: {} };
+function bgLeft(id, max) { const l = Math.min(max, BGT.max - BGT.u); if (l >= .8) { BGT.w[id] = 0; return l; } if ((BGT.w[id] = (BGT.w[id] | 0) + 1) > 25) { BGT.w[id] = 0; return 1; } return 0; }
+function bgRun(f, a) { const t = gcNow(); try { return f(a); } finally { BGT.u += gcNow() - t; } }
 const gcNow = () => (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 const gcOver = () => GCK.on && gcNow() > GCK.end;
 const CHK_PRE = [], CHK_POST = [];   /* (cx, cz) before / after a chunk is built, before onChunkLoad (z_biome2 uses them) */
@@ -2946,7 +2952,7 @@ function updateChunks(px, pz, force) {
 }
 function unloadAllChunks() { gcFinish(); for (const ch of [...chunks.values()]) { onChunkUnload.forEach(f => f(ch.cx, ch.cz)); unloadChunk(ch); } lastCx = lastCz = 1e9; }
 function updateWorld(px, pz) {
-  if (!S.isl) updateChunks(px, pz);
+  if (!S.isl) bgRun(() => updateChunks(px, pz));
   groundMesh.position.set(Math.round(px / GROUND_TILE) * GROUND_TILE, -2.6, Math.round(pz / GROUND_TILE) * GROUND_TILE);
   mountains.position.set(px, 0, pz);
   for (const f of followers) f.o.position.set(px + f.x, f.y, pz + f.z);
@@ -3027,7 +3033,10 @@ function g1RoadList() { if (G1.road) return G1.road; const o = []; let n = 0; co
   { const pts = []; for (let s = 0; s <= 26; s++) { const a = s / 26 * Math.PI * 2; pts.push(Math.cos(a) * 20, 6660 + Math.sin(a) * 20); } o.push(rFinish({ k: 'gR', pts, w: 9, R: Object.assign({}, rVariant(bv, 'stone'), { w: 9 }), street: true, g1: 1 })); }   /* 钟楼广场 */
   return (G1.road = o); }
 /* metres to the edge of the nearest hand-drawn road (cheap: no chunks involved) */
-function g1RoadD(x, z, skip) { let b = 1e9; for (const r of g1RoadList()) { if (x < r.x0 - 40 || x > r.x1 + 40 || z < r.z0 - 40 || z > r.z1 + 40) continue; const p = r.pts; for (let q = 0; q + 3 < p.length; q += 2) { const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], t = Math.max(0, Math.min(1, ((x - p[q]) * dx + (z - p[q + 1]) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(p[q] + dx * t - x, p[q + 1] + dz * t - z) - r.w / 2; if (d < b) b = d; } } return b; }
+const G1SEG = new Map();   /* 32 m cells → the road pieces that can matter there (up to 70 m away, beyond that the long way): asked thousands of times for the ground, houses and the map */
+function g1RoadD(x, z) { const L = g1RoadList(); if (!G1.road) return g1RoadD0(L, x, z); const i = Math.floor(x / 32), j = Math.floor(z / 32), k = i * 4096 + j; let C = G1SEG.get(k); if (!C) { C = []; const cx = i * 32 + 16, cz = j * 32 + 16; for (const r of L) { if (cx < r.x0 - 95 || cx > r.x1 + 95 || cz < r.z0 - 95 || cz > r.z1 + 95) continue; const p = r.pts; for (let q = 0; q + 3 < p.length; q += 2) { const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((cx - p[q]) * dx + (cz - p[q + 1]) * dz) / l2)); if (Math.hypot(p[q] + dx * t - cx, p[q + 1] + dz * t - cz) - r.w / 2 < 93) C.push(p[q], p[q + 1], dx, dz, l2, r.w / 2, r.x0 - 40, r.x1 + 40, r.z0 - 40, r.z1 + 40); } } G1SEG.set(k, C); }
+  let b = 1e9; for (let q = 0; q < C.length; q += 10) { if (x < C[q + 6] || x > C[q + 7] || z < C[q + 8] || z > C[q + 9]) continue; const dx = C[q + 2], dz = C[q + 3], ax = x - C[q], az = z - C[q + 1]; let t = (ax * dx + az * dz) / C[q + 4]; t = t < 0 ? 0 : t > 1 ? 1 : t; const ex = ax - dx * t, ez = az - dz * t, d = Math.sqrt(ex * ex + ez * ez) - C[q + 5]; if (d < b) b = d; } return b < 65 ? b : g1RoadD0(L, x, z); }
+function g1RoadD0(L, x, z) { let b = 1e9; for (const r of L) { if (x < r.x0 - 40 || x > r.x1 + 40 || z < r.z0 - 40 || z > r.z1 + 40) continue; const p = r.pts; for (let q = 0; q + 3 < p.length; q += 2) { const dx = p[q + 2] - p[q], dz = p[q + 3] - p[q + 1], t = Math.max(0, Math.min(1, ((x - p[q]) * dx + (z - p[q + 1]) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(p[q] + dx * t - x, p[q + 1] + dz * t - z) - r.w / 2; if (d < b) b = d; } } return b; }
 
 /* ---- town houses in rows ---- */
 const G1_PASTEL = [0x9cc2b0, 0xd9bd80, 0xcf937e, 0x93aecb, 0xdcd2bc, 0xc9a0a4, 0xb7c08c];
@@ -22180,10 +22189,10 @@ petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { windS
    overshoot (damped spring), like real grass. GPUSH.u.uPush = 12 slots vec4(x, z, radius, strength): you (now + a short
    trail of where you were), the 6 nearest zombies / animals / pets / companions. Used by the island lawn (z_terpaint)
    and the mainland grass (z_gfx) through gpushGLSL(). */
-const GPUSH = { u: { uPn: { value: 0 }, uPush: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 1, 0)) } }, trail: [], puffs: [], wt: 0, tT: 0, lx: null, lz: null };
+const GPUSH = { u: { uPn: { value: 0 }, uPc: { value: new THREE.Vector2() }, uPush: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 1, 0)) } }, trail: [], puffs: [], wt: 0, tT: 0, lx: null, lz: null };
 function gpushGLSL(hy, k) { k = k || .9; return `
 vec2 pbv=vec2(0.);
-for(int i=0;i<12;i++){ if(float(i)>=uPn) break; vec4 q=uPush[i]; vec2 dd=gp.xz-q.xy; float L=length(dd); if(L<q.z){ float f=1.-L/q.z; f=f*f*(3.-2.*f); pbv+=(L>.001?dd/L:vec2(.7,.7))*f*q.w; }}
+if(uPn>0.&&distance(gp.xz,uPc)<27.) for(int i=0;i<12;i++){ if(float(i)>=uPn) break; vec4 q=uPush[i]; vec2 dd=gp.xz-q.xy; float L=length(dd); if(L<q.z){ float f=1.-L/q.z; f=f*f*(3.-2.*f); pbv+=(L>.001?dd/L:vec2(.7,.7))*f*q.w; }}
 float pbl=length(pbv); if(pbl>1.) {pbv/=pbl; pbl=1.;}
 vec3 pbw=vec3(pbv.x,0.,pbv.y); vec3 pbL=vec3(dot(im3[0],pbw),dot(im3[1],pbw),dot(im3[2],pbw))/max(isc,vec3(1e-4));
 float pbh=${hy}; transformed.x+=pbL.x*pbh*pbh*${k}; transformed.z+=pbL.z*pbh*pbh*${k}; transformed.y-=pbl*abs(pbl)*pbh*pbh*${k * .6};
@@ -22213,7 +22222,7 @@ function gpushTick(dt) {
   try { for (const p of PETS.values()) add(p.pos || (p.g && p.g.position), .7); } catch (e) { }
   try { for (const c of COMPS.values()) add(c.pos || (c.g && c.g.position), .6); } catch (e) { }
   cand.sort((a, b) => a[0] - b[0]); for (const c of cand) { if (n >= 12) break; set(c[1], c[2], c[3], .9); }
-  GPUSH.u.uPn.value = n; for (let i = n; i < 12; i++) V[i].w = 0;
+  GPUSH.u.uPn.value = n; GPUSH.u.uPc.value.set(P.x, P.z); for (let i = n; i < 12; i++) V[i].w = 0;
 }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { gpushTick(dt || 0); } catch (e) { } return r; })(petsTick);
 
@@ -22234,7 +22243,7 @@ swingLand = (o => function () {
    Only with the camera far away (> 4 m): with the eye right at your head "between" had no length and EVERY leaf above eye level went away, all
    crowns in the distance cut flat (owner 23 Dec: 树一下子不见一半，一下子有). */
 const TWND = { u: { uTw: { value: 1 }, uTq: { value: new THREE.Vector4() }, uTk: { value: new THREE.Vector3() } } };
-function treeWind(m) {
+function treeWind(m) { if (m.userData.st) return; m.userData.st = 1;
   const ob = m.onBeforeCompile; m.onBeforeCompile = (sh, r) => { if (ob) ob.call(m, sh, r); Object.assign(sh.uniforms, WIND.u, { uTg: GRS.u.uT, uTw: TWND.u.uTw, uTq: TWND.u.uTq, uTk: TWND.u.uTk });
     sh.vertexShader = 'uniform float uTg;uniform float uTw;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec2 uWo;uniform vec3 uTk;varying vec4 vLh;\n' + sh.vertexShader
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -22249,12 +22258,13 @@ if (lfW > -.5 && uTw > .5) { vec3 lp = (modelMatrix * vec4(position, 1.)).xyz; v
 if (length(normal) > 2.5) { vLightBack = vLightFront; vIndirectBack = vIndirectFront; }
 #endif`);
     sh.fragmentShader = 'varying vec4 vLh;uniform vec4 uTq;uniform vec3 uTk;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-if (uTq.w > .5 && (vLh.w > .5 || vLh.y + uTk.y > uTq.y + (uTq.w > 1.5 ? -.65 : .8))) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), ht = dot(vLh.xyz, hl) / hL;
+/*HOLE*/if (uTq.w > .5 && (vLh.w > .5 || vLh.y + uTk.y > uTq.y + (uTq.w > 1.5 ? -.65 : .8))) { vec3 hl = uTq.xyz - uTk; float hL = length(hl), ht = dot(vLh.xyz, hl) / hL;
   if (hL > 4. && length(vLh.xyz) < (vLh.w > .5 ? 3.4 : 1.5)) discard;   /* never a crown or a wall right before the lens */
-  if (hL > 4. && ht > 0. && ht < hL - .8) { float hr = ht / hL * 1.9 + (uTq.w > 1.5 ? .75 : .3), ha = smoothstep(hr * .78, hr, length(vLh.xyz - hl / hL * ht)); if (ha < .99) { vec2 hf = floor(mod(gl_FragCoord.xy, 4.)); float hb = mod(hf.x * 2. + hf.y * 3. + floor(hf.x / 2.) * 5. + floor(hf.y / 2.) * 9., 16.) / 16.; if (hb >= ha) discard; } } }`); };
+  if (hL > 4. && ht > 0. && ht < hL - .8) { float hr = ht / hL * 1.9 + (uTq.w > 1.5 ? .75 : .3), ha = smoothstep(hr * .78, hr, length(vLh.xyz - hl / hL * ht)); if (ha < .99) { vec2 hf = floor(mod(gl_FragCoord.xy, 4.)); float hb = mod(hf.x * 2. + hf.y * 3. + floor(hf.x / 2.) * 5. + floor(hf.y / 2.) * 9., 16.) / 16.; if (hb >= ha) discard; } } }/*END*/`); };
   m.customProgramCacheKey = (k => () => 'tw4' + (k || ''))(m === chunkMatL ? 'c' : 'p'); m.needsUpdate = true; }
 /* the lit windows and lamps of the same buildings */
-function seeThru(m) { const ob = m.onBeforeCompile, k0 = m.customProgramCacheKey, own = k0 && k0 !== THREE.Material.prototype.customProgramCacheKey; m.onBeforeCompile = (sh, r) => { if (ob) ob.call(m, sh, r); sh.uniforms.uTq = TWND.u.uTq; sh.uniforms.uTk = TWND.u.uTk;
+/* once per material: a second time would declare everything twice, the shader would not compile and all that wears it would vanish */
+function seeThru(m) { if (m.userData.st) return; m.userData.st = 1; const ob = m.onBeforeCompile, k0 = m.customProgramCacheKey, own = k0 && k0 !== THREE.Material.prototype.customProgramCacheKey; m.onBeforeCompile = (sh, r) => { if (ob) ob.call(m, sh, r); sh.uniforms.uTq = TWND.u.uTq; sh.uniforms.uTk = TWND.u.uTk;
     sh.vertexShader = 'uniform vec3 uTk;varying vec3 vLw;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
 { vec4 sw = vec4(transformed, 1.);
 #ifdef USE_INSTANCING
@@ -22273,8 +22283,19 @@ petsTick = (o => function () { const r = o.apply(this, arguments); TWND.u.uTw.va
    violet pillars you could not see yourself). Every solid material in these lists gets it once, right after it was built. */
 const STW = { n: -1, L: () => [TKW, GY, AR, GL, FPL, SA, CR, MS] };
 function stwTick() { let n = 0; const Q = STW.L(); for (const q of Q) n += q.objs ? q.objs.length : 0; if (n === STW.n) return; STW.n = n;
-  for (const q of Q) for (const o of q.objs || []) o.traverse(c => { if (!c.isMesh) return; for (const m of Array.isArray(c.material) ? c.material : [c.material]) if (m && !m.transparent && (m.isMeshLambertMaterial || m.isMeshBasicMaterial) && m !== chunkMatL && m !== chunkMatW && m !== PR_MAT() && !m.userData.st) { m.userData.st = 1; seeThru(m); } }); }
+  for (const q of Q) for (const o of q.objs || []) o.traverse(c => { if (!c.isMesh) return; for (const m of Array.isArray(c.material) ? c.material : [c.material]) if (m && !m.transparent && (m.isMeshLambertMaterial || m.isMeshBasicMaterial) && m !== chunkMatL && m !== chunkMatW && m !== PR_MAT() && !m.userData.st) seeThru(m); }); }
 petsTick = (o => function () { const r = o.apply(this, arguments); try { stwTick(); } catch (e) { } return r; })(petsTick);
+/* ============ 实心的就画实心的 (owner 25 Dec 16:47: 看看到底什么东西那样卡) ============
+   The hole that opens in walls and crowns between you and the camera (z_treewind.js) needs a `discard`, and a phone's graphics chip then draws everything of such a material, also what
+   is hidden behind other houses: whole towns were painted two or three times over. But only the few things ON the line camera → you ever need the hole. So every solid thing wears the
+   plain twin of its material, and only what comes near that line gets the one with the hole, picked anew for every picture. Nothing looks different. */
+const SOL = { P: [], L: [], t: -1, v: [] };
+function solTwin(m) { const t = new THREE.MeshLambertMaterial({ vertexColors: true, side: m.side }); t.onBeforeCompile = (sh, r) => { m.onBeforeCompile.call(m, sh, r); sh.fragmentShader = sh.fragmentShader.replace(/\/\*HOLE\*\/[\s\S]*?\/\*END\*\//, ''); }; t.customProgramCacheKey = () => 'sol' + m.customProgramCacheKey(); t.userData.keep = 1; t.userData.st = 1; /* already patched: stwTick leaves it alone */ SOL.P.push([m, t]); SOL.v.push(m.version); }
+function solTick() { const n = mtNow(), P = SOL.P; for (let i = 0; i < P.length; i++) if (P[i][0].version !== SOL.v[i]) { SOL.v[i] = P[i][0].version; P[i][1].needsUpdate = true; }
+  if (Math.abs(n - SOL.t) > 300) { SOL.t = n; const L = SOL.L = [], c = new THREE.Vector3(); scene.traverseVisible(o => { if (!o.isMesh || o.isInstancedMesh) return; for (const p of P) if (o.material === p[0] || o.material === p[1]) { const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere(); const b = g.boundingSphere; c.copy(b.center).applyMatrix4(o.matrixWorld); L.push([o, p, c.x, c.y, c.z, b.radius * o.matrixWorld.getMaxScaleOnAxis()]); return; } }); }
+  /* the line, a good bit longer than the camera stands away (zoom and scope move it later) */ const Q = TWND.u.uTq.value, on = Q.w > .5, C = camera.position, X = player.pos.x, Y = pm.g.position.y + 1.4, Z = player.pos.z, dx = (C.x - X) * 1.6, dy = (C.y - Y) * 1.6, dz = (C.z - Z) * 1.6, l2 = dx * dx + dy * dy + dz * dz || 1;
+  for (const q of SOL.L) { const o = q[0], ax = q[2] - X, ay = q[3] - Y, az = q[4] - Z; let near = false; if (on) { const t = Math.max(0, Math.min(1, (ax * dx + ay * dy + az * dz) / l2)), r = q[5] + 4, ex = ax - dx * t, ey = ay - dy * t, ez = az - dz * t; near = ex * ex + ey * ey + ez * ez < r * r; } const m = q[1][near ? 0 : 1]; if (o.material !== m && (o.material === q[1][0] || o.material === q[1][1])) o.material = m; } }
+try { solTwin(chunkMatL); solTwin(PR_MAT()); renderer.render = (o => function (sc, cam) { if (sc === scene && cam === camera && S.started && !(this.getRenderTarget && this.getRenderTarget())) try { solTick(); } catch (e) { if (!SOL.e) { SOL.e = 1; console.warn('solid', e); } } return o.apply(this, arguments); })(renderer.render); } catch (e) { console.warn('solid', e); }
 /* ============ 一种模型只存一份 (owner 24 Dec 21:51: 跑图卡死我了) ============
    Measured: 95-99% of every piece of land were copies of the same trees, rocks and wrecks. Each copy had its 1000-2700 triangles written out again
    (land 8: 1.16 million triangles, 141 MB around you), built in JS and sent to the graphics chip again and again while you travel: phones choked on it.
@@ -22389,11 +22410,11 @@ terVert = (o => function (i, j) { o(i, j); if (!TER.mesh) return; const N = TER_
 function tpHash(k, s) { let h = (k * 374761393 + s * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
 /* the painted lawn: all clumps are kept in TPL (place, size, colour); the ones inside the picture (z_view.js) are drawn, all alike */
 const TPL = { n: 0, A: new Float32Array(26000 * 11), mesh: null, b: [1e9, 0, 0, 0] };
-function tplTick() { const m = TPL.mesh; if (!m) return; if (!(S.isl && !S.dun && TPL.n > 0 && VIEW.ok)) { m.visible = false; return; }
-  const B = TPL.b, V = VIEW; if (Math.abs(V.x0 - B[0]) < 3 && Math.abs(V.x1 - B[1]) < 3 && Math.abs(V.z0 - B[2]) < 3 && Math.abs(V.z1 - B[3]) < 3) { m.visible = m.count > 0; return; }
-  TPL.b = [V.x0, V.x1, V.z0, V.z1]; const A = TPL.A, half = gq === 'low'; let a = 0;
-  for (let i = 0, o = 0; i < TPL.n; i++, o += 11) { if ((half && !A[o + 10]) || !V.has(A[o], A[o + 2], 7)) continue; grsPut(m, a++, A[o], A[o + 1], A[o + 2], A[o + 3], A[o + 4], A[o + 5], A[o + 6], A[o + 7], A[o + 8], A[o + 9]); }
-  grsUp(m, a); }
+function tplTick() { const m = TPL.mesh; if (!m) return; const f = TPL.far; if (!(S.isl && !S.dun && TPL.n > 0 && VIEW.ok)) { m.visible = f.visible = false; return; }
+  const B = TPL.b, V = VIEW; if (Math.abs(V.x0 - B[0]) < 3 && Math.abs(V.x1 - B[1]) < 3 && Math.abs(V.z0 - B[2]) < 3 && Math.abs(V.z1 - B[3]) < 3) { m.visible = m.count > 0; f.visible = f.count > 0; return; }
+  TPL.b = [V.x0, V.x1, V.z0, V.z1]; const A = TPL.A, half = gq === 'low', C = camera.position, H = Math.max(0, C.y - V.y - .5), N2 = GRS_NEAR * GRS_NEAR - H * H, thin = H < 8.5; let a = 0, b = 0;   /* near / far model of a clump: z_gfx.js */
+  for (let i = 0, o = 0; i < TPL.n; i++, o += 11) { if ((half && !A[o + 10]) || !V.has(A[o], A[o + 2], 7)) continue; const d2 = (A[o] - C.x) ** 2 + (A[o + 2] - C.z) ** 2, nr = d2 < N2; if (!nr && thin && (i & 1) && d2 > GRS_THIN * GRS_THIN) continue; grsPut(nr ? m : f, nr ? a++ : b++, A[o], A[o + 1], A[o + 2], A[o + 3], A[o + 4], A[o + 5], A[o + 6], A[o + 7], A[o + 8], A[o + 9]); }
+  grsUp(m, a); grsUp(f, b); }
 function tpFlowerGeo() {
   const P = [], C = [], T = [], I = [];
   const quad = (a, b, c, d, col, t) => { const o = P.length / 3; P.push(...a, ...b, ...c, ...d); for (let i = 0; i < 4; i++) { C.push(...col); T.push(t); } I.push(o, o + 1, o + 2, o, o + 2, o + 3); };
@@ -22411,7 +22432,7 @@ function tpFlowerGeo() {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((v, i) => i % 3 === 1 ? 1 : 0), 3)); g.setIndex(I); g.userData.keep = 1; return g; }
 function tpMeshes() {
   if (TPAINT.meshes) return TPAINT.meshes; const M = {};
-  grsGeo(); TPL.mesh = grsMesh(GRS.geo, GRS.mat || (GRS.mat = grsMat()), 26000); scene.add(TPL.mesh);
+  grsGeo(); TPL.mesh = grsMesh(GRS.geo, GRS.mat || (GRS.mat = grsMat()), 26000); TPL.far = grsMesh(GRS.geoF, GRS.mat, 26000); scene.add(TPL.mesh, TPL.far);
   M.flower = new THREE.InstancedMesh(tpFlowerGeo(), grsMat({ flower: 1 }), 4000);
   { const fg = facet(new THREE.CylinderGeometry(1, .92, 1, 6, 1)); M.flag = new THREE.InstancedMesh(fg, new THREE.MeshLambertMaterial({ color: 0xffffff }), 7000); }   // flat flagstones for the path
   const st = new THREE.DodecahedronGeometry(1, 0); M.stone = new THREE.InstancedMesh(st, new THREE.MeshLambertMaterial({ color: 0xffffff }), 3000);
@@ -24919,10 +24940,13 @@ takeDamage = (o => function (n, src) {
   const fl = ABY.fl; let k = 1 - aV('wall'); if (fl.roarDr > ABY.t) k -= aV('a_roar'); if (aN('k_tough') && ABY.t < (fl.swingAt || 0) + 1) k -= aV('k_tough'); n *= Math.max(.5, k);
   if (ABY.shield > 0) { const a = Math.min(ABY.shield, n); ABY.shield -= a; n -= a; burst(player.pos.x, 1.4, player.pos.z, 0x7ae8ff, 4, 3); if (n <= 0) return; }
   if (aN('counter')) fl.counter = ABY.t + 1; if (aN('a_rage')) { fl.rage = (fl.rage || []).filter(t => t > ABY.t); fl.rage.push(ABY.t + 4); }
-  if (S.hp - n <= 0) { if (ABY.revive > 0) { ABY.revive--; S.hp = S.maxHp * aV('undying'); S.invT = 2.5; banner(T2('不死之身', 'Undying'), T2('你又站了起来', 'You rise again'), 2.2); burst(player.pos.x, 1.4, player.pos.z, 0xffd27a, 30, 7); return; }
-    S.hp = 1; S.invT = 9; abyEnd('dead'); return; }
   return o(n, src);
 })(takeDamage);
+/* falling in here, whatever did it. It used to be asked BEFORE armour counted (a blow you would have survived ended the run), and poison went past it altogether: the ordinary
+   death screen came up, the card 不死之身 did nothing and the run was never paid out (25 Dec) */
+playerDie = (o => function () { if (!abyOn()) return o.apply(this, arguments); S.poisonT = 0; if (ABY.result) { S.hp = 1; return; }
+  if (ABY.revive > 0) { ABY.revive--; S.hp = S.maxHp * aV('undying'); S.invT = 2.5; banner(T2('不死之身', 'Undying'), T2('你又站了起来', 'You rise again'), 2.2); burst(player.pos.x, 1.4, player.pos.z, 0xffd27a, 30, 7); return; }
+  S.hp = 1; S.invT = 9; abyEnd('dead'); })(playerDie);
 
 /* ---- shooting and swinging: card triggers, plus the burst-fire card ---- */
 /* ammo per drop follows how many bullets the monster needs (guns with small magazines used to run dry on thick monsters and fall back to fists) */
@@ -26219,13 +26243,16 @@ if (IS_PC) {
 }
 
 /* ---- Esc closes whatever window is on top (any ✕), build mode, or the big map ---- */
-const CLOSE_SEL = '.ovx, .bagx, .bx, .mapx, .stx, [aria-label="关闭"], [id$="Close"], [id$="close"], .dunmx, .skpvx, .fmx, .bxx, .swpx, .wlx, .nvx, .hcx, .pvx, .bkx, .bstx, .lkx, .abyx, .absx';
+const CLOSE_SEL = '.ovx, .bagx, .bx, .abyok, .hzo, [aria-label="关闭"], [id$="Close"], [id$="close"], .dunmx, .skpvx, .fmx, .bxx, .swpx, .wlx, .nvx, .hcx, .pvx, .bkx, .bstx, .lkx, .abyx, .absx';
 function escTop() {
   const vis = el => { if (!el || !el.getBoundingClientRect) return false; const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false;
     const t = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2))); return !!t && (t === el || el.contains(t)); };
+  /* small questions without a ✕ of their own lie on top of everything (.stx / .mapx were in the list above: those are the little › and ⤢ of the HUD, so Esc opened the character page) */
+  for (const [id, f] of [['tlAsk', d => d.querySelector('button').click()], ['t2news', d => d.remove()], ['camxM', () => camxClose()], ['phUI', () => phStop()], ['arcN', () => arcClose()], ['srSafe', d => d.querySelector('.sfx').click()], ['stCardM', d => d.remove()], ['attTrM', d => d.remove()]]) { const d = $(id); if (d) { f(d); return true; } }
   const cands = [...document.querySelectorAll(CLOSE_SEL)].filter(b => !b.classList.contains('ovhide') && vis(b));
   if (cands.length) { cands[cands.length - 1].click(); return true; }
-  const ov = [...document.querySelectorAll('.overlay.show')].pop(); if (ov && ov.id && ov.id !== 'start' && ov.id !== 'chars') { if (ov.id === 'talents') closeTalents(); else closePanel(ov.id); return true; }
+  const ov = [...document.querySelectorAll('.overlay.show')].pop(); if (ov && ov.id && ov.id !== 'start' && ov.id !== 'chars' && ov.id !== 'dead') { if (ov.id === 'talents') closeTalents(); else closePanel(ov.id); return true; }
+  const nd = $('npcDlg'); if (nd && nd.classList.contains('show')) { npcClose(); return true; }
   if (typeof buildOpen !== 'undefined' && buildOpen) { toggleBuild(); return true; }
   return false;
 }
@@ -32820,7 +32847,7 @@ try { renderer.render = (o => function (sc, cam) { const M = renderer.shadowMap;
    stand-in always exists, and (2) the tiles the big map will show when it opens, around you (on the island: the pier world
    view at 灰港码头). Nearest first. */
 function mtPrewarm() { try {
-  if (!S.started || S.dun || S.dead || $('bigmap').classList.contains('show')) return;
+  if (!S.started || S.dun || S.dead || (BGT.u > 2.5 && (MT.pw = (MT.pw | 0) + 1) % 8) || $('bigmap').classList.contains('show')) return;
   const n1 = MT.n1, s1 = MT.T * 2 ** n1, E = 10600;
   for (let i = Math.floor(-E / s1); i <= Math.floor(E / s1); i++) for (let j = Math.floor(-E / s1); j <= Math.floor(E / s1); j++) mtWant(mtGet(n1, i, j, true));
   let cx = player.pos.x, cz = player.pos.z, r = (typeof MP2 !== 'undefined' && MP2.r) || 600;
@@ -38226,16 +38253,16 @@ function DV(key, pal) { const ck = key + (gq === 'low' ? 'l' : ''), had = DVC.C.
   const skinNow = function* (paint, h, boxes) { const lo = [9, 9, 9], hi = [-9, -9, -9]; for (const o of prims) for (let i = 0; i < 3; i++) { if (o.t) { const r = Math.max(o.r[0], o.r[1], o.r[2]); lo[i] = Math.min(lo[i], o.c[i] - r); hi[i] = Math.max(hi[i], o.c[i] + r); } else for (const q of [o.p, o.q]) { lo[i] = Math.min(lo[i], q[i] - q[3]); hi[i] = Math.max(hi[i], q[i] + q[3]); } }
     const inky = prims.some(o => o.ink), f = pal.sk ? lowQ ? 2.6 : 1.3 : lowQ ? 1.4 : 1; h = (h || .036) * f * (pal.fur > .02 ? 1.35 : pal.fur || pal.hair ? 1.12 : 1); boxes = (boxes || []).slice(); if (pal.sk) { /* thin parts (legs, tails) get a finer net of their own, as fine as they are thin */ for (const re of [/^(L\d|[RS]\d|C[RL])/, /^t\d/]) { let r = 9, a = [9, 9, 9], c = [-9, -9, -9]; for (const o of prims) { if (o.t || !re.test(bones[o.b].name)) continue; const m = o.el ? Math.min(...o.el) * 1.25 : Math.min(o.p[3], o.q[3]); if (m > .012) r = Math.min(r, m); for (const q of [o.p, o.q]) for (let i = 0; i < 3; i++) { a[i] = Math.min(a[i], q[i] - q[3] - .06); c[i] = Math.max(c[i], q[i] + q[3] + .06); } } const cell = Math.max(lowQ ? .058 : .032 * (idx.L0 ? 1 : 1.4), r * (lowQ ? 1.15 : .98)); if (r < 9 && cell < h * .9) { if (/L/.test(re.source) && idx.L0 && a[1] < .2) c[1] = Math.min(c[1], (K.by || 1.5) * (lowQ ? .6 : .46)); boxes.push([a, c, cell / f]); } } } const inB = (b, x, y, z, m) => x > b[0][0] + m && x < b[1][0] - m && y > b[0][1] + m && y < b[1][1] - m && z > b[0][2] + m && z < b[1][2] - m;
     const net = function* (lo, hi, h, skip) { const n = [0, 1, 2].map(i => Math.ceil((hi[i] - lo[i]) / h) + 1), id = (i, j, k) => i + n[0] * (j + n[1] * k), V = new Float32Array(n[0] * n[1] * n[2]).fill(1), bs = 6, R = bs * h * .87, lists = new Map();
-      for (let c = 0; c < n[2]; c += bs) { yield; for (let b = 0; b < n[1]; b += bs) for (let a = 0; a < n[0]; a += bs) { const [L, m] = near(lo[0] + (a + bs / 2) * h, lo[1] + (b + bs / 2) * h, lo[2] + (c + bs / 2) * h, R), in1 = m < -R * 1.7; if (m > R * 1.7 + .12) continue; if (!in1) lists.set(a / bs + 1000 * (b / bs) + 1e6 * (c / bs), L);
+      for (let c = 0; c < n[2]; c += bs) { for (let b = 0; b < n[1]; b += bs) for (let a = 0; a < n[0]; a += bs) { yield; /* often: whoever builds this in slices (z_real.js) must be able to stop after a millisecond or two */ const [L, m] = near(lo[0] + (a + bs / 2) * h, lo[1] + (b + bs / 2) * h, lo[2] + (c + bs / 2) * h, R), in1 = m < -R * 1.7; if (m > R * 1.7 + .12) continue; if (!in1) lists.set(a / bs + 1000 * (b / bs) + 1e6 * (c / bs), L);
         for (let k = c; k < Math.min(n[2], c + bs); k++) for (let j = b; j < Math.min(n[1], b + bs); j++) for (let i = a; i < Math.min(n[0], a + bs); i++) V[id(i, j, k)] = in1 ? -1 : field(L, lo[0] + i * h, lo[1] + j * h, lo[2] + k * h); } }
       const cell = new Int32Array(V.length).fill(-1), E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]], e = .004, v = new Float32Array(8);
-      for (let k = 0; k < n[2] - 1; k++) { if (k % 2) yield; for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) { let neg = 0; for (let c = 0; c < 8; c++) { v[c] = V[id(i + (c & 1), j + (c >> 1 & 1), k + (c >> 2))]; if (v[c] < 0) neg++; } if (!neg || neg === 8) continue; const cx = lo[0] + (i + .5) * h, cy = lo[1] + (j + .5) * h, cz = lo[2] + (k + .5) * h; if (skip && boxes.some(b => inB(b, cx, cy, cz, h * (pal.sk ? lowQ ? 2 : 1.4 : 2.4)))) continue;
+      for (let k = 0; k < n[2] - 1; k++) { for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) { let neg = 0; for (let c = 0; c < 8; c++) { v[c] = V[id(i + (c & 1), j + (c >> 1 & 1), k + (c >> 2))]; if (v[c] < 0) neg++; } if (!neg || neg === 8) continue; const cx = lo[0] + (i + .5) * h, cy = lo[1] + (j + .5) * h, cz = lo[2] + (k + .5) * h; if (skip && boxes.some(b => inB(b, cx, cy, cz, h * (pal.sk ? lowQ ? 2 : 1.4 : 2.4)))) continue;
         let x = 0, y = 0, z = 0, m = 0; for (const [a, b] of E) if (v[a] < 0 !== v[b] < 0) { const t = v[a] / (v[a] - v[b]); x += (a & 1) + ((b & 1) - (a & 1)) * t; y += (a >> 1 & 1) + ((b >> 1 & 1) - (a >> 1 & 1)) * t; z += (a >> 2) + ((b >> 2) - (a >> 2)) * t; m++; }
         x = lo[0] + (i + x / m) * h; y = lo[1] + (j + y / m) * h; z = lo[2] + (k + z / m) * h; const L = lists.get(Math.floor(i / bs) + 1000 * Math.floor(j / bs) + 1e6 * Math.floor(k / bs)) || near(x, y, z, .2)[0]; let gx, gy, gz;
         for (let s = FL || pal.sk ? 1 : 0; s < 3; s++) { gx = (field(L, x + e, y, z) - field(L, x - e, y, z)) / (2 * e); gy = (field(L, x, y + e, z) - field(L, x, y - e, z)) / (2 * e); gz = (field(L, x, y, z + e) - field(L, x, y, z - e)) / (2 * e); const l = gx * gx + gy * gy + gz * gz || 1; if (s < 2) { let d = field(L, x, y, z) / l; const st = Math.abs(d) * Math.sqrt(l), sm = h * .7; if (st > sm) d *= sm / st; x -= gx * d; y -= gy * d; z -= gz * d; } else { const w = 1 / Math.sqrt(l); gx *= w; gy *= w; gz *= w; } }
-        let c = paint(x, y, z, gx, gy, gz), kd = 0; const c5 = c[5] || 0; if (inky) { let a = 9, bb = 9, ik = null; for (const o of L) { const d = dP(o, x, y, z); if (o.ink) { if (d < a) { a = d; ik = o.ink; } } else if (d < bb) bb = d; } if (ik) { const m = dvSs(-.015, .03, bb - a); kd = m > .5 ? 1 : 0; const q = typeof ik.c === 'function' ? ik.c(x, y, z) : ik.c; c = dvMix(c, q, m).concat((c[3] || 0) * (1 - m) + (typeof ik.g === 'function' ? ik.g(x, y, z) : ik.g || 0) * m, c[4] == null ? pal.gloss || .25 : c[4]); } } if (FL) furAt(x, y, z, gx, gy, gz, L, c[4]); const [b, w] = weigh(x, y, z, L); cell[id(i, j, k)] = vert([x, y, z], [gx, gy, gz], c, [c[3] || 0, c[4] == null ? pal.gloss || .25 : c[4], kd || c5 * .45], b, w); } }
+        let c = paint(x, y, z, gx, gy, gz), kd = 0; const c5 = c[5] || 0; if (inky) { let a = 9, bb = 9, ik = null; for (const o of L) { const d = dP(o, x, y, z); if (o.ink) { if (d < a) { a = d; ik = o.ink; } } else if (d < bb) bb = d; } if (ik) { const m = dvSs(-.015, .03, bb - a); kd = m > .5 ? 1 : 0; const q = typeof ik.c === 'function' ? ik.c(x, y, z) : ik.c; c = dvMix(c, q, m).concat((c[3] || 0) * (1 - m) + (typeof ik.g === 'function' ? ik.g(x, y, z) : ik.g || 0) * m, c[4] == null ? pal.gloss || .25 : c[4]); } } if (FL) furAt(x, y, z, gx, gy, gz, L, c[4]); const [b, w] = weigh(x, y, z, L); cell[id(i, j, k)] = vert([x, y, z], [gx, gy, gz], c, [c[3] || 0, c[4] == null ? pal.gloss || .25 : c[4], kd || c5 * .45], b, w); if (!(nv & 7)) yield; } }
       const quad = (a, b, c, d, f) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (f) I.push(a, b, c, a, c, d); else I.push(a, c, b, a, d, c); };
-      for (let k = 1; k < n[2] - 1; k++) for (let j = 1; j < n[1] - 1; j++) for (let i = 1; i < n[0] - 1; i++) { const a = V[id(i, j, k)] < 0; if (a !== V[id(i + 1, j, k)] < 0) quad(cell[id(i, j - 1, k - 1)], cell[id(i, j, k - 1)], cell[id(i, j, k)], cell[id(i, j - 1, k)], a); if (a !== V[id(i, j + 1, k)] < 0) quad(cell[id(i - 1, j, k - 1)], cell[id(i - 1, j, k)], cell[id(i, j, k)], cell[id(i, j, k - 1)], a); if (a !== V[id(i, j, k + 1)] < 0) quad(cell[id(i - 1, j - 1, k)], cell[id(i, j - 1, k)], cell[id(i, j, k)], cell[id(i - 1, j, k)], a); } };
+      for (let k = 1; k < n[2] - 1; k++, yield) for (let j = 1; j < n[1] - 1; j++) for (let i = 1; i < n[0] - 1; i++) { const a = V[id(i, j, k)] < 0; if (a !== V[id(i + 1, j, k)] < 0) quad(cell[id(i, j - 1, k - 1)], cell[id(i, j, k - 1)], cell[id(i, j, k)], cell[id(i, j - 1, k)], a); if (a !== V[id(i, j + 1, k)] < 0) quad(cell[id(i - 1, j, k - 1)], cell[id(i - 1, j, k)], cell[id(i, j, k)], cell[id(i, j, k - 1)], a); if (a !== V[id(i, j, k + 1)] < 0) quad(cell[id(i - 1, j - 1, k)], cell[id(i, j - 1, k)], cell[id(i, j, k)], cell[id(i - 1, j, k)], a); } };
     yield* net(lo.map(a => a - h * 2), hi.map(a => a + h * 2), h, 1); for (const b of boxes) yield* net(b[0], b[1], b[2] * (pal.sk && lowQ && b[2] < .021 ? 2.5 : f), 0);
     /* the fur: a coarser net of the same skin, only where hair grows */
     if ((pal.fur || pal.hair) && !(pal.sh && !pal.sh[lowQ ? 0 : 1])) { const S0 = [P, N, C, A, W, J, I].map(a => a.length), n0 = nv, fh = lowQ ? .085 : pal.sk ? .084 : .05; FL = []; yield* net(lo.map(a => a - fh * 2), hi.map(a => a + fh * 2), fh, 0); const T = [P, N, C, A, W, J, I].map((a, i) => a.splice(S0[i])); nv = n0; const ii = T[6], io = []; for (let i = 0; i < ii.length; i += 3) { const q = [ii[i] - n0, ii[i + 1] - n0, ii[i + 2] - n0]; if (Math.max(FL[q[0] * 4], FL[q[1] * 4], FL[q[2] * 4]) > .008) io.push(...q); } furG = { p: T[0], n: T[1], c: T[2], a: T[3], w: T[4], j: T[5], i: io, f: FL }; FL = null; } };
@@ -38274,7 +38301,7 @@ function DV(key, pal) { const ck = key + (gq === 'low' ? 'l' : ''), had = DVC.C.
     /* the saddle: an invisible box on the back; the whole beast is moved so that the rider sits over the pet's own centre */
     if (o.seat) { const s = new THREE.Mesh(new THREE.BoxGeometry(.04, .02, .04), dvMat(key, pal)); s.visible = false; s.position.set(0, o.seat[0], o.seat[1]); B.add(s); R.seat = s; R.halfW = o.seat[2]; if (o.seat[1] || o.drop || o.scale) { const w = new THREE.Group(); w.position.set(0, -(o.drop || 0), -o.seat[1] * (o.scale || 1)); if (o.scale) w.scale.setScalar(R.ws = o.scale); G.add(w); w.add(B); w.add(mesh); if (fm) w.add(fm); } }
     let last = 0; const u = G.userData; if (o.tail) u.tail = bones[bi(o.tail)]; u.head = R.head;
-    u.tick = (dt, T) => { DVC.u.uDt.value = T % 1000; const run = R.gal || 0; R.rk = (R.rk || 0) + (run - (R.rk || 0)) * Math.min(1, dt * 5); for (const [b, w] of sway) { const tl = w.tl == null ? (w.tl = /^t\d/.test(b.name || '') ? 1 : 0) : w.tl, q = T * (w.f || 1.6) * (tl ? .55 : 1) + (w.p || 0), k = (1 + R.rk * .8) * (tl ? .42 : 1); if (w.x || w.run) b.rotation.x = Math.sin(q) * (w.x || 0) * k + (w.run || 0) * R.rk; if (w.y) b.rotation.y = Math.sin(q * .83 + 1) * w.y * k; if (w.z) b.rotation.z = Math.sin(q * .71 + 2) * w.z * k; } if (o.tick) o.tick(R, dt, T); };
+    u.tick = (dt, T) => { DVC.u.uDt.value = T % 1000; const run = R.gal || 0; R.rk = (R.rk || 0) + (run - (R.rk || 0)) * Math.min(1, dt * 5); for (const [b, w] of sway) { const tl = w.tl == null ? (w.tl = /^t\d/.test(b.name || '') ? 1 : 0) : w.tl, q = T * (w.f || 1.6) * (tl ? .55 : 1) + (w.p || 0), k = (1 + R.rk * .8) * (tl ? .42 : 1); if (w.x || w.run) b.rotation.x = Math.sin(q) * (w.x || 0) * k + (w.run || 0) * R.rk + (b.ox || 0); if (w.y) b.rotation.y = Math.sin(q * .83 + 1) * w.y * k; if (w.z) b.rotation.z = Math.sin(q * .71 + 2) * w.z * k; } if (o.tick) o.tick(R, dt, T); };
     const obr = mesh.onBeforeRender; mesh.onBeforeRender = function () { obr && obr.apply(this, arguments); const n = mtNow() / 1000, d = Math.min(.1, last ? n - last : .016); if (n === last) return; last = n; u.tick(d, n); };
     return R; };
   return K; }
@@ -38422,21 +38449,7 @@ BEAST.shuanglang = function () { const K = DV('shuanglang', { fur: .05, rim: 0xd
   for (let i = 0; i < 4; i++) { const f = i < 2, s = i % 2 ? -1 : 1, n = 'L' + (f ? s > 0 ? 0 : 1 : s > 0 ? 2 : 3); dvShard(K, n + 'k', [s * .24, f ? .42 : .5, f ? .5 : -.86], [s * .5, .8, -.9], .26, .035, [.34, .66, .94], Ih); dvShard(K, n + 'k', [s * .22, f ? .32 : .4, f ? .47 : -.84], [s * .3, .4, -1], .2, .028, [.34, .66, .94], Ih); }
   return K.done({ head: 'head', tail: 't0', seat: [1.67, -.02, .34] }); };
 
-/* 哮天犬: a hunting hound of the sky: narrow waist, deep chest, long neck. Warm white, ears and feathering run into vermilion; a flame on the brow, a golden collar, tail and elbows curl like clouds */
-BEAST.xiaotian = function () { const K = DV('xiaotian', { fur: .026, rim: 0xffe2b8, gloss: .35 }); const y = 1.72, W = [.78, .74, .67], S = [.92, .89, .83], R = [.86, .26, .12], Rl = [1, .62, .30], Go = [.88, .62, .20];
-  dvQuad(K, { y, l: .64, c: [.255, .39, .4], w: .19, h: [.225, .28, .32], up: [2.2, 1.16], arc: .55, nr: [.19, .11], short: .4, foot: 'paw', paw: 1.0, lt: .86, nail: 0xd89a30 }); const H = dvHead(K, .3, 1.16); dvCanine(H, 1.06, .9);
-  K.pal.glsl = `void dvPat(vec3 p,vec3 n,inout vec3 c,inout float g){ ${dvHq(K, H, .34)} vec3 v=vec3(.90,.26,.10); if(hk>.01&&hq.y>.06&&hq.z<.2){ float t=(hq.z+.04)/.2; float w=.034*sin(clamp(t,0.,1.)*3.14)*(1.-t*.35); float a=smoothstep(w+.006,w-.004,abs(hq.x))*step(0.,t)*step(t,1.); float b=smoothstep(.012,.004,abs(abs(hq.x)-.045-.05*(1.-t)*(1.-t))-.004)*step(.12,t)*step(t,.7); c=mix(c,v,max(a,b)*hk); g=max(g,max(a,b)*.55*hk); }
-    float l=smoothstep(.5,.14,p.y); c=mix(c,v,l*.75*(1.-hk)); if(p.y>.8&&p.z<.9){ float q=p.z*3.2; float w=abs(p.y-(1.40+.10*sin(q*1.6)))-.0; float e=dvl(w,.011)+dvl(p.y-(1.33+.10*sin(q*1.6+.5)),.006); e*=smoothstep(.62,.45,abs(p.z+.12))*step(.08,abs(p.x)); c=mix(c,vec3(.95,.48,.14),clamp(e,0.,1.)*.95); } }`;
-  K.skin((x, yy, z, nx, ny, nz) => { const [, hy, hz] = K.abs[K.idx.head]; if (z - hz > .49 && Math.abs(x) < .045) return [.10, .07, .07, 0, .8]; return dvMix(W, S, Math.max(dvSs(-.3, -.8, ny), dvSs(.3, .9, nz) * .6)); }, .034, [H.box(.46)]);
-  H.eye(.115, .045, .17, [.75, .14, .62], .12, .1, .14, [0xe89a30, 0x6a2a08, 0x2a1410, 0, .4, 1]);
-  K.two(s => { for (let i = 0; i < 3; i++) H.lock([[s * .11, .14 - i * .02, -.06], [s * (.2 + i * .012), .17 - i * .03, -.12], [s * (.26 + i * .015), .06 - i * .05, -.2 - i * .02], [s * (.25 + i * .03), -.1 - i * .07, -.24 - i * .05], [s * (.29 + i * .03), -.22 - i * .06, -.34 - i * .06]], .075 - i * .01, .024, i ? R : W, i ? Rl : R, { nrm: [s, .3, .3], rt: .75, n: 9, g1: .3 }); });
-  /* collar */ { const a = K.abs[K.idx.neck2], b = K.abs[K.idx.head], c = dvAdd(a, dvSub(b, a), .2), f = K.hit([0, c[1] - .34, c[2] + .2], [0, .25, -.97]); dvRing(K, 'neck2', c, b, .198, .024, Go); dvRing(K, 'neck2', dvAdd(c, dvSub(b, a), .1), b, .186, .012, R); dvPut(K, 'neck2', new THREE.OctahedronGeometry(.05, 1), dvAdd(f, [0, -.03, 1], .035), 0, [1, 1.35, .7], [.2, .62, .95], [.35, 1, 2]); dvPut(K, 'neck2', new THREE.TorusGeometry(.052, .009, 6, 20), dvAdd(f, [0, -.03, 1], .035), 0, [1, 1.3, 1], Go); }
-  const pal = [[W, Rl], [S, [1, .8, .52]], [W, R]]; K.bone('m1', 'neck2', [0, 2.08, .82]); K.wave('m1', { x: .06, z: .05, f: 1.7, run: .12 });
-  dvMane(K, { pts: [[0, 2.28, 1.04, .09], [0, 2.14, .92, .12], [0, 1.98, .78, .14], [0, 1.84, .6, .15]], n: 6, ang: [0, .5, -.5], len: t => .42 + .1 * Math.sin(t * 3), w: .085, th: .032, cols: pal, back: [-.05, -1], lift: .34, fall: .4, curl: .4, g0: .1, g1: .7, bones: ['neck2', 'm1'], rings: 8 });
-  /* the tail: three cloud curls */ const T = [[0, 1.6, -.84], [0, 1.78, -1.14], [0, 2.08, -1.36], [0, 2.44, -1.3], [0, 2.56, -1.02], [0, 2.38, -.84], [0, 2.2, -.96], [0, 2.26, -1.1]]; K.bone('t0', 'b', T[0]); K.bone('t1', 't0', T[1]); K.bone('t2', 't1', T[2]); K.wave('t1', { x: .05, y: .1, f: 1.6 }); K.wave('t2', { x: .06, y: .12, f: 1.6, p: -.8 });
-  K.brush(['t0', 't1', 't2', 't2'], T, t => t > .97 ? .03 : .045 + .075 * Math.sin(Math.PI * Math.min(1, .12 + t * .86)), t => dvMix(dvMix(W, S, t), R, dvSs(.55, .95, t)), { n: 12, k: .02, f: .075 });
-  for (let i = 0; i < 4; i++) { const f = i < 2, s = i % 2 ? -1 : 1, x = s * (f ? .16 : .17), z = f ? .4 : -.78, h = f ? .9 : .52, n = 'L' + (f ? s > 0 ? 0 : 1 : s > 0 ? 2 : 3) + (f ? '' : 'k'); for (let j = 0; j < 3; j++) K.lock(n, [[x, h + j * .05, z], [x + s * .02, h - .03 + j * .06, z - .16], [x + s * .03, h + .06 + j * .08, z - .28], [x + s * .02, h + .16 + j * .07, z - .22]], .055, .022, W, R, { nrm: [s, 0, 0], g1: .3, n: 8 }); }
-  return K.done({ head: 'head', tail: 't0', seat: [1.7, -.02, .25] }); };
+/* 哮天犬: z_xiaotian.js */
 
 /* 九尾灵猫: night-violet cat with nine great tails, each lit at the tip; big ears, a jewel on the brow, moon rings on the flanks */
 BEAST.jiuwei = function () { const K = DV('jiuwei', { fur: .032, rim: 0xd8b4ff, gloss: .35 }); const y = 1.5, V = [.22, .13, .40], Vl = [.46, .30, .70], Cr = [.80, .72, .84], Te = [.36, 1, .86], Go = [.90, .68, .30];
@@ -39114,7 +39127,7 @@ function bdMat(h) { if (h.bdU !== undefined) return h.bdU; h.bdU = null; try { i
 /* feet: when each one is set down within a stride (index 0 1 fore, 2 3 hind; s = side of the leg) */
 const GTF = { walk: (f, s) => f ? (s > 0 ? .25 : .75) : (s > 0 ? 0 : .5), trot: (f, s) => f ? (s > 0 ? .5 : 0) : (s > 0 ? 0 : .5), pace: (f, s) => s > 0 ? (f ? .06 : 0) : (f ? .56 : .5), gallop: (f, s) => f ? (s > 0 ? .48 : .6) : (s > 0 ? 0 : .12), bound: (f, s) => f ? (s > 0 ? .5 : .57) : (s > 0 ? 0 : .06) };
 function mvInit(h) { const G = h.gt0 = { P: Math.random(), v: 0, vx: 0, vz: 0, om: 0, bd: 0, fx: 0, ln: 0, ga: 0, tr: 0, of: [], hy: 0, hx: 0, lk: 0, lt: 1, br: Math.random() * 6, act: {}, dn: 0, sitK: 0, lieK: 0, L: [] }; h.sw = []; h.stc = []; h.hit = [];
-  let zm = 0; for (const l of h.legs) zm += l.position.z; zm /= h.legs.length || 1; const sc = h.ws || (h.b.scale ? h.b.scale.y || 1 : 1); h.legs.forEach((l, i) => { G.L.push({ x: l.position.x, y: l.position.y, z: l.position.z, f: h.legs.length > 4 ? l.position.z >= zm : l.position.z > zm, s: l.position.x >= 0 ? 1 : -1 }); }); G.lg = Math.max(.08, (h.legs.length ? G.L.reduce((q, l) => q + l.y, 0) / G.L.length : .3) * sc);
+  let zm = 0; for (const l of h.legs) zm += l.position.z; zm /= h.legs.length || 1; const sc = h.ws || (h.b.scale ? h.b.scale.y || 1 : 1); h.legs.forEach((l, i) => { G.L.push({ x: l.position.x, y: l.position.y, z: l.position.z, f: h.legs.length > 4 ? l.position.z >= zm : l.position.z > zm, s: l.position.x >= 0 ? 1 : -1 }); }); if (h.rig) { h.ft = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]; h.rig.L.forEach((l, i) => { G.L[i] = { x: l.x, y: l.P[0][0], z: l.P[0][1], f: !l.hind, s: l.s }; }); } G.lg = Math.max(.08, (h.legs.length ? G.L.reduce((q, l) => q + l.y, 0) / G.L.length : .3) * sc);
   if (h.head && h.head.position) G.hd = [h.head.position.x, h.head.position.y, h.head.position.z]; const T = h.g.userData.tail; if (T && T.position) G.tl = [T.position.x, T.position.y, T.position.z]; G.zl = G.L.length ? Math.max(.12, Math.max(...G.L.map(l => Math.abs(l.z)))) : .3; return G; }
 function mvGait(h, mv, dt, hop) { const G = h.gt0 || mvInit(h), K = MVK[h.kind] || MVD, L = h.legs, n = L.length, g = h.g; if (dt > .1) dt = .1; if (!(dt > 0)) return; h.t = (h.t || 0) + dt * Math.min(14, mv * 2.2);
   /* how it really moves: speed along and across the body, turning speed */
@@ -39122,7 +39135,7 @@ function mvGait(h, mv, dt, hop) { const G = h.gt0 || mvInit(h), K = MVK[h.kind] 
   let vx = 0, vz = mv; if (G.px != null) { const dx = (p.x - G.px) / dt, dz = (p.z - G.pz) / dt, q = Math.hypot(dx, dz); if (q > .05 && q < 40 && K.g !== 'j') { const c = Math.cos(ry), s = Math.sin(ry); vz = (dx * s + dz * c) / q * mv; vx = (dx * c - dz * s) / q * mv; } } G.px = p.x; G.pz = p.z;
   const k9 = Math.min(1, dt * 9); G.vx += (vx - G.vx) * k9; G.vz += (vz - G.vz) * k9; G.v = Math.hypot(G.vx, G.vz); const zl = G.zl * sc * (h.bs || 1), lg = G.lg * sc, ve = Math.max(G.v, Math.abs(om) * zl * .9), go = ve > .12;
   const fr = G.v * G.v / (9.8 * Math.max(.22, lg)), tr = G.tr += ((G.tr > .5 ? fr > .42 : fr > .62) ? 1 : 0) - G.tr > 0 ? Math.min(1 - G.tr, dt * 3) : -Math.min(G.tr, ((G.tr > .5 ? fr > .42 : fr > .62) ? 0 : dt * 3)); const wg = K.g === 'x' || K.g === 's' ? 0 : (G.ga > .5 ? fr > 3 : fr > 4.2) && G.v > 3.4 ? 1 : 0; G.ga += mvC(-dt * 3, dt * 3, wg - G.ga); const ga = G.ga;
-  /* stride */ const hopper = K.g === 'j' && n === 4, bt = n > 4 ? .56 : (.66 - .15 * tr) - .13 * ga, A = n > 4 ? .3 : .34 + .12 * tr + .26 * ga, fm = 1.75 / Math.sqrt(Math.max(.16, lg)) * (1 + .12 * ga); const f = go ? mvC(.7, fm, ve * bt / (2 * lg * Math.sin(A))) : 0; if (!hopper) { G.P = (G.P + f * dt) % 1; if (!go && G.P % .5 > .02) G.P = (G.P + dt * .9) % 1; } h.hit.length = 0;
+  /* stride */ const hopper = K.g === 'j' && n === 4, bt = n > 4 ? .56 : (.66 - .15 * tr) - (h.rig ? .21 : .13) * ga, A = n > 4 ? .3 : .34 + .12 * tr + .26 * ga, fm = 1.75 / Math.sqrt(Math.max(.16, lg)) * (1 + (h.rig ? .5 * Math.max(tr, ga) : .12 * ga)); h.fb = bt; const f = go ? mvC(.7, fm, ve * bt / (2 * lg * Math.sin(A))) : 0; if (!hopper) { G.P = (G.P + f * dt) % 1; if (!go && G.P % .5 > .02) G.P = (G.P + dt * .9) % 1; } h.hit.length = 0;
   const stand = G.on = (G.on || 0) + ((go ? 1 : 0) - (G.on || 0)) * Math.min(1, dt * 7), Ts = f > 0 ? bt / f : 0; let act = h.act || ''; if (ve > .35 && act !== 'sniff') act = ''; if (h.atkT > 0) act = '';
   for (const q of ['graze', 'sniff', 'sit', 'lie']) G.act[q] = (G.act[q] || 0) + ((act === q ? 1 : 0) - (G.act[q] || 0)) * Math.min(1, dt * (q === 'lie' ? 2.2 : 3.4)); const sit = G.act.sit, lie = G.act.lie, down = Math.max(G.act.graze, G.act.sniff);
   G.br += dt * (1.7 + G.v * .5); const br = Math.sin(G.br) * (1 - ga) * .5;
@@ -39138,6 +39151,7 @@ function mvGait(h, mv, dt, hop) { const G = h.gt0 || mvInit(h), K = MVK[h.kind] 
       const c = ((G.P - o) % 1 + 1) % 1, st = c < bt, u = st ? 1 - 2 * c / bt : -Math.cos((c - bt) / (1 - bt) * Math.PI), sw = st ? 0 : Math.sin((c - bt) / (1 - bt) * Math.PI);   /* u 1 = foot in front, −1 = behind */
       const wx = e.x * sc, wz = e.z * sc, fwd = G.vz - om * wx, lat = G.vx + om * wz; if (l.userData.claw) { l.rotation.x = Math.sin(G.br * .7 + i) * .04 - .12 * stand; l.rotation.y = Math.sin(G.br * .5 + i * 2) * .06; h.sw[i] = 0; continue; }
       const aF = mvC(-1.05, 1.05, fwd * Ts / 2 / lg), aL = mvC(-.55, .55, lat * Ts / 2 / lg), wd = Math.min(1, stand * 1.15);
+      if (h.rig) { const q = h.ft[i]; q[0] = c; q[1] = fwd * Ts / 2; q[2] = lat * Ts / 2; }
       const cx = cb * e.z * e.z, fy = G.fx * bs * .5 * e.z * e.z; if (n > 4) { l.rotation.x = 0; l.rotation.y = -aF * 1.2 * u * wd * e.s; l.rotation.z = (aL * u + e.s * sw * .18) * wd; l.position.y = e.y + sw * .05 * wd; }
       else { l.rotation.x = -aF * u * wd * (1 - lie) * (1 - (e.f ? 0 : sit)); l.rotation.z = aL * u * wd; l.position.set(e.x + cx, e.y + fy + (l.userData.kn ? sw * .02 : sw * (.035 + .05 * Math.min(1, G.v * .2)) * wd), e.z); l.rotation.y = 0; }
       h.sw[i] = sw * wd; if (h.stc[i] === false && st && go && G.v > .35) h.hit.push(i); h.stc[i] = st; }
@@ -39147,9 +39161,9 @@ function mvGait(h, mv, dt, hop) { const G = h.gt0 || mvInit(h), K = MVK[h.kind] 
   h.gal = ga; h.gp = G.P * 6.2832; h.gup = Math.max(0, Math.sin(h.gp - 4.0)) * ga;
   if (U) U.value.set(cb, G.fx * bs * .5 + br * .012);
   /* sitting: the back goes up, the hind legs fold under; lying: down on the chest, fore legs ahead */
-  const Lh = n ? G.L[0].y * bs : 0; if (n === 4 && (sit > .01 || lie > .01)) { const sa = h.ly ? .56 : .42; bx += -sa * sit; by += -Lh * (h.ly ? .38 : .30) * sit + (h.ly ? -h.ly : -Lh * (h.ws ? .75 : .8)) * lie; L.forEach((l, i) => { const e = G.L[i]; if (e.f) { l.rotation.x += sa * sit - (h.fold === 1 ? .95 : h.ws ? 1.5 : 1.32) * lie; l.position.z = e.z + .05 * lie; } else { l.rotation.x += -1.0 * sit - 1.25 * lie; l.position.y += Lh / bs * .10 * sit; } }); bz += Math.sin(G.br * .3) * .01 * lie + .05 * lie; }
+  const Lh = n ? G.L[0].y * bs : 0; if (n === 4 && !h.rig && (sit > .01 || lie > .01)) { const sa = h.ly ? .56 : .42; bx += -sa * sit; by += -Lh * (h.ly ? .38 : .30) * sit + (h.ly ? -h.ly : -Lh * (h.ws ? .75 : .8)) * lie; L.forEach((l, i) => { const e = G.L[i]; if (e.f) { l.rotation.x += sa * sit - (h.fold === 1 ? .95 : h.ws ? 1.5 : 1.32) * lie; l.position.z = e.z + .05 * lie; } else { l.rotation.x += -1.0 * sit - 1.25 * lie; l.position.y += Lh / bs * .10 * sit; } }); bz += Math.sin(G.br * .3) * .01 * lie + .05 * lie; }
   if (act === 'shake') { G.sh = (G.sh || 0) + dt; const e = Math.sin(Math.min(1, G.sh / 1.1) * Math.PI); bz += Math.sin(G.sh * 46) * .13 * e; if (h.head) G.shh = Math.sin(G.sh * 46 - .8) * .3 * e; } else { G.sh = 0; G.shh = 0; }
-  if (!g.userData.wings) { h.b.position.y = by + br * .006; h.b.rotation.x = bx; h.b.rotation.z = bz; h.b.rotation.y = byaw; if (!(h.atkT > 0)) h.b.position.z = 0; if (n === 4 && sit > .01) h.b.position.z = -.1 * sit; }
+  if (!g.userData.wings) { h.b.position.y = by + br * .006; h.b.rotation.x = bx; h.b.rotation.z = bz; h.b.rotation.y = byaw; if (!(h.atkT > 0)) h.b.position.z = 0; if (n === 4 && sit > .01 && !h.rig) h.b.position.z = -.1 * sit; }
   /* the head looks where it wants to go before the body turns, glances about when it stands, goes down to the grass, nods with the walk */
   if (h.head && !g.userData.wings) { G.lt -= dt; if (G.lt <= 0) { G.lt = go ? 1.5 + Math.random() * 3 : .7 + Math.random() * 2.6; G.lk = Math.random() < .35 ? 0 : (Math.random() - .5) * (act === 'look' ? 1.5 : go ? .3 : .9); G.lu = (Math.random() - .5) * .22; }
     const yw = mvC(-.62, .62, mvC(-1, 1, h.want || 0) * .5 + G.lk * (1 - down) + mvC(-.3, .3, om * .08)), nod = (K.nod || .25) * Math.sin(h.gp * 2 + .9) * .055 * stand * (1 - tr * .7), chew = act === 'graze' ? Math.sin(G.br * 5) * .035 : act === 'sniff' ? Math.sin(G.br * 9) * .05 : 0;
@@ -39167,7 +39181,7 @@ function mvSnake(h, G, mv, dt, ry) { const S0 = g => g.userData.seg, seg = S0(h.
   const sc = (h.g.scale.y || 1) * (h.b.scale.y || 1) * (h.ws || 1), th = d => { let i = H.length - 1; while (i > 0 && H[i][0] > d) i--; const a = H[i], b = H[Math.min(H.length - 1, i + 1)], q = b[0] > a[0] ? mvC(0, 1, (d - a[0]) / (b[0] - a[0])) : 0; const f = d >= W.d ? W.f : a[1] + (b[1] - a[1]) * q; return f + Math.cos(d * 5.2 / sc) * W.a; };
   const t0 = th(W.d); let pr = t0; h.b.rotation.y = t0 - W.f; seg.forEach((s, i) => { if (!i) { s.rotation.y = 0; s.position.x = 0; return; } const t = th(W.d - i * .17 * sc); s.rotation.y = mvC(-.6, .6, t - pr); s.position.x = 0; pr = t; }); if (h.head) h.head.rotation.y = G.hy - (t0 - W.f) * .8; }
 /* knees and hocks fold only while the leg swings; called last (z_hoof.js) */
-function f3Anim(h, mv, dt) { if (!h || !h.legs) return; try { const G = h.gt0; if (h.bdU && h.bdU.M) { h.head.updateMatrix(); h.bdU.M.value.multiplyMatrices(h.head.matrix, h.bdU.I); } h.legs.forEach((L, i) => { const k = L.userData.kn; if (!k || h.legs.length > 4) return; const s = h.atkT > 0 ? .3 : h.sw && h.sw[i] || 0, u = L.userData.hind, sit = G ? G.act.sit || 0 : 0, lie = G ? G.act.lie || 0 : 0, ga = h.gal || 0, t = u ? -(s * (.75 + ga * .5)) + 1.45 * sit + (h.fold === 2 ? 1.3 : h.ws ? 2.7 : 1.5) * lie : s * (1.0 + ga * .5) + (h.fold === 1 ? 2.5 : h.ws ? .2 : h.divine || h.mesh ? .9 : .4) * lie; k.rotation.x += (t - k.rotation.x) * Math.min(1, dt * 20); });
+function f3Anim(h, mv, dt) { if (!h || !h.legs) return; try { const G = h.gt0; if (h.rig) { hdPose(h, dt); return; } /* legs with all joints: z_xiaotian.js */ if (h.bdU && h.bdU.M) { h.head.updateMatrix(); h.bdU.M.value.multiplyMatrices(h.head.matrix, h.bdU.I); } h.legs.forEach((L, i) => { const k = L.userData.kn; if (!k || h.legs.length > 4) return; const s = h.atkT > 0 ? .3 : h.sw && h.sw[i] || 0, u = L.userData.hind, sit = G ? G.act.sit || 0 : 0, lie = G ? G.act.lie || 0 : 0, ga = h.gal || 0, t = u ? -(s * (.75 + ga * .5)) + 1.45 * sit + (h.fold === 2 ? 1.3 : h.ws ? 2.7 : 1.5) * lie : s * (1.0 + ga * .5) + (h.fold === 1 ? 2.5 : h.ws ? .2 : h.divine || h.mesh ? .9 : .4) * lie; k.rotation.x += (t - k.rotation.x) * Math.min(1, dt * 20); });
     const W = h.g.userData.wings; if (W) for (const w of W) if (w.userData.out) w.userData.out.rotation.z = w.userData.s * Math.sin(h.wf - .9) * (mv > .5 ? .55 : .35); } catch (e) { } }
 /* the blow, each in its own way (k 0-1 of .42 s; called by animalAnim). Returns true when it has posed the animal */
 function mvStrike(h, k) { const K = h.kind, L = h.legs, G = h.gt0, b = h.b, c = k < .3 ? k / .3 : 0, p = k >= .3 ? Math.sin((k - .3) / .7 * Math.PI) : 0, T = h.g.userData.tail, set = (f, x) => L.forEach((l, i) => { if (G && G.L[i] && G.L[i].f === f) l.rotation.x = x; }); if (!G) return false;
@@ -39539,16 +39553,26 @@ const BANNER_MAX = 2.4;
 banner = (o => function (text, sub, secs) { const r = o.call(this, text, sub, Math.min(BANNER_MAX, secs || 2.2)); bnPlace(); return r; })(banner);
 // sit under whatever top-of-screen panel the pill would cover (upright phone: the life box on the left, the minimap on the right)
 const BN_AVOID = ['status', 'storyTrk', 'dunObj', 'bossbox', 'mapwrap', 'right', 'bQuest', 'bHub', 'bMall', 'bBest', 'bNovel', 'bPhoto', 'bDance'];
-function bnPlace() { try { const b = el.banner; if (!b || !b.getBoundingClientRect) return; b.style.top = '';
-  const r = b.getBoundingClientRect(); let y = r.top;
-  for (const id of BN_AVOID) { const e = document.getElementById(id); if (!e || !e.getBoundingClientRect) continue; const q = e.getBoundingClientRect();
-    if (!q.width || !q.height || q.top > innerHeight * .4 || getComputedStyle(e).visibility === 'hidden' || getComputedStyle(e).display === 'none') continue;
-    if (q.right > r.left + 4 && q.left < r.right - 4 && q.top < y + r.height) y = Math.max(y, q.bottom + 6); }
-  if (y > r.top + 1) b.style.setProperty('top', Math.round(y) + 'px', 'important'); } catch (e) { } }
+/* e = the thing to place, wants to be at its own CSS top; slides down until nothing of the list lies under it */
+function bnUnder(b, more) { b.style.removeProperty('top'); const r = b.getBoundingClientRect(); if (!r.width) return; let y = r.top;
+  const L = []; for (const id of BN_AVOID.concat(more || [])) { const e = document.getElementById(id); if (!e || !e.getBoundingClientRect) continue; const q = e.getBoundingClientRect();
+    if (!q.width || !q.height || q.top > innerHeight * .4 || getComputedStyle(e).visibility === 'hidden' || getComputedStyle(e).display === 'none' || +getComputedStyle(e).opacity < .05) continue;
+    if (q.right > r.left + 4 && q.left < r.right - 4) L.push(q); }
+  L.sort((m, n) => m.top - n.top); for (let k = 0; k < 2; k++) for (const q of L) if (q.top < y + r.height && q.bottom > y) y = q.bottom + 6;
+  if (y > r.top + 1) b.style.setProperty('top', Math.round(y) + 'px', 'important'); }
+function bnPlace() { try { const b = el.banner; if (b && b.getBoundingClientRect) bnUnder(b, ['evTxt', 'streak']); } catch (e) { } }
+/* (26 Dec) the kill streak and the event line stood at a fixed place in the top middle: on an upright phone half of them lay under the level box and
+   the tracker. Upright the streak hangs under the radar at the right edge, lying down it stands left of the radar, the event line gives way like every other pill. */
+function bnSide() { try { const s = document.getElementById('streak'), v = document.getElementById('evTxt'), up = innerHeight > innerWidth;
+  if (s && s.classList.contains('on')) { s.classList.add('sd'); const R = i => { const e = document.getElementById(i), q = e && e.getBoundingClientRect(); return q && q.width ? q : null; }, m = R('mapwrap'), t = R('regTxt'), k = R('h4cells');
+    if (up || !m) { s.style.right = ''; s.style.top = Math.round(Math.max(m ? m.bottom : 0, t ? t.bottom : 0) + 8) + 'px'; }
+    else { s.style.top = ''; s.style.right = Math.round(innerWidth - Math.min(m.left, t ? t.left : 1e9, k ? k.left : 1e9) + 58) + 'px'; } }
+  if (v && v.classList.contains('on')) bnUnder(v, ['streak']); } catch (e) { } }
+setInterval(bnSide, 200);
 try { const st = document.createElement('style'); st.textContent =
   '#banner{top:calc(env(safe-area-inset-top,0px) + 8px)!important;max-width:min(62vw,420px)!important;font-size:14px!important;font-weight:800!important;letter-spacing:.02em!important;' +
   'line-height:1.3;padding:5px 14px!important;border-radius:14px;background:rgba(12,14,20,.72);border:1px solid rgba(255,180,90,.35);text-shadow:none!important;pointer-events:none;z-index:40;transition:opacity .25s!important}' +
-  '#banner:empty{display:none}#banner small{display:block;font-size:11px!important;font-weight:500!important;margin-top:1px!important;color:#c8ccd4!important;letter-spacing:0!important}' +
+  '#streak.sd{left:auto;right:calc(env(safe-area-inset-right,0px) + 10px);transform:none;align-items:flex-end}#evTxt{white-space:nowrap;max-width:92vw;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis}#banner:empty{display:none}#banner small{display:block;font-size:11px!important;font-weight:500!important;margin-top:1px!important;color:#c8ccd4!important;letter-spacing:0!important}' +
   '#pdFx .pdt{top:calc(env(safe-area-inset-top,0px) + 70px)!important}#pdFx .pdt b{font-size:18px!important;letter-spacing:3px!important}#pdFx .pdt span{font-size:11px!important}';
   document.head.appendChild(st); } catch (e) { }
 /* ============ 烹饪 2.0 (owner 30 Nov: 烹饪页面要改，改得高级一点，自己去弄) ============
@@ -40036,7 +40060,8 @@ function mwfSeg(W, S, i0, i1, so, R, gY) { const T = W.T, M = W.M, big = W.big, 
       for (const sd of [-1, 1]) if (R() < .55) { const o = e + (big ? 1.8 : 1) * R(), x = q.x + q.px * sd * o, z = q.z + q.pz * sd * o; if (waterAt(x, z) <= -.3) mwfRock(Pp, Cc, R, x, gY(x, z), z, (big ? .7 : .35) + R() * (big ? 1.1 : .6), rock, snowy); }
       if (q.f > .45 && R() < .35) { const o = (R() - .5) * e * 1.2; mwfRock(Pp, Cc, R, q.x + q.px * o, q.y - .35, q.z + q.pz * o, (big ? .5 : .25) + R() * .4, rock, snowy); } }
     if (Pp.length) so.push(mwfRockMesh(Pp, Cc)); } }
-function mwfBuild(W) { const T = W.T; if (!T) return; const P = tarnProf(T), M = W.M, big = W.big, off = big ? .42 : .28, C = new Map(), R = mwfRnd(Math.abs(M.x * 31 + M.z * 17 + (W.a * 1000 | 0)));
+/* built in slices (mwfStep): all eight at once stopped the game for half a second when you first came near a mountain */
+function* mwfBuildG(W) { const T = W.T; if (!T) return; const P = tarnProf(T), M = W.M, big = W.big, off = big ? .42 : .28, C = new Map(), R = mwfRnd(Math.abs(M.x * 31 + M.z * 17 + (W.a * 1000 | 0)));
   const gY = (x, z) => Math.max(wfGrid(x, z, C), bedY(waterAt(x, z)) + hillH(x, z)), TL = tarnLw(T), ox = M.x, oz = M.z, st = MTN_ST[M.st] || MTN_ST.grass, snowy = M.st === 'snow';
   const fallAt = d => P.falls.find(F => d >= F.lipD + .45 && d <= F.out - 1) || null;
   /* 1. sample points: every 1.5 m, plus the exact top and bottom of every drop (a vertical sheet), none crowding a drop */
@@ -40045,7 +40070,7 @@ function mwfBuild(W) { const T = W.T; if (!T) return; const P = tarnProf(T), M =
   for (const F of P.falls) dl.push([F.lipD + .45, 1], [F.lipD + .45, 2], [F.lipD - .3, 0], [F.lipD + 1.1, 0]);
   dl.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const S = [];
-  for (const [d, kk] of dl) { const p = wfPt(T, d), x = p[0], z = p[1], s = kk === 1 ? null : kk === 2 ? P.falls.find(F => Math.abs(F.lipD + .45 - d) < .01) : fallAt(d), qa = Math.atan2(z - T.z, x - T.x), pt = Math.hypot(x - T.x, z - T.z) / (T.r * tarnRf(T, qa));
+  let nq = 0; for (const [d, kk] of dl) { if (!(++nq % 6)) yield; const p = wfPt(T, d), x = p[0], z = p[1], s = kk === 1 ? null : kk === 2 ? P.falls.find(F => Math.abs(F.lipD + .45 - d) < .01) : fallAt(d), qa = Math.atan2(z - T.z, x - T.x), pt = Math.hypot(x - T.x, z - T.z) / (T.r * tarnRf(T, qa));
     let y, k;
     if (pt < 1) { y = TL + .06; k = 'tarn'; }
     else if (kk === 1) { y = P.at(d - .45) + off; k = 'lip'; }
@@ -40063,23 +40088,23 @@ function mwfBuild(W) { const T = W.T; if (!T) return; const P = tarnProf(T), M =
     a = Math.min(a, Math.max(0, Math.min(1, (dE - q.d) / 8)), Math.max(0, Math.min(1, (-.05 - q.wa) / .35))); q.a = Math.max(0, Math.min(1, a)); }
   { let len = 0; for (let i = 0; i < n; i++) { const q = S[i]; if (i) len += Math.hypot(q.x - S[i - 1].x, q.y - S[i - 1].y, q.z - S[i - 1].z); q.len = len; } }
   /* 2. the ribbon, cut into sections so only the stretch near you is drawn */
-  const SEG = 30, segs = W.segs = [];
-  for (let i0 = 0; i0 < n - 1; i0 += SEG) { const i1 = Math.min(n - 1, i0 + SEG), so = [], mid = S[(i0 + i1) >> 1]; segs.push({ x: mid.x, z: mid.z, r: Math.hypot(S[i0].x - S[i1].x, S[i0].z - S[i1].z) / 2 + 8, objs: so });
+  const SEG = 30, segs = [];
+  for (let i0 = 0; i0 < n - 1; i0 += SEG) { yield; const i1 = Math.min(n - 1, i0 + SEG), so = [], mid = S[(i0 + i1) >> 1]; segs.push({ x: mid.x, z: mid.z, r: Math.hypot(S[i0].x - S[i1].x, S[i0].z - S[i1].z) / 2 + 8, objs: so });
     const Pp = [], U = [], F = [], A = [], L = [], I = [];
     for (let i = i0; i <= i1; i++) { const q = S[i], vv = q.len / (big ? 8 : 5);
       for (let k = 0; k < 3; k++) { const o = (k - 1) * q.w * .5, x = q.x + q.px * o, z = q.z + q.pz * o; Pp.push(x, q.y + (k === 1 && !q.kk ? .015 : 0), z); U.push(k / 2, vv); F.push(q.f); A.push(q.a); L.push(x - ox, z - oz); } }
     for (let i = 0; i < i1 - i0; i++) { const a = i * 3; I.push(a, a + 3, a + 1, a + 1, a + 3, a + 4, a + 1, a + 4, a + 2, a + 2, a + 4, a + 5); }
     const m = new THREE.Mesh(mwfGeo(Pp, U, F, A, L, I), mwfMat()); m.renderOrder = 3; so.push(m);
     mwfSeg(W, S, i0, i1, so, R, gY); }
-  /* 3. the source tarn and every pond: flood-filled from the ground, so they take the shape of the land */
+  yield; /* 3. the source tarn and every pond: flood-filled from the ground, so they take the shape of the land */
   const tm = mwfPond(TL, [[T.x, T.z]], (x, z) => Math.hypot(x - T.x, z - T.z) < T.r * 3, gY, ox, oz); if (tm) segs.push({ x: T.x, z: T.z, r: T.r * 2, objs: [tm] });
   W.snd = []; const tex = mwfTex();
-  const spot = (x, y, z, sc, n2) => { if (!tex) return; for (let k = 0; k < n2; k++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: .5 })); sp.userData.keep = 1;
+  const spot = (x, y, z, sc, n2) => { if (!tex) return; for (let k = 0; k < n2; k++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: .5 })); sp.visible = false; sp.userData.keep = 1;
       sp.position.set(x + (R() - .5) * sc, y + R() * sc * .3, z + (R() - .5) * sc); sp.scale.setScalar(sc * (.6 + R() * .6)); sp.userData.b = { y: sp.position.y, p: R() * 6, s: sp.scale.x }; scene.add(sp); MWF.fx.push({ sp, W }); } };
   for (const F of P.falls) { const so = [], ww = W.w * .8;
-    const pm = mwfPond(F.W, [[F.x, F.z]], (x, z) => Math.hypot(x - F.x, z - F.z) < F.R * wfRf(F, Math.atan2(z - F.z, x - F.x)) * 1.04, gY, ox, oz); if (pm) so.push(pm);
+    const pm = mwfPond(F.W, [[F.x, F.z]], (x, z) => Math.hypot(x - F.x, z - F.z) < F.R * wfRf(F, Math.atan2(z - F.z, x - F.x)) * 1.04, gY, ox, oz); if (pm) so.push(pm); yield;
     const lp = wfPt(T, F.lipD + 1.6); so.push(mwfFoam(lp[0], F.W + .08, lp[1], ww * (big ? 1.1 : .9), ox, oz));
-    mwfCliff(T, F, R, st.r, snowy, ww, gY, so);
+    mwfCliff(T, F, R, st.r, snowy, ww, gY, so); yield;
     /* a few boulders: fallen from the cliff into the pool, and either side of the outlet */
     const Pp = [], Cc = [];
     for (let k = 0; k < (big ? 3 : 2); k++) { const q = Math.PI + T.a + (R() - .5) * 2.4, rr = (F.R - 3.6) * (.55 + R() * .3); mwfRock(Pp, Cc, R, F.x + Math.cos(q) * rr, F.W - .6, F.z + Math.sin(q) * rr, (big ? .9 : .5) + R() * .5, st.r, snowy); }
@@ -40087,13 +40112,17 @@ function mwfBuild(W) { const T = W.T; if (!T) return; const P = tarnProf(T), M =
     so.push(mwfRockMesh(Pp, Cc));
     segs.push({ x: F.x, z: F.z, r: F.R * 1.45 + 12, objs: so });
     spot(lp[0], F.W + .4, lp[1], big ? 9 : 3.5, big ? 6 : 3); W.snd.push([lp[0], lp[1]]); }
-  for (const g of segs) for (const m of g.objs) { m.userData.keep = 1; m.frustumCulled = true; scene.add(m); }
+  for (const g of segs) for (const m of g.objs) { m.userData.keep = 1; m.frustumCulled = true; m.visible = false; scene.add(m); }
+  W.segs = segs;
   spot(W.x, Math.max(0, hillH(W.x, W.z)) + .3, W.z, big ? 12 : 4, big ? 8 : 3); W.snd.push([W.x, W.z]); }
+function mwfStep() { const D = W => Math.hypot(player.pos.x - W.x, player.pos.z - W.z); if (!MWF.job) { if (!MWF.q.length) { MWF.q = null; MWF.wl = null; return; } MWF.q.sort((a, b) => D(a) - D(b)); const W = MWF.q.shift(); MWF.job = [mwfBuildG(W), W]; }
+  const [J, W] = MWF.job, t0 = mtNow(), max = D(W) < 260 ? 9 : bgLeft('fall', 2); if (!max) return; try { do { if (J.next().done) { MWF.job = null; MWF.wl = null; break; } } while (mtNow() - t0 < max); } catch (e) { console.warn('waterfall', W.n, e); MWF.job = null; } }
 /* only near: farther out the mountain itself is not loaded yet (the skyline ring stands in for it) and the water would hang in the air */
 function mwfShow(on) { for (const W of MTN_WF) { const v = on && Math.hypot(player.pos.x - (W.x + W.tx) / 2, player.pos.z - (W.z + W.tz) / 2) < (W.d1 - W.d0) / 2 + 150; const lr = ((typeof LOAD_R !== 'undefined' ? LOAD_R : 2) + .6) * CH; for (const g of W.segs || []) { const sv = v && Math.hypot(player.pos.x - g.x, player.pos.z - g.z) < lr + g.r; for (const m of g.objs) m.visible = sv; } W.vis = v; } for (const f of MWF.fx) f.sp.visible = f.W.vis; }
 petsTick = (o => function (dt) { o(dt);
   try { const on = !S.isl && !S.dun;
-    if (on && !MWF.built) { let near = false; for (const W of MTN_WF) if (Math.hypot(player.pos.x - W.x, player.pos.z - W.z) < 1500) near = true; if (near) { MWF.built = true; for (const W of MTN_WF) mwfBuild(W); } }
+    if (on && !MWF.built) { let near = false; for (const W of MTN_WF) if (Math.hypot(player.pos.x - W.x, player.pos.z - W.z) < 1500) near = true; if (near) { MWF.built = true; MWF.q = MTN_WF.slice(); } }
+    if (on && MWF.q) bgRun(mwfStep);
     if (!MWF.built) return; mwfShow(on); if (!on) return; MWF.t += dt;
     for (const f of MWF.fx) { const b = f.sp.userData.b, k = Math.sin(MWF.t * 1.3 + b.p); f.sp.position.y = b.y + (k + 1) * .5; f.sp.scale.setScalar(b.s * (1 + .12 * k)); f.sp.material.opacity = .32 + .14 * k; }
     /* discovery */
@@ -40197,7 +40226,7 @@ onChunkLoad.push((cx, cz) => { try { if (S.isl || !prOk()) return; const x0 = cx
     B.geo(prT(kind, Math.floor(vv * PRV) % PRV), x, h - .15, z, ry, s, s * (.95 + u * .2), s, tn);
     obs.push(addCircle(x, z, (BIGT_TR[kind] || .3) * s + .1, {})); n++; }
   if (!n) { for (const o of obs) removeObstacle(o); return; } if (B.in) instReg(ich, B); const m = B.mesh(chunkMatL) || new THREE.Group(); m.castShadow = true; m.receiveShadow = true; scene.add(m); MTT.set(cx + ',' + cz, { m, obs }); } catch (e) { } });
-onChunkUnload.push((cx, cz) => { const k = cx + ',' + cz, q = MTT.get(k); if (!q) return; scene.remove(q.m); try { q.m.geometry.dispose(); } catch (e) { } for (const o of q.obs) removeObstacle(o); MTT.delete(k); });
+onChunkUnload.push((cx, cz) => { const k = cx + ',' + cz, q = MTT.get(k); if (!q) return; scene.remove(q.m); if (q.m.geometry) q.m.geometry.dispose(); for (const o of q.obs) removeObstacle(o); MTT.delete(k); });
 /* ============ ONE aim mode (owner 5 Dec item 9, 2nd version: 统一全部一样，按着拖动一个模式；自动瞄准删除，除非近战；狙击开镜像百里守约二技能) ============
    GUNS (pistol / rifle / shotgun): NO auto-aim any more. Hold the fire button = fire; drag while holding = the shots go the way
      you drag (a line on the ground shows it, you turn that way); held without dragging = fire the way you face.
@@ -40431,6 +40460,13 @@ dayNightTick = (o => function (dt) {
 Object.assign(QUALITY.high, { gd: 1.9, gm: 15000 }); Object.assign(QUALITY.mid, { gd: 1.15, gm: 8000 }); Object.assign(QUALITY.low, { gd: 0, gm: 0 });   /* 低: no blades at all, the painted turf (z_turf.js) is the grass */
 const GRS_C = 2, GRS_T = 12, GRS_N = GRS_T / GRS_C;
 const GRS = { mesh: null, geo: null, sp: {}, cell: new Map(), tile: new Map(), sig: '', lms: [], lx: 1e9, lz: 1e9, on: false, u: { uT: { value: 0 }, uP: { value: new THREE.Vector2() }, uR: { value: 90 } } };
+/* TWO MODELS OF ONE CLUMP (25 Dec 16:47, 卡: grass was half of every picture): the near one has bent blades of 3 triangles, from `GRS_NEAR` metres before the lens on the same clump is drawn with
+   blades of 1 triangle: same place, size and colour, a blade is 2-3 pixels wide there. Shadow on a blade = one look instead of nine (grsSh). Beyond GRS_THIN metres (only the camera
+   behind you sees that far) every second clump and plant. Feet / wind of fighting are only worked out within 27 m of you. */
+const GRS_NEAR = 13, GRS_THIN = 31;
+function grsBladesF(n, wk, lk, seed) { const P = [], C = [], I = [], R = mulberry32(seed); for (let k = 0; k < n; k++) { const a = k / n * 6.283 + R() * .7, d = .03 + R() * .2, ox = Math.cos(a) * d, oz = Math.sin(a) * d, yaw = a + 1.571 + (R() - .5) * .9, lean = (.1 + R() * .42) * lk, h = .5 + R() * .55, w = (.034 + R() * .02) * wk * 1.32, ux = Math.cos(yaw), uz = Math.sin(yaw), b = k * 3, q = .92 + R() * .16;
+    P.push(ox - ux * w, 0, oz - uz * w, ox + ux * w, 0, oz + uz * w, ox + Math.cos(a) * lean * h * .92, h * (1 - .12 * lean), oz + Math.sin(a) * lean * h * .92); C.push(.66, .66, .66, .66, .66, .66, 1.05 * q, 1.05 * q, 1.01 * q); I.push(b, b + 1, b + 2); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((v, i) => i % 3 === 1 ? 1 : 0), 3)); g.setIndex(I); g.userData.keep = 1; return g; }
 function grsBlades(n, wk, lk, seed) { const P = [], C = [], I = [], R = mulberry32(seed);
   for (let k = 0; k < n; k++) {
     const a = k / n * 6.283 + R() * .7, d = .03 + R() * .2, ox = Math.cos(a) * d, oz = Math.sin(a) * d, yaw = a + 1.571 + (R() - .5) * .9, lean = (.1 + R() * .42) * lk, h = .5 + R() * .55, w = (.034 + R() * .02) * wk;
@@ -40442,11 +40478,11 @@ function grsBlades(n, wk, lk, seed) { const P = [], C = [], I = [], R = mulberry
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((v, i) => i % 3 === 1 ? 1 : 0), 3)); g.setIndex(I); g.userData.keep = 1; return g; }
-function grsGeo() { if (!GRS.geo) GRS.geo = grsBlades(9, 1, 1, 777); }
+function grsGeo() { if (!GRS.geo) { GRS.geo = grsBlades(9, 1, 1, 777); GRS.geoF = grsBladesF(9, 1, 1, 777); } }
 function grsMat(o) { o = o || {}; const k = o.flower ? .38 : .9;
   const m = o.depth ? new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }); const U = Object.assign({ uT: GRS.u.uT, uP: GRS.u.uP, uR: GRS.u.uR }, o.u || {});
   m.onBeforeCompile = sh => { Object.assign(sh.uniforms, WIND.u, GPUSH.u, U);
-    let v = (o.depth ? 'uniform float uGs;' : '') + 'uniform float uT;uniform vec2 uP;uniform float uR;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec2 uWo;uniform vec4 uPush[12];uniform float uPn;\n' + (o.flower ? 'attribute float aTint;\n' : '') + sh.vertexShader;
+    let v = (o.depth ? 'uniform float uGs;' : '') + 'uniform float uT;uniform vec2 uP;uniform float uR;uniform float uWx;uniform float uWz;uniform float uWs;uniform vec2 uWo;uniform vec4 uPush[12];uniform float uPn;uniform vec2 uPc;\n' + (o.flower ? 'attribute float aTint;\n' : '') + sh.vertexShader;
     if (o.flower) v = v.replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_INSTANCING_COLOR\nvColor.xyz = color.xyz * mix(vec3(1.), instanceColor.xyz, aTint);\n#endif');
     sh.vertexShader = v.replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
@@ -40462,8 +40498,14 @@ transformed.x+=lw.x*bend;transformed.z+=lw.z*bend;transformed.y-=bend*.35*min(hy
 ${gpushGLSL('hy', k)}
 ${o.depth ? 'transformed*=uGs;' : ''}
 #endif`);
-    sh.fragmentShader = sh.fragmentShader.split('( gl_FrontFacing )').join('( true )'); };   /* one winding, both sides lit alike (thin blades used to have a black back) */
-  m.customProgramCacheKey = () => 'grs8' + (o.depth ? 'D' : o.flower ? 'F' : 'G'); return m; }
+    sh.fragmentShader = sh.fragmentShader.split('( gl_FrontFacing )').join('( true )');
+    if (!o.depth) sh.fragmentShader = sh.fragmentShader.split('getShadowMask()').join('grsSh()').replace('void main() {', `float grsSh() { float s = 1.;
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  if (receiveShadow) { vec4 c = vDirectionalShadowCoord[ 0 ]; c.xyz /= c.w; c.z += directionalLightShadows[ 0 ].shadowBias; if (c.x > 0. && c.x < 1. && c.y > 0. && c.y < 1. && c.z <= 1.) s = texture2DCompare( directionalShadowMap[ 0 ], c.xy, c.z ); }
+#endif
+  return s; }
+void main() {`); };   /* one winding, both sides lit alike (thin blades used to have a black back) */
+  m.customProgramCacheKey = () => 'grs9' + (o.depth ? 'D' : o.flower ? 'F' : 'G'); return m; }
 function grsMesh(geo, mat, max) { const m = new THREE.InstancedMesh(geo, mat, max); m.userData.max = max; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; m.userData.noCast = 1; if (m.setColorAt) m.setColorAt(0, new THREE.Color(0xffffff)); m.count = 0; return m; }
 /* grass that hangs in the island's own group: the shader wants WORLD places in the instance matrices (fade round you, wind, feet), so they are moved there and the mesh back */
 function grsWorld(m, ox, oz) { const A = m.instanceMatrix.array; for (let i = 0; i < m.count; i++) { A[i * 16 + 12] += ox; A[i * 16 + 14] += oz; } m.position.set(-ox, 0, -oz); m.instanceMatrix.needsUpdate = true; }
@@ -40514,30 +40556,33 @@ function grsTile(ti, tj) { const k = grsKey(ti, tj); let T = GRS.tile.get(k); if
   if (GRS.tile.size > 900) { let q = 0; for (const kk of GRS.tile.keys()) { GRS.tile.delete(kk); if (++q > 300) break; } GRS.sig = ''; }
   GRS.tile.set(k, T); return T; }
 /* the meshes: one for grass, one per kind of small plant (grown when a picture needs more) */
-function grsNeed(key, n) { let m = key === 'g' ? GRS.mesh : GRS.sp[key]; if (m && m.userData.max >= n) return m; const max = Math.ceil(Math.max(n * 1.4, key === 'g' ? 5000 : 160));
+function grsNeed(key, n) { const gr = key === 'g' || key === 'f'; let m = key === 'g' ? GRS.mesh : key === 'f' ? GRS.far : GRS.sp[key]; if (m && m.userData.max >= n) return m; const max = Math.ceil(Math.max(n * 1.4, gr ? 3000 : 160));
   if (m) { scene.remove(m); try { m.dispose && m.dispose(); } catch (e) { } }
-  if (key === 'g') { grsGeo(); m = GRS.mesh = grsMesh(GRS.geo, GRS.mat || (GRS.mat = grsMat()), max); } else m = GRS.sp[key] = grsMesh(COVER_GEO(key), GRS.matF || (GRS.matF = grsMat({ flower: 1 })), max);
+  if (gr) { grsGeo(); m = grsMesh(key === 'g' ? GRS.geo : GRS.geoF, GRS.mat || (GRS.mat = grsMat()), max); if (key === 'g') GRS.mesh = m; else GRS.far = m; } else m = GRS.sp[key] = grsMesh(COVER_GEO(key), GRS.matF || (GRS.matF = grsMat({ flower: 1 })), max);
   m.userData.cov = key; m.instanceMatrix.setUsage && m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.instanceColor.setUsage && m.instanceColor.setUsage(THREE.DynamicDrawUsage); scene.add(m); return m; }
-function grsLay(L) { const Q = gfxQ(), sum = {}; let g = 0; for (const T of L) { g += T.g[0]; for (const nm in T.sp) sum[nm] = (sum[nm] || 0) + T.sp[nm][0]; }
-  const fill = (key, n, get) => { if (!n) { const m = key === 'g' ? GRS.mesh : GRS.sp[key]; if (m) { m.count = 0; m.visible = false; } return; } const cap = key === 'g' ? Math.min(n, Q.gm) : n, m = grsNeed(key, cap), A = m.instanceMatrix.array, C = m.instanceColor.array; let o = 0;
+const grsHalf = ([n, A, C]) => { const h = n >> 1, a = new Float32Array(h * 16), c = new Float32Array(h * 3); for (let i = 0; i < h; i++) { a.set(A.subarray(i * 32, i * 32 + 16), i * 16); c.set(C.subarray(i * 6, i * 6 + 3), i * 3); } return [h, a, c]; };
+function grsLay(L) { const Q = gfxQ(), sum = {}; let g = 0, f = 0; for (const T of L) { if (T.lod) f += T.lod > 1 ? T.g[0] >> 1 : T.g[0]; else g += T.g[0]; for (const nm in T.sp) sum[nm] = (sum[nm] || 0) + (T.lod > 1 ? T.sp[nm][0] >> 1 : T.sp[nm][0]); }
+  const fill = (key, n, get) => { if (!n) { const m = key === 'g' ? GRS.mesh : key === 'f' ? GRS.far : GRS.sp[key]; if (m) { m.count = 0; m.visible = false; } return; } const cap = key === 'g' || key === 'f' ? Math.min(n, Math.max(500, Math.floor(Q.gm * n / (g + f)))) : n, m = grsNeed(key, cap), A = m.instanceMatrix.array, C = m.instanceColor.array; let o = 0;
     const keep = cap / n; for (const T of L) { const q = get(T); if (!q || !q[0]) continue; const k = keep >= 1 ? q[0] : Math.floor(q[0] * keep); if (o + k > m.userData.max) break; A.set(k === q[0] ? q[1] : q[1].subarray(0, k * 16), o * 16); C.set(k === q[0] ? q[2] : q[2].subarray(0, k * 3), o * 3); o += k; } grsUp(m, o); };
-  fill('g', g, T => T.g); for (const nm of new Set([...Object.keys(sum), ...Object.keys(GRS.sp)])) fill(nm, sum[nm] || 0, T => T.sp[nm]); }
-function grsVis(v) { if (GRS.on === v && !v) return; GRS.on = v; for (const m of [GRS.mesh, ...Object.values(GRS.sp)]) if (m) m.visible = v && m.count > 0; }
+  fill('g', g, T => T.lod ? null : T.g); fill('f', f, T => T.lod > 1 ? T.h || (T.h = grsHalf(T.g)) : T.lod ? T.g : null); for (const nm of new Set([...Object.keys(sum), ...Object.keys(GRS.sp)])) fill(nm, sum[nm] || 0, T => T.lod > 1 && T.sp[nm] ? (T.sh = T.sh || {})[nm] || (T.sh[nm] = grsHalf(T.sp[nm])) : T.sp[nm]); }
+function grsVis(v) { if (GRS.on === v && !v) return; GRS.on = v; for (const m of [GRS.mesh, GRS.far, ...Object.values(GRS.sp)]) if (m) m.visible = v && m.count > 0; }
 function grsAll() { GRS.tile.clear(); GRS.sig = ''; if (!gfxQ().gd) grsVis(false); }
 /* forget what was worked out in a box (a chunk just loaded, something was built) */
 function grsForget(x0, z0, x1, z1) { for (let i = Math.floor(x0 / GRS_C); i <= Math.floor(x1 / GRS_C); i++) for (let j = Math.floor(z0 / GRS_C); j <= Math.floor(z1 / GRS_C); j++) GRS.cell.delete(i * 100003 + j);
   for (let i = Math.floor(x0 / GRS_T); i <= Math.floor(x1 / GRS_T); i++) for (let j = Math.floor(z0 / GRS_T); j <= Math.floor(z1 / GRS_T); j++) GRS.tile.delete('m' + i + ',' + j); GRS.sig = ''; }
+/* 0 near model, 1 far model, 2 far model thinned; a metre of slack so that a tile never flips to and fro */
+function grsLod(x, z, was) { const c = camera.position, d = Math.max(0, Math.hypot(x - c.x, z - c.z) - GRS_T * .6), D = Math.hypot(d, Math.max(0, c.y - VIEW.y - .5)), k = was == null ? 0 : 1.2; return D < GRS_NEAR + (was === 0 ? k : -k * .5) ? 0 : D < GRS_THIN + (was === 1 ? k : -k * .5) || c.y - VIEW.y > 9 ? 1 : 2; }
 function grsTick() { const Q = gfxQ(); if (VIEW.ok && !(Q.gd > 0)) { const c = camera.position; GRS.u.uP.value.set(c.x, c.z); GRS.u.uR.value = Math.max(VIEW.cap, (c.y - VIEW.y) * 2.2) - 2; }   /* the lawn and flowers you planted yourself use the same shader: without this they were invisible on 低 */
   if (!(Q.gd > 0 && S.started && !S.dun && VIEW.ok && !(S.isl && typeof TER !== 'undefined' && TER.down))) { grsVis(false); return; }
   const c = camera.position; GRS.u.uP.value.set(c.x, c.z); GRS.u.uR.value = Math.max(VIEW.cap, (c.y - VIEW.y) * 2.2) - 2;
   const L = [], miss = [], H = GRS_T * .71, i0 = Math.floor((VIEW.x0 - 26) / GRS_T), i1 = Math.floor((VIEW.x1 + 26) / GRS_T), j0 = Math.floor((VIEW.z0 - 26) / GRS_T), j1 = Math.floor((VIEW.z1 + 26) / GRS_T); let sig = '', skip = 0; if ((i1 - i0) * (j1 - j0) > 1500) { grsVis(false); return; }
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const x = (i + .5) * GRS_T, z = (j + .5) * GRS_T, see = VIEW.has(x, z, H + 4); if (!see && !VIEW.has(x, z, H + 22)) continue;
     if (!S.isl && !chunks.has(ckey(Math.floor(x / CH), Math.floor(z / CH)))) continue;   /* its houses / trees are not there yet */
-    const T = GRS.tile.get(grsKey(i, j)); if (see) { if (T) { L.push(T); sig += i + ',' + j + ';'; } else miss.push([0, i, j]); } else if (!T) miss.push([1, i, j]); }
+    const T = GRS.tile.get(grsKey(i, j)); if (see) { if (T) { L.push(T); T.lod = grsLod(x, z, T.lod); sig += i + ',' + j + ',' + T.lod + ';'; } else miss.push([0, i, j]); } else if (!T) miss.push([1, i, j]); }
   if (miss.length) { const t0 = gcNow(), cold = !L.length, mx = VIEW.cx, mz = VIEW.cz; miss.sort((a, b) => a[0] - b[0] || Math.hypot(a[1] * GRS_T - mx, a[2] * GRS_T - mz) - Math.hypot(b[1] * GRS_T - mx, b[2] * GRS_T - mz));
-    for (const [o, i, j] of miss) { const el = gcNow() - t0; if (el > (o ? 1.2 : cold ? 30 : 4)) break; const T = grsTile(i, j); if (!o) { L.push(T); sig += i + ',' + j + ';'; } } }
+    for (const [o, i, j] of miss) { const el = gcNow() - t0; if (el > (o ? 1.2 : cold ? 30 : 4)) break; const T = grsTile(i, j); if (!o) { L.push(T); T.lod = grsLod((i + .5) * GRS_T, (j + .5) * GRS_T); sig += i + ',' + j + ',' + T.lod + ';'; } } }
   if (sig !== GRS.sig) { GRS.sig = sig; grsLay(L); GRS.on = true; } else grsVis(true); }
-petsTick = (o => function (dt) { const r = o.apply(this, arguments); GRS.u.uT.value += dt; try { grsTick(); } catch (e) { if (!GRS.err) { GRS.err = 1; console.warn('grass', e); } } return r; })(petsTick);
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); GRS.u.uT.value += dt; try { bgRun(grsTick); } catch (e) { if (!GRS.err) { GRS.err = 1; console.warn('grass', e); } } return r; })(petsTick);
 // a chunk that just loaded brings its houses / obstacles
 onChunkLoad.push((cx, cz) => grsForget(cx * CH + .1, cz * CH + .1, (cx + 1) * CH - .1, (cz + 1) * CH - .1));
 /* LOADED WORLD + SHADOWS follow the picture too: 2 rings of chunks always (monsters, houses), more only when the camera really sees
@@ -47530,16 +47575,32 @@ function xlSpit(a, w, life) { const L = Math.hypot(a.ex - a.sx, a.ey - a.sy, a.e
 /* ---- its own VOICE (owner 25 Dec 04:00: 我说错了是音效 — 射击音效和打击音效). Whole sounds worked out sample by sample, three of each, so it never says the same thing twice.
    shot: the crack of the powder, a short bark of a dragon under it, star glass ringing out. bite: two bones meet, the crunch, then the star breaks between the teeth ---- */
 const XLV = { B: {}, last: 0 };
-function xlvMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * (kind === 'shot' ? .52 : .50)), o = new Float32Array(n); let q = 77 + v * 131; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, ex = Math.exp, TP = 6.28318, pit = [1, 1.07, .94][v];
+/* every sound of the set is worked out in a second thread (25 Dec: made on the spot each one stopped the picture for 20-60 ms, right at the first shots after changing the weapon).
+   xlvReg(kinds, f, store): f(kind, v) works one out and may use nothing but its own body, AC, guLow and ASND.b (its text is sent to the worker). XLV.W[weapon skin] = what that weapon needs.
+   xlvGet(store, kind, v): the buffer, or another take of the same kind while this one is on its way, or null */
+XLV.F = {}; XLV.W = {}; XLV.q = {}; XLV.S = { v: XLV.B };
+function xlvReg(kinds, f, st) { st = st || 'v'; XLV.S[st] = XLV.S[st] || {}; for (const k of kinds.split(' ')) XLV.F[st + k] = f; }
+function xlvWork() { if (XLV.w !== undefined) return XLV.w; try { const n = {}, fs = []; for (const k in XLV.F) { let i = fs.indexOf(XLV.F[k]); if (i < 0) i = fs.push(XLV.F[k]) - 1; n[k] = i; }
+    const src = 'const guLow = () => ' + (guLow() ? 1 : 0) + '; let ASND = { b: {} }, AC = { sampleRate: 48000, createBuffer: (c, n) => { let d = new Float32Array(n); return { getChannelData: () => d }; } }; const F = [' + fs.map(f => '(' + f.toString() + ')').join(',\n') + '], N = ' + JSON.stringify(n) + ';\nonmessage = e => { const m = e.data; if (m.sr) AC.sampleRate = m.sr; if (m.clips) for (const k in m.clips) { const c = m.clips[k]; ASND.b[k] = { sampleRate: c.sr, getChannelData: () => c.d }; } if (!m.k) return; let d = null; try { d = F[N[m.st + m.k]](m.k, m.v).getChannelData(0); } catch (er) { } postMessage({ st: m.st, k: m.k, v: m.v, d }, d ? [d.buffer] : []); };';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); w.postMessage({ sr: AC.sampleRate });
+    w.onmessage = e => { const m = e.data, id = m.st + m.k + m.v; if (!m.d || !m.d.length) { XLV.q[id] = 2; return; } const b = AC.createBuffer(1, m.d.length, AC.sampleRate); b.getChannelData(0).set(m.d); XLV.S[m.st][m.k + m.v] = b; delete XLV.q[id]; };
+    w.onerror = () => { XLV.w = null; XLV.q = {}; }; XLV.w = w; } catch (e) { XLV.w = null; } return XLV.w; }
+/* no second thread (or it failed on this one): made here, as before */
+function xlvHere(st, k, v) { try { XLV.S[st][k + v] = XLV.F[st + k](k, v); } catch (e) { } }
+function xlvAsk(st, k, v) { const id = st + k + v; if (XLV.S[st][k + v] || XLV.q[id] === 1 || !XLV.F[st + k]) return; const song = k === 'song'; if (song) { /* made of recordings: only when they are there */ if (ASND.st === 0) asLoad(); if (ASND.st < 2) return; }
+  const w = xlvWork(); if (!w || XLV.q[id] === 2) return xlvHere(st, k, v); if (song && !XLV.cl) { XLV.cl = 1; const c = {}; for (const n of ['bear_roar0', 'bigcat_idle0', 'bigcat_hurt0']) { const b = ASND.b[n]; if (b) c[n] = { sr: b.sampleRate, d: new Float32Array(b.getChannelData(0)) }; } w.postMessage({ clips: c }); } XLV.q[id] = 1; w.postMessage({ st, k, v }); }
+function xlvGet(st, k, v) { const B = XLV.S[st]; if (!B[k + v]) xlvAsk(st, k, v); return B[k + v] || B[k + (v + 1) % 3] || B[k + (v + 2) % 3] || null; }
+/* asked for as soon as the weapon is in the hand */
+setInterval(() => { try { if (!AC || !AC.createBuffer) return; const L = XLV.W[mfKey()] || [], R = S.skin === 'xuanlong' ? ['v roll'] : []; for (const q of L.concat(R)) { const [st, k] = q.split(' '); for (let v = 0; v < 3; v++) xlvAsk(st, k, v); } } catch (e) { } }, 250);
+xlvReg('shot bite', xldMake); XLV.W.xl_pistol = ['v shot', 'v bite'];
+function xldMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * (kind === 'shot' ? .52 : .50)), o = new Float32Array(n); let q = 77 + v * 131; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, ex = Math.exp, TP = 6.28318, pit = [1, 1.07, .94][v];
   const res = f => { let y1 = 0, y2 = 0, w = 0, r = 0, c = 0; return (x, fr, bw) => { if (fr !== w) { w = fr; r = ex(-Math.PI * bw / sr); c = 2 * r * Math.cos(TP * fr / sr); } const y = x * (1 - r) + c * y1 - r * r * y2; y2 = y1; y1 = y; return y; }; };
   if (kind === 'shot') { const F1 = res(), F2 = res(), F3 = res(), W = res(), G = [2093, 2794, 3951, 5274].map(f => f * pit); let lp = 0, hp = 0, ph = 0, ph2 = 0, j = 0; for (let i = 0; i < n; i++) { const t = i / sr, x = R(); const cr = (x - hp) * ex(-t / .006); hp += (x - hp) * .35; const cut = 380 + 5200 * ex(-t / .022); lp += (x - lp) * Math.min(1, TP * cut / sr); const body = lp * ex(-t / .050) * 1.5; ph += (54 + 150 * ex(-t / .030)) / sr; const th = Math.sin(TP * ph) * ex(-t / .075);
       if (i % 220 === 0) j = R() * .10; const te = t - .012, be = te < 0 ? 0 : Math.min(1, te / .012) * ex(-te / .085); ph2 += (118 + 95 * ex(-t / .06)) * pit * (1 + j) / sr; const saw = (2 * (ph2 % 1) - 1) * (.72 + .28 * Math.sin(TP * 34 * t)) + x * .30, bark = Math.tanh((F1(saw, 620 * pit, 160) * 5 + F2(saw, 1350 * pit, 220) * 4.2 + F3(saw, 2500, 380) * 2.2) * 1.5) * be;
       const we = Math.min(1, t / .05) * ex(-Math.max(0, t - .05) / .11), wh = W(x, Math.round((1500 + 3800 * Math.min(1, t / .22)) / 60) * 60, 700) * we * 1.6; let gl = 0; G.forEach((f, k) => { const d = t - .020 - k * .016; if (d > 0) gl += Math.sin(TP * f * d) * ex(-d / (.15 - k * .02)) * (.30 - k * .05) * Math.min(1, d / .002); }); o[i] = Math.tanh(cr * .85 + body * .75 + th * .42 + bark * .60 + wh * .22 + gl * .17); } }
   else { const C = [[1180, 60], [1960, 80], [3150, 120], [4700, 200]].map(() => res()), fr = [[1180, 60], [1960, 80], [3150, 120], [4700, 200]], K = [0, .007 + v * .002, .021, .034, .049, .060], A = [1, .85, .42, .34, .26, .2], S2 = [0, 1, 2, 3, 4, 5, 6].map(k => [.030 + k * .021 + (R() + 1) * .008, 2400 + (R() + 1) * 1700, .24 - k * .024]); let lp = 0, ph = 0; for (let i = 0; i < n; i++) { const t = i / sr, x = R(); let im = 0; K.forEach((k, m) => { const d = t - k; if (d >= 0 && d < .010) im += x * A[m] * ex(-d / .0014); }); let bone = 0; C.forEach((r, m) => { bone += r(im, fr[m][0] * pit, fr[m][1] * 2) * [7, 6, 4.5, 3][m]; }); lp += (x - lp) * .22; const cr = lp * ex(-Math.max(0, t - .008) / .038) * (.55 + .45 * Math.sin(TP * 61 * t + Math.sin(TP * 23 * t) * 3)); ph += (58 + 120 * ex(-t / .022)) / sr; const th = Math.sin(TP * ph) * ex(-t / .060); let gl = 0; for (const [a, f, l] of S2) { const d = t - a; if (d > 0) gl += (Math.sin(TP * f * d) + .4 * Math.sin(TP * f * 2.76 * d) * ex(-d / .02)) * ex(-d / .085) * l; } o[i] = Math.tanh(bone * .9 + cr * 1.3 + th * .38 + gl * .42); } }
   for (let i = 0, k = Math.floor(sr * .03); i < k; i++) o[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.copyToChannel ? b.copyToChannel(o, 0) : b.getChannelData(0).set(o); return b; }
-function xlvPlay(kind, vol, pan, rate) { if (!AC || !AC.createBuffer) return; const v = XLV.i = ((XLV.i | 0) + 1 + (Math.random() * 2 | 0)) % 3, k = kind + v, s = AC.createBufferSource(), g = AC.createGain(); s.buffer = XLV.B[k] || (XLV.B[k] = xlvMake(kind, v)); s.playbackRate.value = (rate || 1) * (.97 + Math.random() * .06); g.gain.value = vol; s.connect(g); g.connect(out(pan)); s.start(); }
-/* made in quiet moments, not at the first shot */
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_GUN.xl_pistol) return; for (const k of ['shot', 'bite']) for (let v = 0; v < 3; v++) if (!XLV.B[k + v]) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 700);
+function xlvPlay(kind, vol, pan, rate) { if (!AC || !AC.createBuffer) return; const v = XLV.i = ((XLV.i | 0) + 1 + (Math.random() * 2 | 0)) % 3, b = xlvGet('v', kind, v); if (!b) return; const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = b; s.playbackRate.value = (rate || 1) * (.97 + Math.random() * .06); g.gain.value = vol; s.connect(g); g.connect(out(pan)); s.start(); }
 function xlvBite(x, z) { const n = mtNow(); if (n - XLV.last < 60) return; XLV.last = n; const [v, pan] = earOf(x, z, 40); xlvPlay('bite', .46 * Math.max(.35, v), pan, xlLk() ? .93 : 1); try { if (ASND.st === 0) asLoad(); const B = Object.keys(ASND.b || {}).filter(k => /^im_bite/.test(k)); if (B.length) asPlay(B[Math.random() * B.length | 0], .5, .85, pan, Math.max(.35, v), 0); } catch (e) { } }
 /* the bite: comes from the side the shot came from, open wide, snaps shut, shakes once, breaks into star dust */
 function xlBite(x, y, z, dx, dz, R) { if (XLB.n >= (guLow() ? 2 : 5)) return; XLB.n++; const G = new THREE.Group(), a = new THREE.Group(), b = new THREE.Group(), M = xlbMat('fang'), u = new THREE.Mesh(xlbJaw(1), M), l = new THREE.Mesh(xlbJaw(0), M); u.scale.set(1, -1, 1); u.frustumCulled = l.frustumCulled = false; u.renderOrder = l.renderOrder = 7; a.add(u); b.add(l); G.add(a, b); G.position.set(x - dx * .66 * R, y, z - dz * .66 * R); G.rotation.order = 'YXZ'; G.rotation.y = Math.atan2(dx, dz); G.scale.setScalar(R); let snap = 0;
@@ -47651,8 +47712,8 @@ function xrvMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { shot
     else if (kind === 'tick') { ph += (110 + 160 * ex(-t / .010)) / sr; y = hi * ex(-t / .0025) * .8 + (ring(t, 1720, .020) + ring(t, 2890, .016) * .8 + ring(t, 4630, .010) * .5) * .42 + Math.sin(TP * ph) * ex(-t / .022) * .5; }
     else { for (let k = 0; k < 9; k++) { const d = t - k * .016; if (d >= 0) y += (hi * ex(-d / .0022) * .55 + ring(d, 1300 + k * 210, .012) * .40) * (.5 + k * .06); } const d = t - .160; if (d > 0) { lp += (x - lp) * Math.min(1, TP * (260 + 3800 * ex(-d / .05)) / sr); ph += (46 + 120 * ex(-d / .035)) / sr; y += lp * ex(-d / .085) * 1.7 + Math.sin(TP * ph) * ex(-d / .110) * .85 + hi * ex(-d / .006) * .7; for (let k = 0; k < 6; k++) y += ring(d - .012 - k * .024, 2300 + ((k * 7 + v * 3) % 6) * 520, .070) * (.20 - k * .02); } }
     o[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .02); i < k; i++) o[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.getChannelData(0).set(o); return b; }
-function xrvPlay(kind, vol, x, z, rate) { try { if (!AC || !AC.createBuffer) return; let pan = 0; if (x != null) { const n = mtNow(); if (kind === 'tick') { if (n - XRV.t < 55) return; XRV.t = n; } const [e, p] = earOf(x, z, 40); vol *= Math.max(.3, e); pan = p; } const k = kind + (XRV.i = (XRV.i + 1) % 3), s = AC.createBufferSource(), g = AC.createGain(); s.buffer = XRV.B[k] || (XRV.B[k] = xrvMake(kind, XRV.i)); s.playbackRate.value = (rate || 1) * (.98 + Math.random() * .04); g.gain.value = vol; s.connect(g); g.connect(out(pan)); s.start(); } catch (e) { } }
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_GUN.xl_rifle) return; for (const k of ['shot', 'tick', 'snap']) for (let v = 0; v < 3; v++) if (!XRV.B[k + v]) { XRV.B[k + v] = xrvMake(k, v); return; } } catch (e) { } }, 500);
+function xrvPlay(kind, vol, x, z, rate) { try { if (!AC || !AC.createBuffer) return; let pan = 0; if (x != null) { const n = mtNow(); if (kind === 'tick') { if (n - XRV.t < 55) return; XRV.t = n; } const [e, p] = earOf(x, z, 40); vol *= Math.max(.3, e); pan = p; } const b = xlvGet('r', kind, XRV.i = (XRV.i + 1) % 3); if (!b) return; const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = b; s.playbackRate.value = (rate || 1) * (.98 + Math.random() * .04); g.gain.value = vol; s.connect(g); g.connect(out(pan)); s.start(); } catch (e) { } }
+xlvReg('shot tick snap', xrvMake, 'r'); XLV.W.xl_rifle = ['r shot', 'r tick', 'r snap'];
 WSK_GUN.xl_rifle = { own: 1, fire() { xrvPlay('shot', .30, null, null, xrLk() ? .95 : 1); }, hit() { } };
 MFX.xl_rifle = { p: XLP,
   shot(a) { if (a.first) XRF.n++; const lk = xrLk(), bf = xrBuff(), n = XRF.n, big = a.first && n % (bf ? lk ? 4 : 6 : lk ? 5 : XR_N) === 0; XLA.at = mtNow(); xlSpit(a, lk ? .50 : .42, .55); if (!a.first) return; if (n % 2 === 0 || big) xlbStar(a.sx + a.dx * .10, a.sy, a.sz + a.dz * .10, big ? .62 : .34, big ? .20 : .11, n);
@@ -47746,8 +47807,7 @@ function xleMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { es: 
   else if (kind === 'eye') { let lp = 0, ph = 0; const A = [[1046, .30, .34], [1571, .22, .25], [2093, .17, .17], [2793, .12, .13], [4190, .07, .09]]; for (let i = 0; i < n; i++) { const t = i / sr, x = R(), w = t < .10 ? Math.pow(t / .10, 2.5) : 0; lp += (x - lp) * .12; ph += (64 + 110 * ex(-Math.max(0, t - .10) / .025)) / sr; let s = lp * w * 1.5; const d = t - .10; if (d > 0) { for (const [f, l, g] of A) s += Math.sin(TP * f * pit * (1 + .0015 * Math.sin(TP * 5 * d)) * d) * ex(-d / l) * g; s += x * ex(-d / .003) * .5 + Math.sin(TP * ph) * ex(-d / .07) * .55 + lp * ex(-d / .03) * .8; } const e = t - .36; if (e > 0) for (let m = 0; m < 6; m++) { const a = e - m * .019; if (a > 0) s += Math.sin(TP * (2500 + ((m * 911 + v * 137) % 2300)) * a) * ex(-a / .05) * .11; } o[i] = Math.tanh(s); } }
   else { const F1 = res(), F2 = res(), W = res(); let ph = 0, j = 0; for (let i = 0; i < n; i++) { const t = i / sr, x = R(); if (i % 300 === 0) j = R() * .10; const e = Math.min(1, t / .45) * ex(-Math.max(0, t - .75) / .28); ph += (58 + 46 * Math.min(1, t / .8)) * pit * (1 + j) / sr; const saw = (2 * (ph % 1) - 1) * (.66 + .34 * Math.sin(TP * 24 * t)) + x * .3, gr = (F1(saw, Math.round((360 + 260 * Math.min(1, t / .7)) / 20) * 20, 120) * 5 + F2(saw, 980 * pit, 170) * 3.4) * e; const wh = W(x, Math.round((500 + 2600 * Math.min(1, t / .6)) / 50) * 50, 500) * Math.min(1, t / .5) * ex(-Math.max(0, t - .55) / .25); let gl = 0; [523, 784, 1046, 1568].forEach((f, m) => { gl += Math.sin(TP * f * pit * t + Math.sin(TP * 5.2 * t) * .5) * .09 * Math.min(1, t / .35) * ex(-Math.max(0, t - .6) / .35); }); o[i] = Math.tanh(gr * .42 + wh * .9 + gl); } }
   for (let i = 0, k = Math.floor(sr * .03); i < k; i++) o[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.copyToChannel ? b.copyToChannel(o, 0) : b.getChannelData(0).set(o); return b; }
-xlvMake = (o => function (kind, v) { return kind === 'es' || kind === 'eye' || kind === 'call' ? xleMake(kind, v) : o.apply(this, arguments); })(xlvMake);
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_GUN.xl_sniper) return; for (const k of ['es', 'eye', 'call']) for (let v = 0; v < 3; v++) if (!XLV.B[k + v]) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 700);
+xlvReg('es eye call', xleMake); XLV.W.xl_sniper = ['v es', 'v eye', 'v call'];
 
 WSKINS.xl_sniper = { only: 'sniper', xl: 1, r: 6, pr: 2400, custom: true, n: '御星·点睛', st: { dmg: .15, crit: .05, critDmg: .25 }, stt: '伤害 +15%、暴击率 +5%、暴击伤害 +25%', base: 0xc8c8d4, mid: 0x4a2a9c, acc: 0xb03a6a, glow: 0x9ad8ff, tr: 0xa88cff, tr2: 0x58c0ff,
   d: '画龙点睛。瞄准镜就是一只龙眼：厚重的眉骨压着眼皮，冰蓝的虹膜里一道竖瞳，会眨，会转。两支龙角贴着枪管往前伸，每开一枪就猛地张开，枪栓自己抬起、拉回、推上。\n每一枪，整条银河从枪口倾泻出去，中间一道暗河，旁边跟着一条小星龙；打中时，敌人身上睁开一只夜空的眼睛，竖瞳一缩，碎成满天的星。\n每打中一枪，枪上的龙眼就多睁开一分；第三枪，天上睁开一只巨大的龙瞳，星龙从瞳孔里冲出来，盘旋一圈，一头砸下。\n技能「致命一击」：巨瞳在你身后睁开，和枪上的龙眼一起盯住敌人；下一枪，一条大龙顺着银河飞出去。\n【联动 · 玄龙·御星】穿着时：每一枪都有小星龙；天上的龙瞳更大，左右再睁开两只，三条龙一起落下；技能那一枪多两条小龙护在两旁。' };
@@ -47889,8 +47949,8 @@ function xsvMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { shot
     else if (kind === 'rip') { const f = 60 + 520 * t, g = Math.pow(Math.max(0, Math.sin(TP * (60 * t + 260 * t * t))), 6) * .8 + .3, e = Math.min(1, t / .006) * ex(-Math.max(0, t - .05) / .060); lp += (x - lp) * .30; y = (hi * .9 + bp(x, 1500 - 2600 * t, .93) * 1.6) * g * e + lp * ex(-t / .03) * .9 + ring(t - .004, 3100, .030) * .14 + ring(t - .012, 4300, .024) * .10; ph += (70 + 90 * ex(-t / .03)) / sr; y += Math.sin(TP * ph) * ex(-t / .05) * .45; }
     else { for (let k = 0; k < 5; k++) { const d = t - k * .017; if (d >= 0) y += (hi * ex(-d / .003) * .7 + ring(d, 980 + k * 240, .016) * .45) * (.6 + k * .1); } const d = t - .092; if (d > 0) { lp += (x - lp) * Math.min(1, TP * (220 + 3200 * ex(-d / .045)) / sr); ph += (42 + 110 * ex(-d / .035)) / sr; y += lp * ex(-d / .09) * 1.8 * (.7 + .3 * Math.sin(TP * 47 * d)) + Math.sin(TP * ph) * ex(-d / .12) * .95; for (let k = 0; k < 6; k++) y += ring(d - .010 - k * .022, 2100 + ((k * 5 + v * 2) % 6) * 540, .075) * (.18 - k * .02); } }
     o[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .03); i < k; i++) o[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.getChannelData(0).set(o); return b; }
-function xsvPlay(kind, vol, x, z, rate) { try { if (!AC || !AC.createBuffer) return; let pan = 0; if (x != null) { const n = mtNow(); if (kind === 'rip') { if (n - XSV.t < 60) return; XSV.t = n; } const [e, p] = earOf(x, z, 40); vol *= Math.max(.3, e); pan = p; } const k = kind + (XSV.i = (XSV.i + 1) % 3), s = AC.createBufferSource(), g = AC.createGain(); s.buffer = XSV.B[k] || (XSV.B[k] = xsvMake(kind, XSV.i)); s.playbackRate.value = (rate || 1) * (.98 + Math.random() * .04); g.gain.value = vol; s.connect(g); g.connect(out(pan)); s.start(); } catch (e) { } }
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_GUN.xl_shotgun) return; for (const k of ['shot', 'rack', 'rip', 'grab']) for (let v = 0; v < 3; v++) if (!XSV.B[k + v]) { XSV.B[k + v] = xsvMake(k, v); return; } } catch (e) { } }, 500);
+function xsvPlay(kind, vol, x, z, rate) { try { if (!AC || !AC.createBuffer) return; let pan = 0; if (x != null) { const n = mtNow(); if (kind === 'rip') { if (n - XSV.t < 60) return; XSV.t = n; } const [e, p] = earOf(x, z, 40); vol *= Math.max(.3, e); pan = p; } const b = xlvGet('s', kind, XSV.i = (XSV.i + 1) % 3); if (!b) return; const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = b; s.playbackRate.value = (rate || 1) * (.98 + Math.random() * .04); g.gain.value = vol; s.connect(g); g.connect(out(pan)); s.start(); } catch (e) { } }
+xlvReg('shot rack rip grab', xsvMake, 's'); XLV.W.xl_shotgun = ['s shot', 's rack', 's rip', 's grab'];
 WSK_GUN.xl_shotgun = { own: 1, fire() { xsvPlay('shot', .40, null, null, xsLk() ? .95 : 1); skL(190, () => { if (S.wp === 'shotgun') xsvPlay('rack', .20); }); }, hit() { } };
 
 /* ================================ shot, hit, kill, skill ================================ */
@@ -47948,14 +48008,14 @@ WSKINS.xl_smg = { only: 'smg', xl: 1, r: 6, pr: 2400, custom: true, st: { dmg: .
 try { if (!WSK_DIRECT.some(q => q[0] === 'xl_smg')) WSK_DIRECT.push(['xl_smg', 'smg']); } catch (e) { }
 
 /* ================================ voice: ns = a shot: short, dry, a scale ringing; nt = a scale struck off; nb = all scales burst: a deep blow, then they rain down ================================ */
-xlvMake = (o => function (kind, v) { if (!/^n[stb]$/.test(kind)) return o.apply(this, arguments); const sr = AC.sampleRate, n = Math.floor(sr * { ns: .17, nt: .12, nb: .80 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.06, .95][v]; let q = 431 + v * 173, lp = 0, hp = 0, ph = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, ring = (t, f, d) => t > 0 ? Math.sin(TP * f * pit * t) * ex(-t / d) : 0, G = Array.from({ length: 16 }, (_, i) => [.09 + i * .030 + (R() + 1) * .02, 2100 + (R() + 1) * 2300, .20 * Math.pow(.90, i)]);
+xlvReg('ns nt nb', function (kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { ns: .17, nt: .12, nb: .80 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.06, .95][v]; let q = 431 + v * 173, lp = 0, hp = 0, ph = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, ring = (t, f, d) => t > 0 ? Math.sin(TP * f * pit * t) * ex(-t / d) : 0, G = Array.from({ length: 16 }, (_, i) => [.09 + i * .030 + (R() + 1) * .02, 2100 + (R() + 1) * 2300, .20 * Math.pow(.90, i)]);
   for (let i = 0; i < n; i++) { const t = i / sr, x = R(); hp += (x - hp) * .35; const hi = x - hp; let y = 0;
     if (kind === 'ns') { lp += (x - lp) * Math.min(1, TP * (460 + 4200 * ex(-t / .011)) / sr); ph += (74 + 170 * ex(-t / .014)) / sr; y = hi * ex(-t / .004) * .85 + lp * ex(-t / .022) * 1.5 + Math.sin(TP * ph) * ex(-t / .034) * .55 + (ring(t - .006, 3150, .030) + ring(t - .006, 4720, .020) * .6) * .13; }
     else if (kind === 'nt') y = hi * ex(-t / .002) * .5 + (ring(t, 2480, .026) + ring(t, 3890, .020) * .7 + ring(t, 5630, .012) * .4) * .40;
     else { lp += (x - lp) * Math.min(1, TP * (240 + 3600 * ex(-t / .05)) / sr); ph += (44 + 130 * ex(-t / .035)) / sr; y = hi * ex(-t / .006) * .7 + lp * ex(-t / .10) * 1.6 + Math.sin(TP * ph) * ex(-t / .13) * .85; for (const [a, f, l] of G) { const d = t - a; if (d > 0) y += (Math.sin(TP * f * d) + .4 * Math.sin(TP * f * 1.53 * d)) * ex(-d / .035) * l + hi * ex(-d / .0018) * l * .6; } }
-    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .02); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; })(xlvMake);
+    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .02); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; });
 const xnSay = (k, vol, x, z, r) => { try { const [v, pan] = x == null ? [1, 0] : earOf(x, z, 40); xlvPlay(k, vol * Math.max(.3, v), pan, r || 1); } catch (e) { } };
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_GUN.xl_smg) return; for (const k of ['ns', 'nt', 'nb']) for (let v = 0; v < 3; v++) if (!XLV.B[k + v]) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 500);
+XLV.W.xl_smg = ['v ns', 'v nt', 'v nb'];
 WSK_GUN.xl_smg = { own: 1, fire() { xnSay('ns', .21, null, null, (xlLk() ? .95 : .98) + xnHeat() * .12); }, hit() { } };
 
 /* ================================ effects ================================ */
@@ -48033,14 +48093,14 @@ WSKINS.xl_dmr = { only: 'dmr', xl: 1, r: 6, pr: 2400, custom: true, st: { dmg: .
 try { if (!WSK_DIRECT.some(q => q[0] === 'xl_dmr')) WSK_DIRECT.push(['xl_dmr', 'dmr']); } catch (e) { }
 
 /* ================================ voice: hs = a shot: a hard dry crack with one heavy beat under it; ht = a heartbeat, two blows; hb = ribs shut and break ================================ */
-xlvMake = (o => function (kind, v) { if (!/^h[stb]$/.test(kind)) return o.apply(this, arguments); const sr = AC.sampleRate, n = Math.floor(sr * { hs: .46, ht: .42, hb: .85 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.05, .955][v]; let q = 613 + v * 157, lp = 0, hp = 0, ph = 0, pg = 0, l2 = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, C = Array.from({ length: 11 }, (_, i) => [i < 5 ? i * .016 : .17 + (i - 5) * .055 + (R() + 1) * .02, 900 + (R() + 1) * 900, i < 5 ? .55 : .30 * Math.pow(.86, i - 5)]);
+xlvReg('hs ht hb', function (kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { hs: .46, ht: .42, hb: .85 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.05, .955][v]; let q = 613 + v * 157, lp = 0, hp = 0, ph = 0, pg = 0, l2 = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, C = Array.from({ length: 11 }, (_, i) => [i < 5 ? i * .016 : .17 + (i - 5) * .055 + (R() + 1) * .02, 900 + (R() + 1) * 900, i < 5 ? .55 : .30 * Math.pow(.86, i - 5)]);
   for (let i = 0; i < n; i++) { const t = i / sr, x = R(); hp += (x - hp) * .35; const hi = x - hp; let y = 0; const beat = (a, l, f) => { const d = t - a; return d > 0 ? Math.sin(TP * (f * d + 1.5 * (1 - ex(-d / .018)))) * ex(-d / .060) * Math.min(1, d / .003) * l : 0; };
     if (kind === 'hs') { lp += (x - lp) * Math.min(1, TP * (420 + 6200 * ex(-t / .012)) / sr); ph += (58 + 190 * ex(-t / .018)) / sr; y = hi * ex(-t / .005) * 1.2 + lp * ex(-t / .040) * 1.7 + Math.sin(TP * ph) * ex(-t / .060) * .9 + beat(.15, .55, 62) + (Math.sin(TP * 2637 * pit * t) * ex(-t / .09) + Math.sin(TP * 3951 * pit * t) * .5 * ex(-t / .06)) * .05; }
     else if (kind === 'ht') { l2 += (x - l2) * .03; y = beat(0, 1, 66 * pit) + beat(.14, .72, 78 * pit) + l2 * (ex(-t / .03) + (t > .14 ? .7 * ex(-(t - .14) / .03) : 0)) * .9 + hi * ex(-t / .0025) * .12; }
     else { lp += (x - lp) * Math.min(1, TP * (260 + 3400 * ex(-Math.max(0, t - .1) / .05)) / sr); pg += (46 + 130 * ex(-Math.max(0, t - .1) / .035)) / sr; const d = t - .10; if (d > 0) y = lp * ex(-d / .09) * 1.6 + Math.sin(TP * pg) * ex(-d / .14) * .95; for (const [a, f, l] of C) { const e = t - a; if (e > 0) y += (Math.sin(TP * f * e) * ex(-e / .010) + Math.sin(TP * f * 2.31 * e) * .5 * ex(-e / .006) + hi * 1.6 * ex(-e / .003)) * l; } }
-    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .02); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; })(xlvMake);
+    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .02); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; });
 const xhSay = (k, vol, x, z, r) => { try { const [v, pan] = x == null ? [1, 0] : earOf(x, z, 40); xlvPlay(k, vol * Math.max(.3, v), pan, r || 1); } catch (e) { } };
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_GUN.xl_dmr) return; for (const k of ['hs', 'ht', 'hb', 'song']) for (let v = 0; v < 3; v++) if (!XLV.B[k + v]) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 500);
+XLV.W.xl_dmr = ['v hs', 'v ht', 'v hb', 'v song'];
 WSK_GUN.xl_dmr = { own: 1, fire() { xhSay('hs', .33, null, null, xlLk() ? .94 : .98); }, hit() { } };
 
 /* ================================ effects ================================ */
@@ -48125,12 +48185,12 @@ WSKINS.xl_rocket = { only: 'rocket', xl: 1, r: 6, pr: 2400, custom: true, st: { 
 try { if (!WSK_DIRECT.some(q => q[0] === 'xl_rocket')) WSK_DIRECT.push(['xl_rocket', 'rocket']); } catch (e) { }
 
 /* ================================ voice: dl = the egg leaves the nest: a deep thump and a long breath; dk = the shell: a run of cracks, then it bursts ================================ */
-xlvMake = (o => function (kind, v) { if (!/^d[lk]$/.test(kind)) return o.apply(this, arguments); const sr = AC.sampleRate, n = Math.floor(sr * { dl: .80, dk: .95 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.05, .955][v]; let q = 389 + v * 193, lp = 0, hp = 0, ph = 0, l2 = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, C = Array.from({ length: 20 }, (_, i) => i < 6 ? [i * .019 + (R() + 1) * .004, 1500 + (R() + 1) * 1500, .30 + i * .05] : [.16 + (i - 6) * .040 + (R() + 1) * .018, 1900 + (R() + 1) * 2200, .26 * Math.pow(.88, i - 6)]);
+xlvReg('dl dk', function (kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { dl: .80, dk: .95 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.05, .955][v]; let q = 389 + v * 193, lp = 0, hp = 0, ph = 0, l2 = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1, C = Array.from({ length: 20 }, (_, i) => i < 6 ? [i * .019 + (R() + 1) * .004, 1500 + (R() + 1) * 1500, .30 + i * .05] : [.16 + (i - 6) * .040 + (R() + 1) * .018, 1900 + (R() + 1) * 2200, .26 * Math.pow(.88, i - 6)]);
   for (let i = 0; i < n; i++) { const t = i / sr, x = R(); hp += (x - hp) * .35; const hi = x - hp; let y;
     if (kind === 'dl') { lp += (x - lp) * Math.min(1, TP * (300 + 1500 * Math.min(1, t / .09) * ex(-t / .24)) / sr); l2 += (lp - l2) * .4; ph += (48 + 130 * ex(-t / .025)) / sr; y = Math.sin(TP * ph) * ex(-t / .10) * 1.15 + (lp + l2) * Math.min(1, t / .015) * ex(-t / .23) * 1.5 + hi * ex(-t / .006) * .6 + Math.sin(TP * 1318 * pit * t) * ex(-t / .16) * .035; }
     else { const d = t - .13; lp += (x - lp) * Math.min(1, TP * (240 + 4200 * ex(-Math.max(0, d) / .045)) / sr); ph += d > 0 ? (42 + 140 * ex(-d / .04)) / sr : 0; y = d > 0 ? hi * ex(-d / .006) * .7 + lp * ex(-d / .11) * 1.7 + Math.sin(TP * ph) * ex(-d / .16) * .9 : 0; for (const [a, f, l] of C) { const e = t - a; if (e > 0) y += ((Math.sin(TP * f * pit * e) + Math.sin(TP * f * 1.71 * e) * .5) * ex(-e / .012) + hi * 1.4 * ex(-e / .0025)) * l; } }
-    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .03); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; })(xlvMake);
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_GUN.xl_rocket) return; for (const k of ['dl', 'dk', 'song']) for (let v = 0; v < 3; v++) if (!XLV.B[k + v]) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 500);
+    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .03); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; });
+XLV.W.xl_rocket = ['v dl', 'v dk', 'v song'];
 WSK_GUN.xl_rocket = { own: 1, fire() { xhSay('dl', .42, null, null, xlLk() ? .94 : 1); }, hit() { } };
 
 /* ================================ effects ================================ */
@@ -48225,7 +48285,7 @@ try { if (!WSK_DIRECT.some(q => q[0] === 'xl_spear')) WSK_DIRECT.push(['xl_spear
 
 /* ================================ voice: recordings (z_xlsnd.js): the staff cuts the air, a whirled staff for every twister, the point goes in ================================ */
 const xvSay = (n, v, x, z, r) => xsPlay(n, v, x, z, r);
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_SND.xl_spear) return; for (let v = 0; v < 3; v++) if (!XLV.B['song' + v]) { XLV.B['song' + v] = xlvMake('song', v); return; } } catch (e) { } }, 600);
+XLV.W.xl_spear = ['v song'];
 WSK_SND.xl_spear = { own: 1, fire() { const i = SPR.cur; if (i === 5) return xvSay('sp_wh', .50, null, null, 1.12); xvSay('sp_th', .52, null, null, i === 4 ? 1.28 : i === 1 || i === 2 ? .88 : i === 3 ? 1.08 : 1); }, hit() { } };
 
 /* ================================ the six moves, hit, kill, skill ================================ */
@@ -48300,12 +48360,12 @@ WSKINS.xl_trident = { only: 'trident', xl: 1, r: 6, pr: 2400, custom: true, st: 
 try { if (!WSK_DIRECT.some(q => q[0] === 'xl_trident')) WSK_DIRECT.push(['xl_trident', 'trident']); } catch (e) { }
 
 /* ================================ voice: yb = one beat of a great wing: skin snaps full of air, a low push; yc = wings shut on something ================================ */
-xlvMake = (o => function (kind, v) { if (!/^y[bc]$/.test(kind)) return o.apply(this, arguments); const sr = AC.sampleRate, n = Math.floor(sr * { yb: .60, yc: .34 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.07, .93][v]; let q = 811 + v * 173, lp = 0, l2 = 0, hp = 0, ph = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1;
+xlvReg('yb yc', function (kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { yb: .60, yc: .34 }[kind]), b = new Float32Array(n), ex = Math.exp, TP = 6.28318, pit = [1, 1.07, .93][v]; let q = 811 + v * 173, lp = 0, l2 = 0, hp = 0, ph = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1;
   for (let i = 0; i < n; i++) { const t = i / sr, x = R(); hp += (x - hp) * .4; const hi = x - hp; let y;
     if (kind === 'yb') { const e = Math.pow(Math.sin(Math.min(1, t / .34) * 3.14159), 1.4), cut = 160 + 1100 * Math.pow(Math.sin(Math.min(1, t / .30) * 3.14159), 2); lp += (x - lp) * Math.min(1, TP * cut * pit / sr); l2 += (lp - l2) * .35; ph += (52 + 40 * Math.sin(Math.min(1, t / .3) * 3.14)) * pit / sr; const sn = t - .10, fl = sn > 0 ? hi * ex(-sn / .008) * .8 + lp * ex(-sn / .03) * 1.2 : 0; y = (lp + l2) * e * 2.3 + Math.sin(TP * ph) * e * .55 + fl * .7 + (t > .12 ? Math.sin(TP * 1760 * pit * t) * ex(-(t - .12) / .14) * .03 : 0); }
     else { lp += (x - lp) * Math.min(1, TP * (300 + 3800 * ex(-t / .014)) / sr); ph += (62 + 120 * ex(-t / .02)) / sr; y = hi * ex(-t / .005) * .7 + lp * ex(-t / .035) * 1.6 + Math.sin(TP * ph) * ex(-t / .06) * .85 + (t > .03 ? (Math.sin(TP * 2349 * pit * t) * .11 + Math.sin(TP * 3520 * pit * t) * .07) * ex(-(t - .03) / .09) : 0); }
-    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .03); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; })(xlvMake);
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_SND.xl_trident) return; for (const k of ['yb', 'yc', 'song']) for (let v = 0; v < 3; v++) if (!XLV.B[k + v]) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 600);
+    b[i] = Math.tanh(y); } for (let i = 0, k = Math.floor(sr * .03); i < k; i++) b[n - 1 - i] *= i / k; const B = AC.createBuffer(1, n, sr); B.copyToChannel ? B.copyToChannel(b, 0) : B.getChannelData(0).set(b); return B; });
+XLV.W.xl_trident = ['v yb', 'v yc', 'v song'];
 WSK_SND.xl_trident = { fire() { xhSay('yb', .24, null, null, 1.15); }, hit() { } };
 
 /* ================================ thrust, throw, hit, kill, skill ================================ */
@@ -48390,7 +48450,7 @@ function xzHeave(L, y, dur, cx, cz) { const G = new THREE.Group(), p = xzStone()
 WSKINS.xl_hammer = { only: 'hammer', xl: 1, r: 6, pr: 2400, custom: true, st: { dmg: .15, crit: .05, critDmg: .25 }, stt: '伤害 +15%、暴击率 +5%、暴击伤害 +25%', base: 0x17121f, mid: 0x7a4cff, acc: 0xd8d4e6, glow: 0x9fdcff, tr: 0xb48cff, tr2: 0x58c0ff, n: '御星·龙玺',
   d: '锤头是一方玉玺：四根白金属柱子围着一整块夜空，印面刻着回纹，玺背上盘着一条龙，四爪扣住边沿，每砸一下龙首就昂起来一声吼。\n砸击：玺印在空中留下一串方形的星空残影，最前头一条小星龙带着它砸进地里，地上当场盖出一枚「龍」字星空大印。\n命中时，敌人身上也被盖上一印，烧成星尘。每砸中五次，玺背上的龙就跳下来扑向敌人，脚下盖出大印，四角顶出四根龙角朝里合拢，把它镇住。\n技能「震地」：以你为中心盖下一方巨印，印边一圈龙角一根接一根顶出地面，星龙从印的四角钻出来，绕场一周，再一起冲回印心。\n【联动 · 玄龙·御星】穿着时：砸中三次龙就会跳下来，大印更大；技能时四条星龙同时从四角钻出。' };
 try { if (!WSK_DIRECT.some(q => q[0] === 'xl_hammer')) WSK_DIRECT.push(['xl_hammer', 'hammer']); } catch (e) { }
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_SND.xl_hammer) return; for (let v = 0; v < 3; v++) if (!XLV.B['song' + v]) { XLV.B['song' + v] = xlvMake('song', v); return; } } catch (e) { } }, 600);
+XLV.W.xl_hammer = ['v song'];
 WSK_SND.xl_hammer = { own: 1, fire() { xsPlay('hm_sw', .55, null, null, .95); }, hit() { } };
 
 /* ================================ blow, hit, kill, skill ================================ */
@@ -48458,7 +48518,7 @@ function xwCog(x, y, z, R, sp) { if (XWT.r >= (guLow() ? 3 : 6)) return; XWT.r++
 WSKINS.xl_disc = { only: 'disc', xl: 1, r: 6, pr: 2400, custom: true, st: { dmg: .15, crit: .05, critDmg: .25 }, stt: '伤害 +15%、暴击率 +5%、暴击伤害 +25%', base: 0x17121f, mid: 0x7a4cff, acc: 0xd8d4e6, glow: 0x9fdcff, tr: 0xb48cff, tr2: 0x58c0ff, n: '御星·戏珠',
   d: '双龙戏珠：两条白金属的龙首尾相衔，盘成飞盘的一圈，背鳍就是盘沿的刃齿，中间悬着一颗装着星光的龙珠。\n投掷：两条星龙从盘上活过来，一路追着飞盘跑，飞盘弹到哪个敌人，它们就拐弯追到哪里，身后拖着一条星空长河，最后跟着飞盘一起回到你手里。\n命中时，一圈带齿的星空光轮从敌人身上横切过去。每切中六次，双龙就绕着敌人往上盘，争抢他头顶的龙珠，一口咬碎。被打倒的敌人化成一颗星，飞回你手里。\n技能「千刃风暴」：两条巨龙绕着你追逐飞盘，直到风暴结束，再一起冲上天空，把龙珠撞碎。\n【联动 · 玄龙·御星】穿着时：切中四次就能唤起双龙，星龙更大更长；技能时外圈多两条小星龙反方向盘旋。' };
 try { if (!WSK_DIRECT.some(q => q[0] === 'xl_disc')) WSK_DIRECT.push(['xl_disc', 'disc']); } catch (e) { }
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_SND.xl_disc) return; for (let v = 0; v < 3; v++) if (!XLV.B['song' + v]) { XLV.B['song' + v] = xlvMake('song', v); return; } } catch (e) { } }, 600);
+XLV.W.xl_disc = ['v song'];
 WSK_SND.xl_disc = { own: 1, fire() { xsPlay('dc_th', .55, null, null, 1); }, hit() { } };
 
 /* ================================ throw, bounce, hit, kill, skill ================================ */
@@ -48573,8 +48633,7 @@ function xlcMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { claw
   else { const F1 = res(), F2 = res(), F3 = res(), C = [res(), res(), res()]; let ph = 0, p2 = 0, lp = 0, j = 0; for (let i = 0; i < n; i++) { const t = i / sr, x = R(); if (i % 260 === 0) j = R() * .12; const e = Math.min(1, t / .10) * ex(-Math.max(0, t - .22) / .16); ph += (72 + 40 * Math.sin(Math.min(1, t / .4) * 3.14)) * pit * (1 + j) / sr; const saw = (2 * (ph % 1) - 1) * (.65 + .35 * Math.sin(TP * 27 * t)) + x * .35, gr = (F1(saw, 430 * pit, 120) * 5 + F2(saw, 1050 * pit, 180) * 3.6 + F3(saw, 2300, 380) * 1.6) * e; const d = t - .41; let cr = 0; if (d > 0) { const im = x * ex(-d / .002) + x * .6 * ex(-Math.pow((d - .022) / .002, 2)) + x * .4 * ex(-Math.pow((d - .045) / .003, 2)); C.forEach((f, m) => { cr += f(im, [620, 1480, 2900][m] * pit, [90, 140, 260][m]) * [8, 6, 4][m]; }); p2 += (48 + 90 * ex(-d / .03)) / sr; cr += Math.sin(TP * p2) * ex(-d / .11) * .8; lp += (x - lp) * .2; cr += lp * ex(-d / .07) * 1.1; for (let m = 0; m < 6; m++) { const a = d - .03 - m * .024; if (a > 0) cr += Math.sin(TP * (2100 + ((m * 733) % 1900)) * a) * ex(-a / .08) * .10; } } o[i] = Math.tanh(gr * .8 + cr); } }
   for (let i = 0, k = Math.floor(sr * .02); i < k; i++) o[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.copyToChannel ? b.copyToChannel(o, 0) : b.getChannelData(0).set(o); return b; }
 
-xlvMake = (o => function (kind, v) { return /^(claw|rake|set|hand)$/.test(kind) ? xlcMake(kind, v) : o.apply(this, arguments); })(xlvMake);
-setInterval(() => { try { if (!AC || !AC.createBuffer || wskNow() !== WSK_SND.xl_axe) return; for (const k of ['claw', 'rake', 'set', 'hand']) for (let v = 0; v < 3; v++) if (!XLV.B[k + v]) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 600);
+xlvReg('claw rake set hand', xlcMake); XLV.W.xl_axe = ['v claw', 'v rake', 'v set', 'v hand'];
 
 WSKINS.xl_axe = { only: 'axe', xl: 1, r: 6, pr: 2400, custom: true, n: '御星·裂穹', st: { dmg: .15, crit: .05, critDmg: .25 }, stt: '伤害 +15%、暴击率 +5%、暴击伤害 +25%', base: 0xc8c8d4, mid: 0x4a2a9c, acc: 0xb03a6a, glow: 0x9ad8ff, tr: 0xa88cff, tr2: 0x58c0ff,
   d: '斧柄是一条披甲的龙臂，斧头就是龙爪：三根刀一样长的利爪张开，爪与爪之间绷着一片夜空，薄得像刃；背后还立着一根倒钩的悬爪，掌心嵌着一颗星。\n每一斧劈下，空气被撕开四道口子，裂口里看得见星空，爪痕一路犁进地里；劈中的敌人身上留下四道爪印。\n每劈中一斧，斧柄上亮起一颗星；五颗全亮，一只星空巨爪从你身侧挥出来，抡过一圈，把敌人撕开。\n技能「旋风斩」：星空巨爪绕着你旋转挥舞，越抡越大，身后拖着四道撕开的夜空，最后五爪一张，爪痕向四面犁进大地。\n【联动 · 玄龙·御星】穿着时：爪痕更长，巨爪更大，第五下有一条星龙跟着巨爪一起掠过；技能变成两只巨爪，一前一后绕着你同时撕。' };
@@ -48639,7 +48698,7 @@ function xlsMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { sing
     const W = res(); let lp = 0, ph = 0; for (let i = 0; i < n; i++) { const t = i / sr, x = R(), u = Math.min(1, t / .30), e = Math.sin(Math.min(1, t / .62) * 3.1416); lp += (x - lp) * .035; ph += (46 + 26 * ex(-t / .12)) / sr; o[i] = Math.tanh(o[i] * 1.15 + W(x, Math.round((260 + 900 * u) / 40) * 40, 420) * e * .34 + lp * e * .8 + Math.sin(TP * ph) * Math.min(1, t / .02) * ex(-t / .22) * .42); }
     for (const [d, g] of [[.083, .26], [.137, .20], [.211, .14]]) { const k = Math.floor(d * sr); let l2 = 0; for (let i = k; i < n; i++) { l2 += (o[i - k] - l2) * .25; o[i] += l2 * g; } } for (let i = 0; i < n; i++) o[i] = Math.tanh(o[i] * .9); }
   for (let i = 0, k = Math.floor(sr * .03); i < k; i++) o[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.copyToChannel ? b.copyToChannel(o, 0) : b.getChannelData(0).set(o); return b; }
-xlvMake = (o => function (kind, v) { return /^(sing|slit|song)$/.test(kind) ? xlsMake(kind, v) : o.apply(this, arguments); })(xlvMake);
+xlvReg('sing slit song', xlsMake); XLV.W.xl_blade = ['v sing', 'v slit', 'v song'];
 
 WSKINS.xl_blade = { only: 'blade', xl: 1, r: 6, pr: 2400, custom: true, n: '御星·龙吟', st: { dmg: .15, crit: .05, critDmg: .25 }, stt: '伤害 +15%、暴击率 +5%、暴击伤害 +25%', base: 0xc8c8d4, mid: 0x4a2a9c, acc: 0xb03a6a, glow: 0x9ad8ff, tr: 0xa88cff, tr2: 0x58c0ff,
   d: '刀镡就是一颗龙头，它张口吐出的那条星河，凝成了刀身：只有刀背和刀锋是钢，中间流着的全是夜空；一颗星沿着刀锋来回游走。\n每一刀挥出，刀里的星河就重新流动，拉成一弯锋利如发丝的星河刀光；刀光的最前头是一条小星龙，整弯星河就是它拖出来的身子。\n命中时，先是一线白光穿过敌人，下一瞬刀口张开，星河从里面淌出来。\n五连斩的最后一式「突刺」：一声龙啸，更大的星龙就是这一刺的尖端。\n技能「残影连斩」：十二弯星河刀光向四面八方同时斩开，每一弯都由一条小星龙领头；收刀时两条大龙各拖着半圈刀光，在你身边合成一个圆。\n【联动 · 玄龙·御星】穿着时：刀光双重，每条星龙和收刀的两条大龙都更大。' };
@@ -48706,9 +48765,8 @@ function xluMake(kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * { dig:
   else if (kind === 'chip') { const B = res(); let lp = 0; for (let i = 0; i < n; i++) { const t = i / sr, x = R(); lp += (x - lp) * .2; o[i] = B(x * ex(-t / .006), Math.round(1900 * pit), 340) * 5 + lp * ex(-t / .022) * 1.5; } glass(12, .006, .12, .24); }
   else { const F1 = res(), F2 = res(); let ph = 0, p2 = 0, lp = 0, l2 = 0, j = 0; for (let i = 0; i < n; i++) { const t = i / sr, x = R(); if (i % 280 === 0) j = R() * .10; lp += (x - lp) * .03; l2 += (x - l2) * .14; const ru = lp * 5.5 * Math.min(1, t / .05) * ex(-Math.max(0, t - .16) / .12); const d = t - .13; let bo = 0; if (d > 0) { p2 += (38 + 100 * ex(-d / .03)) / sr; bo = Math.sin(TP * p2) * ex(-d / .16) * 1.1 + l2 * ex(-d / .10) * 1.5; } const e = Math.min(1, Math.max(0, t - .18) / .10) * ex(-Math.max(0, t - .50) / .20); ph += (64 + 34 * Math.sin(Math.min(1, t / .7) * 3)) * pit * (1 + j) / sr; const saw = (2 * (ph % 1) - 1) * (.65 + .35 * Math.sin(TP * 25 * t)) + x * .35; o[i] = ru + bo + (F1(saw, 390, 120) * 4.6 + F2(saw, 940, 180) * 3) * e * .8; } glass(guLow() ? 14 : 26, .14, .40, .16); }
   for (let i = 0; i < n; i++) o[i] = Math.tanh(o[i]); for (let i = 0, k = Math.floor(sr * .03); i < k; i++) o[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.copyToChannel ? b.copyToChannel(o, 0) : b.getChannelData(0).set(o); return b; }
-xlvMake = (o => function (kind, v) { return /^(dig|chip|gore)$/.test(kind) ? xluMake(kind, v) : o.apply(this, arguments); })(xlvMake);
+xlvReg('dig chip gore', xluMake); XLV.W.xl_pick = ['v dig', 'v chip', 'v gore', 'v set'];
 /* the sounds of the katana and the pick are worked out one by one while the weapon is in the hand, not at the first blow */
-setInterval(() => { try { if (!AC || !AC.createBuffer) return; const w = wskNow(), L = w === WSK_SND.xl_pick ? ['dig', 'chip', 'gore', 'set'] : w === WSK_SND.xl_blade ? ['sing', 'slit', 'song'] : null; if (w === WSK_SND.xl_blade) { if (ASND.st === 0) asLoad(); if (ASND.st >= 2 && !XLS.roar) { XLS.roar = 1; for (let v = 0; v < 3; v++) delete XLV.B['song' + v]; } }   /* the roar is made of recorded clips: only when they are there */ if (L) for (const k of L) for (let v = 0; v < 3; v++) if (!XLV.B[k + v] && (k !== 'song' || ASND.st >= 2)) { XLV.B[k + v] = xlvMake(k, v); return; } } catch (e) { } }, 600);
 
 WSKINS.xl_pick = { only: 'pick', xl: 1, r: 6, pr: 2400, custom: true, n: '御星·撼岳', st: { dmg: .15, crit: .05, critDmg: .25 }, stt: '伤害 +15%、暴击率 +5%、暴击伤害 +25%', base: 0xc8c8d4, mid: 0x4a2a9c, acc: 0xb03a6a, glow: 0x9ad8ff, tr: 0xa88cff, tr2: 0x58c0ff,
   d: '镐头是一副龙额和两支龙角：长角弯成镐尖，根部长着一圈圈角纹；短角到末端摊平，磨成一把凿子。额头两侧各嵌一颗星石。\n每一镐砸下，大地像玻璃一样碎开，碎片底下没有泥土，只有星空。\n敌人被砸中，身上也裂出一片星形的碎纹。\n每砸中一镐，角上亮起一颗星；五颗全亮，一对比人还高的龙角从地底顶出来，左右合拢，把敌人夹碎。\n技能「裂地」：脚下整片大地碎成星空，四面顶起一圈龙角，星龙从裂口里钻出来盘旋一圈再潜回地底。\n【联动 · 玄龙·御星】穿着时：碎地更大，龙角更高，地底的星龙会跟着冲出来；技能有两条星龙。' };
@@ -49786,7 +49844,7 @@ merchTick = (o => function (dt) {
     let want = d < 14 ? Math.atan2(dx, dz) : 0; want = Math.max(-1.0, Math.min(1.0, want));
     FUS.ry = (FUS.ry || 0) + (want - (FUS.ry || 0)) * Math.min(1, dt * 4); h.g.rotation.y = FUS.ry;
     const near = d < 7 && !S.dead;
-    if (near && !FUS.near0) { FUS.wave = 1.6; try { if (typeof AC !== 'undefined' && AC) sfxTone(620, .08, .05, { type: 'triangle' }); } catch (e) { } }
+    if (near && !FUS.near0) { FUS.wave = 1.6; try { if (typeof AC !== 'undefined' && AC) sfxTone(620, 620, .08, .05, 'triangle'); } catch (e) { } }
     FUS.near0 = near;
     const aR = h.armR, aL = h.armL; FUS.idle -= dt;
     if (FUS.wave > 0) { FUS.wave -= dt; aR.rotation.set(-.3, 0, 2.5 + Math.sin(S.t * 14) * .35); aL.rotation.set(0, 0, 0); }
@@ -50507,7 +50565,7 @@ petsTick = (o => function (dt) { const r = o(dt); try { mkiTick(dt); MKI.ck = (M
 nearMerchant = (o => function () { const r = o(); if (r && r !== 'home') return r; if (S.isl && MKI.near >= 0) { if (r === 'home') { const s = MKI.st[MKI.near]; if (Math.hypot(player.pos.x - s.fx, player.pos.z - s.fz) > 2.2) return r; } return 'mki'; } return r; })(nearMerchant);
 regionHud = (o => function () { if (S.isl && !S.dun && mkiZone(player.pos.x, player.pos.z)) { const e = $('regTxt'); if (e && e.textContent !== '海上集市') { e.textContent = '海上集市'; try { _regTxt = '海上集市'; } catch (er) { } } return; } return o.apply(this, arguments); })(regionHud);
 /* ---- the island maps ---- */
-drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && typeof mctx !== 'undefined') { const c = mctx, k = _mapK || 2, x = tx(MKI.x), z = tz(MKI.z), sc = Math.abs(tx(MKI.x + 10) - x) / 10;
+drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && typeof mctx !== 'undefined') { const c = mctx, k = _mapK || 2, x = tx(MKI.x), z = tz(MKI.z), sc = Math.abs(tx(MKI.x + 10) - x) / 10, far = (MKI_R + 24) * sc + 30 * k; if (x < -far || z < -far || x > c.canvas.width + far || z > c.canvas.height + far) return o(tx, tz, edgeMark); /* out of the picture */
       const poly = (kk, col) => { c.fillStyle = col; c.beginPath(); MKI_POLY.forEach(([px, pz], i) => { const X = tx(MKI.x + px * kk), Z = tz(MKI.z + pz * kk); if (i) c.lineTo(X, Z); else c.moveTo(X, Z); }); c.closePath(); c.fill(); };
       poly(1.1, '#d8c08a'); poly(.9, '#56803f');
       for (const H of MKI_HILL) { c.fillStyle = '#4a6a38'; c.beginPath(); c.arc(tx(MKI.x + H.x), tz(MKI.z + H.z), H.r * sc, 0, 7); c.fill(); c.fillStyle = '#7a7a68'; c.beginPath(); c.arc(tx(MKI.x + H.x), tz(MKI.z + H.z), H.r * .4 * sc, 0, 7); c.fill(); }
@@ -50606,7 +50664,7 @@ renderShop = (o => function () {
   try { mkiRender(); } catch (e) { console.error(e); }
 })(renderShop);
 shopSave = (o => function () { const r = o(); try { if (S.mki) r.mki = S.mki; } catch (e) { } return r; })(shopSave);
-shopLoad = (o => function (d) { o(d); S.mki = null; MKI.init = false; try { const m = d && d.sh && d.sh.mki; if (m) S.mki = { a: Object.assign({}, m.a || {}), w: String(m.w || ''), c: Object.assign({}, m.c || {}), ok: m.ok | 0, seen: m.seen | 0 }; if (m.h) S.mki.h = Object.assign({}, m.h); if (m.p) S.mki.p = Object.assign({}, m.p); if (m.ok2) S.mki.ok2 = 1; if (m.mv) S.mki.mv = 1; } catch (e) { } })(shopLoad);
+shopLoad = (o => function (d) { o(d); S.mki = null; MKI.init = false; try { const m = d && d.sh && d.sh.mki; if (m) S.mki = { a: Object.assign({}, m.a || {}), w: String(m.w || ''), c: Object.assign({}, m.c || {}), ok: m.ok | 0, seen: m.seen | 0 }; if (m && m.h) S.mki.h = Object.assign({}, m.h); if (m && m.p) S.mki.p = Object.assign({}, m.p); if (m && m.ok2) S.mki.ok2 = 1; if (m && m.mv) S.mki.mv = 1; } catch (e) { } })(shopLoad);
 (function mkiCss() { const st = document.createElement('style'); st.textContent =
   '.mkiwho{font-size:12px;color:#cdbcaa;margin:-3px 2px 0}';
   try { document.head.appendChild(st); } catch (e) { } })();
@@ -50922,7 +50980,7 @@ function rwQuad(K, o) { const y = o.y, B = RWB[o.b], m = v => v * y, lt = o.lt |
     const a = K.bone(n, 'b', [X(0), jy, jz]); K.bone(n + 'k', n, [P[kn][4], P[kn][0], P[kn][1]]); a.userData.kn = K.at(n + 'k'); if (hind) a.userData.hind = 1; K.legs.push(a);
     K.ell(hind ? n : 'b', s * (m(x0) + m(hind ? .012 : .010)), m(q[0]), m(q[1]), m(q[2]) * w, m(q[3]), m(q[4]), (hind ? .05 : .035) * y, q[5]); if (!hind) K.loft(n, [[jy, jz, m(.045) * w, m(.075), X(0)], P[0]], .05 * y);
     K.loft(n, P.slice(0, kn + 1), .04 * y, low ? 0 : (kn + 1) * 2); K.loft(n + 'k', P.slice(kn), .018 * y); const e = P[P.length - 1]; rwFoot(K, n + 'k', e[4], e[1], y, e[2], e[3], o, s, hind); };
-  for (const hind of [0, 1]) for (const s of [1, -1]) leg(hind, s); }
+  if (!o.own) for (const hind of [0, 1]) for (const s of [1, -1]) leg(hind, s); }
 /* hoof: standing on its tip, sloping forward, cloven or whole; paw: four toes side by side on their pads, claws */
 function rwFoot(K, b, x, z, y, a, d, o, s, hind) { const c = o.nail == null ? 0x201a18 : o.nail;
   if (o.foot === 'hoof') { if (K.had) return; const top = .062 * y, one = (dx, w) => { const g = new THREE.CylinderGeometry(1, 1.22, 1, 16, 2), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const v = .5 - p.getY(i); p.setXYZ(i, p.getX(i) * w, p.getY(i) * top + top / 2, p.getZ(i) * d * 1.12 + v * top * .55); } g.computeVertexNormals(); g.translate(x + dx, 0, z + d * .15); K.geo(b, g, c, [0, .6, 2]); }; if (o.whole) one(0, a * 1.28); else { one(a * .62, a * .68); one(-a * .62, a * .68); } return; }
@@ -51079,9 +51137,11 @@ const RWW = { q: [], ok: new Set(), job: null, t: 0, land: 0 }, RW_DOGS = [0x6a5
 const rwId = (k, c) => k + (k === 'dog' || k === 'cat' ? c : '') + gq;
 function rwNeed(k, first) { if (k === 'mom') k = 'dog'; if (!RWA[k]) return; for (const c of k === 'dog' ? RW_DOGS : [(SPEC[k] || {}).col]) { const id = rwId(k, c); if (RWW.ok.has(id) || RWW.q.some(q => q[2] === id)) continue; first ? RWW.q.unshift([k, c, id]) : RWW.q.push([k, c, id]); } }
 function rwReady(k) { if (!RWA[k]) return true; const ok = (k === 'dog' ? RW_DOGS : [(SPEC[k] || {}).col]).every(c => RWW.ok.has(rwId(k, c))); if (!ok) rwNeed(k, 1); return ok; }
-function rwWarm(dt) { if (S.isl || S.dead || !S.started || S.dun) return; if ((RWW.t -= dt) <= 0) { RWW.t = 2; const t = tierAt(player.pos.x, player.pos.z); if (t !== RWW.land && FAUNA[t - 1]) { RWW.land = t; RWW.q.length = 0; for (const k in FAUNA[t - 1]) rwNeed(k); } }
+function rwWarm(dt) { bgRun(rwWarm0, dt); }
+function rwWarm0(dt) { if (S.isl || S.dead || !S.started || S.dun) return; if ((RWW.t -= dt) <= 0) { RWW.t = 2; const t = tierAt(player.pos.x, player.pos.z); if (t !== RWW.land && FAUNA[t - 1]) { RWW.land = t; RWW.q.length = 0; for (const k in FAUNA[t - 1]) rwNeed(k); } }
+  if (!RWW.job && !RWW.q.length) return; const mx = bgLeft('animal', 3); if (!mx) return;
   if (!RWW.job) { const q = RWW.q.shift(); if (!q) return; RWW.id = q[2]; DVC.lazy = {}; try { rwMake(q[0], q[1], 'x'); RWW.job = DVC.lazy.job || null; } catch (e) { console.warn('real warm', q[0], e); } finally { DVC.lazy = null; } if (!RWW.job) RWW.ok.add(q[2]); return; }
-  const t0 = mtNow(); try { do { if (RWW.job.next().done) { RWW.job = null; RWW.ok.add(RWW.id); break; } } while (mtNow() - t0 < 3); } catch (e) { console.warn('real warm', RWW.id, e); RWW.job = null; RWW.ok.add(RWW.id); } }
+  const t0 = mtNow(); try { do { if (RWW.job.next().done) { RWW.job = null; RWW.ok.add(RWW.id); break; } } while (mtNow() - t0 < mx); } catch (e) { console.warn('real warm', RWW.id, e); RWW.job = null; RWW.ok.add(RWW.id); } }
 animalTick = (o => function (dt) { rwWarm(dt); return o.apply(this, arguments); })(animalTick);
 /* a STILL animal for the villages (camels at rest, sled dogs, reindeer in the fold): the skin frozen in one pose (act '' standing | 'lie' | 'sit' …), a plain mesh with colours.
    No fur shells, no eyes: the caller (l3CamS, l5AniT) melts it down to a light template. */
@@ -51090,6 +51150,101 @@ function rwStill(kind, col, act) { const h = animalMesh(kind, col, 1), G = []; i
   for (const m of G) { const s = m.geometry, n = s.attributes.position.count, P = new Float32Array(n * 3); if (m.isSkinnedMesh) m.skeleton.update(); for (let i = 0; i < n; i++) { if (m.isSkinnedMesh) m.boneTransform(i, v); else v.fromBufferAttribute(s.attributes.position, i); v.applyMatrix4(m.matrixWorld); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; }
     let q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.BufferAttribute(P, 3)); q.setAttribute('color', new THREE.BufferAttribute(s.attributes.color.array.slice(0, n * 3), 3)); if (s.index) q.setIndex(Array.from(s.index.array)); q.computeVertexNormals(); if (q.index) q = q.toNonIndexed(); out.add(new THREE.Mesh(q, new THREE.MeshLambertMaterial({ vertexColors: true }))); }
   return out; }
+/* ============ 哮天犬 (owner 26 Dec 19:17: 重新做，看原著、参考别的游戏，要帅; 19:32 the white one in bits of armour: 很丑) ============
+   One dark animal, not a dressed-up one: a black hunting hound, deep chest, thin waist (《封神演义》: 细腰), strong neck, big wedge of a head, mouth shut.
+   What makes him divine is part of him: silver mane and tail streaming back, clouds of dull gold inlaid in the coat, the upright third eye of his master, ONE gold collar (铜头铁颈).
+   RULES: no plates stuck on, no saddle cloth, no open crocodile mouth, no thin llama neck, no bare white skin.
+     xtPlate(K, bone, f(u, v) → [p, d], nu, nv, o)   a forged plate laid on the skin: rays from p along d; o = { off, col(u, v), g, rim }  */
+RWB.hound = { tr: [[.47, .85, .60, .080], [.38, .975, .47, .138], [.25, 1.01, .40, .160], [.11, .975, .43, .148], [-.03, .955, .545, .122], [-.16, .955, .655, .100], [-.29, .970, .705, .104], [-.40, .945, .70, .116], [-.49, .85, .70, .080]],
+  nk: [[.80, .25, .135, .235], [.965, .385, .118, .185], [1.10, .485, .104, .150], [1.20, .565, .098, .130]], hd: [1.225, .60], fx: .105, hx: .102,
+  f: [[.60, .245, .064, .094], [.45, .268, .046, .062], [.29, .282, .032, .037], [.215, .282, .033, .035], [.12, .288, .028, .029], [.055, .302, .034, .034]], fk: 3, h: [[.79, -.36, .088, .175], [.62, -.255, .076, .138], [.47, -.350, .046, .072], [.31, -.478, .028, .043], [.25, -.482, .028, .034], [.135, -.460, .026, .029], [.055, -.443, .033, .033]], hk: 3, sh: [.74, .325, .074, .200, .108, -.36], th: [.79, -.36, .080, .190, .160, .18] };
+function xtPlate(K, b, f, nu, nv, o) { if (K.had) return; if (gq === 'low') { nu = Math.max(4, Math.ceil(nu * .6)); nv = Math.max(3, Math.ceil(nv * .6)); } const P = [], I = [], C = [], rm = o.rim == null ? .16 : o.rim;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const u = i / nu * 2 - 1, v = j / nv, [p, d] = f(u, v), dn = dvNo(d), q = K.hit(p, dn), e = Math.min(o.ring ? 9 : 1 - Math.abs(u), Math.min(v, 1 - v) * 2), edge = !o.ring && (i === 0 || i === nu) || j === 0 || j === nv, r = edge ? -.012 : o.off * (1 + (e < rm ? .45 : 0)) + (o.h ? o.h(u, v) : 0); P.push(q[0] - dn[0] * r, q[1] - dn[1] * r, q[2] - dn[2] * r); C.push(o.col(u, v, e)); if (i < nu && j < nv) { const n = j * (nu + 1) + i; I.push(n, n + 1, n + nu + 1, n + 1, n + nu + 2, n + nu + 1); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); /* the outside must look outward */ { const n = g.attributes.normal, m = Math.floor(nv / 2) * (nu + 1) + (nu >> 1), d = dvNo(f((m % (nu + 1)) / nu * 2 - 1, .5)[1]); if (n.getX(m) * d[0] + n.getY(m) * d[1] + n.getZ(m) * d[2] > 0) { for (let i = 0; i < I.length; i += 3) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } g.setIndex(I); g.computeVertexNormals(); } }
+  let n = 0; K.geo(b, g, () => C[n++], o.g || [0, .9, 2]); }
+BEAST.xiaotian = function () { const y = 1.62, low = gq === "low", K = DV('xiaotian', { fur: .024, rim: 0x7c9cff, gloss: .3, grain: .34, shine: 22 });
+  
+  const Bk = [.062, .066, .088], Hi = [.33, .35, .44], Dp = [.010, .011, .016], Sv = [.62, .65, .72], Sl = [.86, .89, .95], Gr = [.20, .22, .28], Au = [.80, .54, .20], AuL = [1, .80, .42], AuD = [.30, .17, .05];
+  rwQuad(K, { y, b: 'hound', foot: 'paw', paw: 1.28, nail: 0xc8913c, lt: 1.14, own: 1 }); hdLegs(K, y); for (const p of K.prims) if (p.el) p.k *= p.p[1] > y * .62 ? .8 : .15;
+  for (const p of K.prims) if (p.el && p.b === 0) { const z = (p.p[2] + p.q[2]) / 2 / y; if (z < -.27) p.b = K.idx.r2; else if (z < -.15) p.b = K.idx.r1; }
+  /* swellings a short coat shows: chest between the legs, triceps, forearm, thigh, buttock */
+  K.two(s => { K.ell('b', s * .085, y * .635, y * .36, .095, .15, .10, .05, .2); K.ell('L' + (s > 0 ? 0 : 1), s * y * .118, y * .605, y * .235, .062, .135, .085, .035, -.35); });
+  const cA = K.nkAt(.43, 0), cB = K.nkAt(.50, 0), cD = dvNo(dvSub(cB, cA)); K.fl = (x, yy, z) => 1.15 * dvSs(-.02, .07, (yy - cA[1]) * cD[1] + (z - cA[2]) * cD[2]);   /* hair only above the collar; below it a short, shining coat */
+  const H = dvHead(K, .30, 1.30), at = rwH(K, H);
+  /* the head: a wedge. Flat broad skull, brow bones that press on the eye, hard cheeks, a deep square muzzle, mouth shut */
+  H.ell(0, .030, -.04, .162, .128, .19); K.two(s => { H.ell(s * .112, -.050, .015, .085, .110, .130, .04); H.ell(s * .080, .086, .092, .070, .026, .100, .025, .34, s * .34); H.ell(s * .046, -.022, .26, .052, .058, .12, .04); H.ell(s * .034, -.034, .385, .040, .042, .052, .02); });
+  H.cap([[0, .030, .08, .105], [0, .008, .23, .080], [0, .002, .385, .064]], .035); H.ell(0, .030, .432, .040, .032, .030, .012); H.cap([[0, -.098, .04, .078], [0, -.104, .20, .060], [0, -.094, .345, .046]], .02); { const p = H(0, -.076, .34); K.cut(p[0], p[1], p[2], .16, .0065, .23, .010); } K.two(s => { const p = H(s * .024, .028, .458); K.cut(p[0], p[1], p[2], .012, .012, .016, .008); });
+  K.skin((x, yy, z, nx, ny, nz) => { const q = at(x, yy, z), A = Math.abs(q[0]), d = q[2], b = q[1], Y = yy / y, Z = z / y; let c = dvMix(Bk, Hi, dvSs(.0, .95, ny) * .62); c = dvMix(c, Dp, dvSs(-.2, -.9, ny));
+    if (d > -.24 && d < .6 && A < .26 && b < .26 && b > -.24) { if (d > .425 && b > -.012 && A < .055) return [.012, .012, .016, 0, .95]; const lip = dvSs(.018, .006, Math.abs(b + .076)) * dvSs(.13, .19, d); if (lip > 0) c = dvMix(c, [.008, .008, .01], lip); /* grey of the jaw and along the brow */ c = dvMix(c, Gr, .75 * dvSs(-.075, -.13, b) * dvSs(.0, .15, d) + .35 * dvSs(.05, .02, Math.abs(b - .10 - A * .4)) * dvSs(.06, .10, A) * dvSs(.02, .08, d)); return c.concat([0, .34]); }
+    /* muscles: dark valleys, light on the swellings */ const sg = (a, e, f, h, w) => { const vx = h - e, vy = f - a, t = Math.max(0, Math.min(1, ((Z - e) * vx + (Y - a) * vy) / (vx * vx + vy * vy))), r = Math.hypot(Z - e - vx * t, Y - a - vy * t); return Math.exp(-r * r / (w * w)) * Math.sin(Math.PI * (.12 + .76 * t)); }, sd = Math.min(1, Math.abs(x) * 9);
+    const lo = sd * (.75 * sg(.92, .16, .58, .13, .018) + .6 * sg(.95, -.24, .62, -.16, .018) + .55 * sg(.80, .40, .60, .27, .015) + .5 * sg(.78, -.43, .50, -.36, .016) + .5 * sg(.46, -.43, .32, -.525, .010)), hi = sd * (.9 * sg(.86, .30, .64, .22, .04) + .8 * sg(.86, -.36, .60, -.27, .045) + .5 * sg(1.06, .36, .90, .22, .04) + .7 * sg(.56, .262, .32, .290, .018) + .7 * sg(.52, -.27, .33, -.45, .024) + .5 * sg(.26, -.525, .10, -.538, .012) + .5 * sg(.93, .10, .88, -.20, .03)); let rb = 0; for (let i = 0; i < 5; i++) rb += sd * .4 * sg(.80 - i * .014, .08 - i * .052, .50 + i * .030, .05 - i * .056, .010);
+    c = dvMix(c, Hi, Math.min(1, hi) * .95); c = dvMix(c, Dp, Math.min(1, lo * 1.25 + rb * 1.3)); return c.concat([0, .46]); }, .030, [H.box(.40), [[-.32, -.02, .28], [.32, y * .5, .74], .026], [[-.32, -.02, -1.02], [.32, y * .52, -.36], .026]]);
+  H.eye(.108, .030, .150, [.78, .10, .60], .142, .080, .34, [0xffc23a, 0xe85a08, 0x030304, 1, 1]);
+  /* two canines over the lip */ K.two(s => H.lock([[s * .052, -.062, .372], [s * .060, -.096, .380], [s * .057, -.128, .374]], .0125, .0125, [.86, .82, .70], [1, .97, .88], { k: 2, gl: .7, rt: 1, n: 6, m: 6, pw: .6 }));
+  /* cropped ears, up and forward */ rwEars(K, H, [.105, .105, -.055], [.42, .92, -.42], [.55, .1, .85], .25, .085, .85, Bk, [.10, .085, .095], { pw: .75, bend: .02, tip: [.02, .02, .028] });
+  /* the third eye: a slit of light in a gold almond, on the brow */ { const p = K.hit(H(0, .34, .26), dvNo(H.r(0, -.75, -.45))), nr = dvNo(H.r(0, .80, .62)), t = [H.pt - .72, 0, 0], sp = (r, q) => new THREE.SphereGeometry(1, r, q); dvPut(K, 'head', sp(18, 12), dvAdd(p, nr, -.004), t, [.036, .088, .016], Au, [0, .95, 2]); dvPut(K, 'head', sp(16, 10), dvAdd(p, nr, .004), t, [.026, .070, .017], [.03, .015, .01], [0, .9, 2]); dvPut(K, 'head', sp(16, 10), dvAdd(p, nr, .010), t, [.012, .054, .019], [1, .72, .22], [1, 1, 2]); }
+
+  /* 铁颈: one collar of black iron with rims of gold and a row of low studs, a medal at the throat */
+  { const f = .27, c0 = K.nkAt(f, 0), d = dvNo(dvSub(K.nkAt(f + .04, 0), K.nkAt(f - .04, 0))), up = dvX(d, [1, 0, 0]), M = up[1] < 0 ? -1 : 1, U = up.map(e => e * M), ray = (a, o) => { const e = [Math.sin(a), U[1] * Math.cos(a), U[2] * Math.cos(a)], fr = .5 - .5 * Math.cos(a); return [dvAdd(dvAdd(c0, d, o - .10 * fr), e, .8), e.map(z => -z), e]; };
+    xtPlate(K, 'neck', (u, v) => { const a = u * 3.1416, w = .115 + .035 * (.5 - .5 * Math.cos(a)); return ray(a, (.5 - v) * w).slice(0, 2); }, 60, 12, { off: .024, ring: 1, rim: 0, h: (u, v) => { const e = Math.min(v, 1 - v); return .013 * dvSs(.22, .14, e) * dvSs(0, .06, e); }, col: (u, v) => { const e = Math.min(v, 1 - v); return e < .20 ? dvMix(Au, AuL, dvSs(.0, .12, e)) : e < .26 ? [.02, .02, .025] : dvMix([.10, .105, .13], [.20, .21, .26], dvSs(.3, .5, e)); }, g: [0, .92, 2] });
+    if (!K.had) { for (let i = 0; i < 18; i++) { const a = (i + .5) / 18 * 6.28318, [p, dn, e] = ray(a, 0), q = K.hit(p, dn); if (Math.abs(a - Math.PI) < .3) continue; dvPut(K, 'neck', new THREE.SphereGeometry(1, 10, 8), dvAdd(q, e, .030), 0, [.017, .017, .017], AuL, [0, 1, 2]); }
+      const [p, dn, e] = ray(Math.PI, -.03), q = dvAdd(K.hit(p, dn), e, .046), B = new THREE.CylinderGeometry(1, 1, 1, 28), t = Math.atan2(e[2], -e[1]) ; const rx = [Math.atan2(e[2], e[1]), 0, 0]; dvPut(K, 'neck', B, q, rx, [.074, .022, .074], Au, [0, 1, 2]); dvPut(K, 'neck', new THREE.TorusGeometry(1, .13, 8, 28), dvAdd(q, e, .012), [rx[0] - Math.PI / 2, 0, 0], [.068, .068, .068], AuL, [0, 1, 2]); dvPut(K, 'neck', new THREE.SphereGeometry(1, 18, 10), dvAdd(q, e, .012), rx, [.036, .020, .046], [1, .16, .06], [.45, 1, 2]); } }
+
+  /* gold inlaid in the coat: tongues of cloud and flame that sweep back over shoulder and haunch, laid into the skin, running out in points */
+  if (!K.had) K.two(s => { const lay = (b, Q, w) => { const n = low ? 9 : 16, P = []; for (let i = 0; i <= n; i++) { const q = dvCr(Q.map(e => [e[0], e[1], 0]), i / n), p = K.hit([s * .60, q[1], q[0]], [-s, 0, 0]), m = K.nrm(p); P.push(dvAdd(p, m, .0045)); } const f = K.nrm(P[0]); K.lock(b, P, w, .0085, Au, AuL, { k: 2, gl: .95, rt: .10, pw: .85, n: n * 1.5, m: 6, nrm: f, g0: .12, g1: .30, surf: 1 }); };
+    lay('b', [[.50, 1.00], [.47, 1.20], [.33, 1.35], [.12, 1.39], [-.10, 1.33], [-.26, 1.36]], .030); lay('b', [[.43, .95], [.39, 1.12], [.27, 1.24], [.08, 1.27], [-.10, 1.20], [-.24, 1.22]], .026); lay('b', [[.36, .92], [.31, 1.04], [.20, 1.12], [.05, 1.13], [-.09, 1.07], [-.18, 1.09]], .021); lay('b', [[.29, .90], [.24, .97], [.15, 1.01], [.04, 1.00], [-.05, .96]], .015);
+    const h = 'L' + (s > 0 ? 2 : 3); lay(h, [[-.40, .98], [-.42, 1.18], [-.52, 1.32], [-.68, 1.36], [-.80, 1.26]], .028); lay(h, [[-.46, .92], [-.48, 1.08], [-.56, 1.20], [-.68, 1.22], [-.77, 1.13]], .024); lay(h, [[-.51, .87], [-.53, .98], [-.60, 1.07], [-.69, 1.07], [-.75, 1.00]], .018); });
+
+  /* mane: one crest of silver that streams back and up from the skull to the shoulders */
+  K.bone('m1', 'neck2', K.nkAt(.75, 1)); K.bone('m2', 'neck', K.nkAt(.35, 1)); K.wave('m1', { x: .05, z: .06, f: 1.8, run: .10 }); K.wave('m2', { x: .05, z: .06, f: 1.6, p: -.8, run: .10 });
+  const g1 = .22, lk = (b, p, d, L, w, c0, c1, o) => { d = dvNo(d); o = o || {}; const rise = o.rise == null ? .10 : o.rise, tip = o.tip == null ? .10 : o.tip; K.brush(b, [p, [p[0] + d[0] * L * .28, p[1] + d[1] * L * .28 + L * rise, p[2] + d[2] * L * .28], [p[0] + d[0] * L * .62, p[1] + d[1] * L * .62 + L * rise * .7, p[2] + d[2] * L * .62], [p[0] + d[0] * L, p[1] + d[1] * L + L * tip, p[2] + d[2] * L]], t => w * (.74 + .40 * Math.sin(Math.PI * Math.min(1, t * 1.5))) * Math.pow(1 - t, .8) + .019, t => dvMix(c0, c1, dvSs(o.c0 == null ? .05 : o.c0, o.c1 == null ? .75 : o.c1, t)), { n: 7, k: o.k || .028, f: o.f == null ? .042 : o.f, g: t => (o.g == null ? g1 : o.g) * t * t }); };
+  for (let i = 0; i < 9; i++) { const t = 1.10 - i * .135, L = [.52, .70, .86, .98, 1.04, 1.02, .92, .76, .56][i], b = t > .55 ? 'm1' : 'm2'; for (const s of i % 2 ? [-1, 1] : [0, -2, 2]) { const m = Math.abs(s), p = K.nkAt(Math.min(1.0, t), .80); if (t > 1) p[2] += (t - 1) * .6; lk(b, [s * .058, p[1] - m * m * .022, p[2] + .02], [s * .10, .10 - m * .17 - i * .022, -1], L * (.96 - m * .11), .104 - m * .008, dvMix(Gr, Sv, .35 + .3 * ((i + m) % 2)), Sl, { k: .045, f: .056, rise: .13 - m * .035, tip: .12 + .07 * ((i * 7 + m) % 3) }); } }
+  /* ruff and cheeks: dark hair with grey ends, so that head, neck and chest are one line */
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) { const s = (i - 2.5 + (r % 2 ? .25 : -.25)), a = s * .42, t = .90 - r * .17, q = K.nkAt(t, -.80); lk('neck', [Math.sin(a) * .155, q[1] + (1 - Math.cos(a)) * .22, q[2] - (1 - Math.cos(a)) * .16], [Math.sin(a) * .55, -1, .10 - r * .05], .27 - r * .02, .058, Bk, dvMix(Gr, Sv, .15), { rise: .0, tip: -.02, c0: .3, c1: 1, g: 0 }); }
+  K.two(s => { for (let i = 0; i < 4; i++) { const p = H(s * .150, .02 - i * .055, -.06 + i * .012); lk('head', p, [s * .42, -.10 - i * .24, -1], .30 - i * .02, .044, Bk, dvMix(Gr, Sv, .3), { rise: .02, tip: .02, c0: .25, c1: 1, g: 0 }); } });
+  /* hair behind the elbows and the thighs, dark */ K.two(s => { for (let i = 0; i < 3; i++) { lk('L' + (s > 0 ? 0 : 1), [s * y * .108, y * (.60 - i * .055), y * (.200 + i * .012)], [s * .04, -.75, -1], .20 - i * .03, .036, Bk, Gr, { rise: 0, tip: 0, g: 0, c0: .3, c1: 1, f: .035 }); } });
+  /* tail: a long sabre of silver, dark at the root */
+  const T = [[0, 1.42, -.80, .070], [0, 1.40, -1.04, .095], [0, 1.36, -1.36, .135], [0, 1.46, -1.72, .145], [0, 1.74, -2.03, .105], [0, 2.16, -2.20, .030]]; for (let i = 0; i < 5; i++) K.bone('t' + i, i ? 't' + (i - 1) : 'r2', T[i].slice(0, 3)); for (let i = 1; i < 5; i++) K.wave('t' + i, { x: .05, y: .1, f: 1.4, p: -i * .7, run: -.05 });
+  const tb = ['t0', 't1', 't2', 't3', 't4']; K.brush(tb, T.map(p => p.slice(0, 3)), t => dvCr(T, t)[3] * (1), t => dvMix(Bk, dvMix(Sv, Sl, t), dvSs(.10, .42, t)), { n: 10, k: .05, f: .09, g: t => g1 * t });
+  for (let i = 0; i < 14; i++) { const t0 = .16 + i * .052, a = i * 2.4, P = [0, 1, 2, 3].map(j => { const t = Math.min(1, t0 + j * .12), c = dvCr(T, t), r = Math.max(.05, c[3]) * [.3, .85, 1.25, 1.75][j]; return [c[0] + Math.cos(a) * r * .8, c[1] + Math.sin(a) * r, c[2] - .05 * j]; }); K.brush([tb[Math.min(4, Math.floor(t0 * 5))], tb[Math.min(4, Math.floor((t0 + .3) * 5))]], P, t => .062 * Math.pow(1 - t, .8) + .018, t => dvMix(dvMix(Gr, Sv, dvSs(.15, .5, t0)), Sl, dvSs(0, .7, t)), { n: 6, k: .028, f: .045, g: t => g1 * t * t }); }
+  const R = K.done({ head: 'head', tail: 't0', seat: [y + .03, -.04, .27] }); if (R) R.rig = hdRig(K, y); return R; };
+
+/* ============ legs with every joint of a dog, and feet that stand (owner 26 Dec 19:54: 后面的脚怎么回事…他的动作要自然) ============
+   hdLegs: hip, stifle (knee, forward), hock (heel, backward, a third of the way up), toes; shoulder, elbow, wrist, toes. Two bones in the loins: the back arches and stretches in a run.
+   hdPose (asked by f3Anim, z_gait.js, instead of folding one knee): the FOOT is placed first, on the ground, with the clock of mvGait (h.ft); then the leg is worked out from hip to foot.
+   So a foot that stands stays on its spot whatever the body does: walking, sitting, lying, shaking, springing. Units: the beast's own metres.  */
+const HDJ = { h: [[.80, -.355], [.515, -.262], [.272, -.532], [.050, -.545]], f: [[.700, .330], [.555, .236], [.215, .278], [.050, .300]] };
+function hdLegs(K, y) { const low = gq === 'low', m = v => v * y; K.bone('r1', 'b', [0, m(.90), m(-.15)]); K.bone('r2', 'r1', [0, m(.90), m(-.27)]);
+  for (const hind of [0, 1]) for (const s of [1, -1]) { const J = hind ? HDJ.h : HDJ.f, x = s * m(hind ? .100 : .105), n = 'L' + ((hind ? 2 : 0) + (s > 0 ? 0 : 1)), at = i => [x, m(J[i][0]), m(J[i][1])], a = K.bone(n, hind ? 'r2' : 'b', at(0)), S = L => L.map(e => [m(e[0]), m(e[1]), m(e[2]), m(e[3]), x + (e[4] ? s * m(e[4]) : 0)]), sm = k => low ? 0 : k; K.bone(n + 'k', n, at(1)); K.bone(n + 'h', n + 'k', at(2)); K.bone(n + 'p', n + 'h', at(3)); if (hind) a.userData.hind = 1; K.legs.push(a);
+    if (hind) { /* thigh: one broad wedge of muscle from the croup to the knee, its back edge running down into the tendon of the heel */
+      K.ell(n, x + s * m(.004), m(.775), m(-.365), m(.078), m(.150), m(.150), m(.06), .10); K.ell(n, x + s * m(.008), m(.655), m(-.305), m(.066), m(.150), m(.092), m(.05), -.30); K.ell(n, x, m(.645), m(-.415), m(.056), m(.150), m(.068), m(.05), .10);
+      K.loft(n, S([[.70, -.330, .066, .115], [.60, -.300, .058, .094], [.515, -.272, .047, .064]]), m(.035), sm(4));
+      K.loft(n + 'k', S([[.525, -.272, .048, .066], [.455, -.335, .045, .064], [.375, -.425, .037, .050], [.300, -.505, .029, .037], [.268, -.532, .030, .038]]), m(.03), sm(8)); K.cap(n + 'k', [x, m(.50), m(-.405), m(.017)], [x, m(.305), m(-.560), m(.013)], m(.028)); K.ell(n + 'h', x, m(.283), m(-.556), m(.018), m(.026), m(.020), m(.016), .2);
+      K.loft(n + 'h', S([[.268, -.533, .030, .038], [.170, -.540, .028, .031], [.060, -.543, .033, .034]]), m(.016), sm(4)); }
+    else { K.ell('b', x + s * m(.002), m(.74), m(.300), m(.066), m(.195), m(.100), m(.035), -.36); K.loft(n, S([[.70, .325, .050, .085], [.60, .262, .060, .092], [.545, .240, .050, .070]]), m(.045), sm(4)); K.ell(n + 'k', x, m(.568), m(.205), m(.024), m(.030), m(.026), m(.022));
+      K.loft(n + 'k', S([[.555, .245, .050, .070], [.450, .262, .043, .052], [.310, .276, .035, .038], [.215, .279, .036, .038]]), m(.03), sm(8)); K.loft(n + 'h', S([[.215, .279, .036, .038], [.130, .288, .032, .032], [.060, .298, .035, .036]]), m(.016), sm(4)); }
+    rwFoot(K, n + 'p', x, m(J[3][1]), y, m(.0315), m(.034), { foot: 'paw', paw: hind ? 1.55 : 1.70, nail: 0xc8913c }, s, hind); } }
+function hdRig(K, y) { const b = n => K.at(n), L = [0, 1, 2, 3].map(i => { const hind = i > 1, J = hind ? HDJ.h : HDJ.f, P = J.map(e => [e[0] * y, e[1] * y]), v = [0, 1, 2].map(k => [P[k + 1][0] - P[k][0], P[k + 1][1] - P[k][1]]), n = 'L' + i, d = [P[2][0] - P[0][0], P[2][1] - P[0][1]]; return { hind, s: i % 2 ? -1 : 1, x: (i % 2 ? -1 : 1) * y * (hind ? .100 : .105), P, v, a: v.map(e => Math.atan2(e[1], e[0])), l: v.map(e => Math.hypot(e[0], e[1])), sg: Math.sign(d[0] * v[0][1] - d[1] * v[0][0]), B: [b(n), b(n + 'k'), b(n + 'h'), b(n + 'p')], p0: b(n).position.clone() }; });
+  return { y, L, r1: b('r1'), r2: b('r2'), nk: [b('neck'), b('neck2')], t0: b('t0'), mn: [b('m1'), b('m2')], M: new THREE.Matrix4(), I: new THREE.Matrix4(), q: new THREE.Vector3() }; }
+function hdPose(h, dt) { const R = h.rig, G = h.gt0, B = h.b, y = R.y; if (!G || !h.ft) return; const ga = G.ga, tr = G.tr, sd = G.on || 0, sit = G.act.sit || 0, lie = G.act.lie || 0, down = Math.max(G.act.graze || 0, G.act.sniff || 0), TAU = 6.2832, w = G.P * TAU, up = 1 - Math.max(sit, lie);
+  /* the blow: gathers, springs with both fore feet off the ground, lands on them */ let c = 0, p = 0, e = 0; if (h.atkT > 0) { const k = 1 - h.atkT / .42; c = k < .3 ? Math.sin(k / .3 * Math.PI / 2) : Math.max(0, 1 - (k - .3) / .12); p = k > .25 ? Math.sin(Math.min(1, (k - .25) / .6) * Math.PI) : 0; e = k > .7 ? Math.sin((k - .7) / .3 * Math.PI) : 0; B.position.set(B.position.x, -.14 * c + .10 * p - .05 * e, -.14 * c + .55 * p); B.rotation.x = .10 * c - .26 * p + .10 * e; }
+  /* the back: arched when the hind feet reach forward, stretched when they push off; bent into the turn */
+  const fl = -Math.cos(w) * .16 * ga * sd - .10 * c + .14 * p - .30 * sit - .16 * lie, tn = G.bd * -.34; R.r1.rotation.x = R.r2.rotation.x = fl; R.r1.rotation.y = R.r2.rotation.y = tn; R.r2.rotation.z = Math.sin(w) * .035 * (1 - ga) * sd;
+  /* sitting and lying are poses of the trunk; the legs follow by themselves */
+  B.rotation.x += -.60 * sit - .02 * lie + .10 * down * up; B.position.y += -.02 * sit - y * .385 * lie - .05 * down * up; B.position.z += .62 * sit; const N = R.nk; for (const n of N) n.rotation.x += .20 * sit + .42 * down * up + (h.atkT > 0 ? -.12 * c + .10 * p + .16 * e : 0) - .05 * ga; if (h.head) h.head.rotation.x += .10 * sit + .06 * down * up + .10 * ga;
+  R.t0.rotation.x += -1.3 * fl + .62 * sit * (1 - lie); { const k = .42 * down * up; R.mn[0].ox = -2.1 * k - .20 * sit; R.mn[1].ox = -1.35 * k - .1 * sit; }   /* the mane hangs when the head goes down, the tail lies on the ground when it sits */
+  B.updateMatrix(); R.r1.updateMatrix(); R.r2.updateMatrix(); const mm = mvC;
+  for (let i = 0; i < 4; i++) { const L = R.L[i], hi = L.hind, F = h.ft[i], bt = h.fb, st = F[0] < bt, k = st ? F[0] / bt : (F[0] - bt) / (1 - bt), wd = Math.min(1, sd * 1.15) * up; /* half a step: as far as the ground goes, no farther than the leg */ const mx = .52 + .26 * ga, a = mm(-mx, mx, F[1]) * wd, la = mm(-.30, .30, F[2]) * wd, pw = Math.min(1, Math.abs(a) / .22 + Math.abs(la) / .15);
+    let u, ly = 0, m, tp = 0; const push = hi ? .55 + .25 * tr + .25 * ga : .42 + .20 * tr + .15 * ga;
+    if (st) { u = 1 - 2 * k; m = u > 0 ? -.16 * u * pw : push * pw * Math.pow(-u, 1.7); }
+    else { /* off the toes, folded, reaching, set down */ const q = k * k * (3 - 2 * k), z = Math.sin(Math.PI * Math.pow(k, .82)); u = -1 + 2 * (q * .75 + k * .25); ly = z * (.12 + .10 * tr + .14 * ga) * pw; const fo = Math.pow(Math.sin(Math.PI * Math.pow(k, .75)), 2); m = (push * Math.pow(1 - k, 1.6) - .16 * Math.pow(k, 3) + fo * (hi ? .45 + .35 * ga : 1.0 + .45 * ga)) * pw; tp = (Math.pow(Math.sin(Math.PI * Math.min(1, k * 1.2)), 2) * (hi ? .95 : 1.15) - .22 * Math.sin(Math.PI * Math.max(0, (k - .6) / .4))) * pw; }
+    let tx = L.x * (1 - .28 * ga * sd) + la * u, ty = L.P[3][0] + ly * Math.min(1, sd * 1.15), tz = L.P[3][1] + a * u + (hi ? .20 : .06) * ga * sd * Math.sign(F[1] || 1); m *= wd; tp *= wd;
+    if (sit > .001) { if (hi) { tz += (y * -.10 - L.P[3][1]) * sit; m += -1.45 * sit; tx += L.s * .10 * sit; } else tz += .02 * sit; }
+    if (lie > .001) { if (hi) { tz += (y * -.16 - L.P[3][1]) * lie; m += -1.50 * lie; tx += L.s * .12 * lie; } else { tz += y * .335 * lie; m += -1.46 * lie; tx += L.s * .02 * lie; } }
+    if (h.atkT > 0) { if (hi) { m += .75 * p; } else { ty += .42 * p; tz += .62 * p; m += -.55 * p; tp += .5 * p; } }
+    /* into the space of the trunk (or the loins) */ R.M.copy(B.matrix); if (hi) R.M.multiply(R.r1.matrix).multiply(R.r2.matrix); R.I.copy(R.M).invert(); const q = R.q.set(tx, ty, tz).applyMatrix4(R.I), bx = B.rotation.x + (hi ? 2 * fl : 0), M = m - bx, cM = Math.cos(M), sM = Math.sin(M), P0 = L.p0, sl = hi ? 0 : a * u * .20 + .10 * p; /* the shoulder blade glides */
+    const v = L.v[2], kx = q.y - (v[0] * cM - v[1] * sM), kz = q.z - (v[0] * sM + v[1] * cM); const D = Math.hypot(kx - P0.y, kz - P0.z - sl), l1 = L.l[0], l2 = L.l[1], d1 = (l1 + l2) * (hi ? .92 : .952), d2 = (l1 + l2) * .994, d = Math.max(Math.abs(l1 - l2) * 1.12, D < d1 ? D : d1 + (d2 - d1) * (1 - Math.exp((d1 - D) / (d2 - d1)))) /* never snaps straight */, an = Math.atan2(kz - P0.z - sl, kx - P0.y), A1 = an + L.sg * Math.acos(mm(-1, 1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))), ey = Math.cos(A1) * l1, ez = Math.sin(A1) * l1, A2 = Math.atan2(Math.sin(an) * d - ez, Math.cos(an) * d - ey);
+    const t1 = A1 - L.a[0], t2 = A2 - L.a[1], b = L.B; b[0].position.set(P0.x, P0.y, P0.z + sl); b[0].rotation.set(t1, 0, mm(-.6, .6, (q.x - P0.x) / Math.max(.4, P0.y - q.y))); b[1].rotation.x = mvW(t2 - t1); b[2].rotation.x = mvW(M - t2); b[3].rotation.x = mvW(tp - m); } }
 /* ============ 十方行 · 十位商人的遇见任务和故事（owner 12 Dec：给商人名字、章节、在哪遇到、为什么来岛、为什么搬去集市）============
    故事：福叔（黄福生）年轻时是「十方行」的牵头人，十个沿海地区的摊主每年中秋在灰港外海一座沙洲（老渔市）换货。灾变后失散。
    福叔每晚在岛上挂红灯笼，三长一短 = 「我还在，货还在，回来吧」。你打通一个地区，那个地区的摊主就想去找福叔。
@@ -57891,9 +58046,9 @@ renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!bo
    in the wind and under feet as the blade itself, 23 Dec: still shadows under moving blades flickered) and receives shadows. 中 / 低 unchanged (cost: one more shadow draw). */
 const GSH = { u: { uGs: { value: 0 } }, mat: null, on: false };
 function gshWant() { try { return gq === 'high' && !!(QUALITY[gq] && QUALITY[gq].sh) && (typeof fxOn !== 'function' || fxOn('shadow')); } catch (e) { return false; } }
-function gshList() { return [GRS.mesh, TPL.mesh].filter(Boolean); }
+function gshList() { return [GRS.mesh, GRS.far, TPL.mesh, TPL.far].filter(Boolean); }
 /* zoomed far out the blades are finer than a shadow pixel: no blade shadows then. They shrink away / grow in over half a second, never pop */
-function gshTick(dt) { const L = gshList(), w0 = gshWant(); let n = 0; for (const m of L) if (m.visible && m.count > n) n = m.count;
+function gshTick(dt) { const L = gshList(), w0 = gshWant(); let n = 0; for (const m of L) if (m.visible) n += m.count;
   GSH.on = w0 && n < (GSH.on ? 9000 : 7000); const k = GSH.u.uGs, v = k.value = Math.max(0, Math.min(1, k.value + (GSH.on ? 2 : -2) * (dt || 0)));
   for (const m of L) { const w = w0 && v > 0; if (!m.customDepthMaterial) { if (!w) continue; m.customDepthMaterial = GSH.mat || (GSH.mat = grsMat({ depth: 1, u: GSH.u })); }
     if (m.geometry) { m.geometry.userData = m.geometry.userData || {}; m.geometry.userData.keepShadow = 1; }
@@ -61428,7 +61583,7 @@ function hciTick(dt) { const here = hciHere(); HCI.t += dt; const b = $('bHe'); 
   let show = false; if (here && !S.boat && !S.dead && HCI.h) { const x = HCI.x + HCI.hp[0], z = HCI.z + HCI.hp[1], d = Math.hypot(player.pos.x - x, player.pos.z - z); show = d < 3.4 && !S.paused; if (d < 14) { let a = Math.atan2(player.pos.x - x, player.pos.z - z); let q = a - HCI.h.g.rotation.y; q = Math.atan2(Math.sin(q), Math.cos(q)); HCI.h.g.rotation.y += q * Math.min(1, dt * 3); } } if (b) { const v = show ? 'block' : 'none'; if (b.style.display !== v) b.style.display = v; }
   if ((HCI.tt = (HCI.tt || 0) - dt) <= 0) { HCI.tt = 3; if (S.started && S.level >= HC_LV && !S.hc.told && S.isl && !S.dun && !S.boat && !S.paused && !STQ.length) { S.hc.told = 1; storyTalk([['老陈', T2('西边海上，这几晚都有一点火光。礁石上坐着个敲钟的老头，说是在等人。', 'A light has burned out west these nights. An old man with a bell sits on the reef, waiting for someone.')], ['老陈', T2('你的本事够了，开渔船过去看看吧。他说的那座岛，我听过，没几个人回来。', 'You are strong enough now. Take the fishing boat. I have heard of the island he speaks of; few came back.')]]); saveGame(); } } }
 regionHud = (o => function () { if (hciHere()) { const e = $('regTxt'), nm = T2('灰礁', 'Grey Reef'); if (e && e.textContent !== nm) { e.textContent = nm; try { _regTxt = nm; } catch (er) { } } return; } return o.apply(this, arguments); })(regionHud);
-drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && HCI.g && typeof mctx !== 'undefined') { const c = mctx, k = _mapK || 2, x = tx(HCI.x), z = tz(HCI.z), sc = Math.abs(tx(HCI.x + 10) - x) / 10; c.fillStyle = '#77756e'; c.beginPath(); for (let i = 0; i <= 44; i++) { const a = i / 44 * 6.283, r = hciRim(a) * sc; c[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, z + Math.sin(a) * r); } c.fill(); const [ax, az] = hciP(HCI.R - 1, 0), [bx, bz] = hciP(HCI.R + HCI.JL, 0); c.strokeStyle = '#8a6a4c'; c.lineWidth = Math.max(1.4 * k, 2.6 * sc); c.beginPath(); c.moveTo(tx(ax), tz(az)); c.lineTo(tx(bx), tz(bz)); c.stroke(); c.fillStyle = '#ff9a4a'; c.beginPath(); c.arc(x, z, Math.max(2 * k, 1.2 * sc), 0, 7); c.fill(); if (sc * HCI.R > 6 * k) { c.font = '700 ' + 11 * k + 'px sans-serif'; c.textAlign = 'center'; c.fillStyle = '#ffcfae'; c.fillText(T2('灰礁 · 贺三更', 'Grey Reef'), x, z - (HCI.R + 4) * sc); } } } catch (e) { } return o.apply(this, arguments); })(drawExtraRadar);
+drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && HCI.g && typeof mctx !== 'undefined') { const c = mctx, k = _mapK || 2, x = tx(HCI.x), z = tz(HCI.z), sc = Math.abs(tx(HCI.x + 10) - x) / 10, far = (HCI.R + 24) * sc + 30 * k; if (x < -far || z < -far || x > c.canvas.width + far || z > c.canvas.height + far) return o(tx, tz, edgeMark); c.fillStyle = '#77756e'; c.beginPath(); for (let i = 0; i <= 44; i++) { const a = i / 44 * 6.283, r = hciRim(a) * sc; c[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, z + Math.sin(a) * r); } c.fill(); const [ax, az] = hciP(HCI.R - 1, 0), [bx, bz] = hciP(HCI.R + HCI.JL, 0); c.strokeStyle = '#8a6a4c'; c.lineWidth = Math.max(1.4 * k, 2.6 * sc); c.beginPath(); c.moveTo(tx(ax), tz(az)); c.lineTo(tx(bx), tz(bz)); c.stroke(); c.fillStyle = '#ff9a4a'; c.beginPath(); c.arc(x, z, Math.max(2 * k, 1.2 * sc), 0, 7); c.fill(); if (sc * HCI.R > 6 * k) { c.font = '700 ' + 11 * k + 'px sans-serif'; c.textAlign = 'center'; c.fillStyle = '#ffcfae'; c.fillText(T2('灰礁 · 贺三更', 'Grey Reef'), x, z - (HCI.R + 4) * sc); } } } catch (e) { } return o.apply(this, arguments); })(drawExtraRadar);
 /* the pier lists it too (副本 tab): shows where to go on the map */
 renderPort = (o => function () { o.apply(this, arguments); try { const box = $('portList'); if (!box || !HCI.g) return; const ok = S.level >= HC_LV, row = shopRow(T2('灰潮孤岛', 'The Grey Tide Isle'), 'Lv.' + HC_LV + ' · ' + T2('空手守塔，一夜一夜撑下去 · 开渔船往西，到灰礁找贺三更', 'Bare hands, one tower, night after night · take the fishing boat west to the Grey Reef') + (S.hc.best ? T2(' · 最多 ' + S.hc.best + ' 夜', ' · best ' + S.hc.best) : ''), ok ? '#ffb48a' : '#ff9b8a'); row.classList.add('dunrow'); const b = document.createElement('button'); b.className = 'sbtn' + (ok ? '' : ' ghostb'); b.textContent = T2('看位置', 'On map'); b.addEventListener('click', () => { closePanel('port'); showOnMap({ x: HCI.x, z: HCI.z }); }); row.appendChild(b); box.appendChild(row); } catch (e) { console.warn(e); } })(renderPort);
 try { const st = document.createElement('style'); st.textContent = '#bHe{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--sb) + 96px);font-size:15px;border-color:#ffb48a;background:rgba(40,28,22,.92);color:#ffe8d8;white-space:nowrap}@media (orientation:portrait){#bHe{left:auto;transform:none;right:calc(var(--sr) + 14px);bottom:calc(var(--sb) + 312px)}}body.bOpen #bHe{display:none!important}' +
@@ -64163,7 +64318,7 @@ body :is(#mall,#bpm).overlay.scroll>h2{position:static;min-height:0;height:40px;
 /* ---- 方便: swipe in from the left edge = close what is on top (like going back on iPhone); a tap beside a popup closes it ---- */
 const UIB = { id: null, x: 0, y: 0, el: null };
 function uiBack() { const d = $('ginfo'); if (d) { d.remove(); return true; } try { return !!escTop(); } catch (e) { return false; } }
-const uiWin = () => S.paused || !!document.querySelector('.overlay.show:not(#start):not(#chars):not(#dead),.abym,.dunm,.skpv');
+const uiWin = () => S.paused || !!document.querySelector('.overlay.show:not(#start):not(#chars):not(#dead),.abym,.dunm,.skpv,#npcDlg.show,#t2news,#tlAsk,#camxM');
 try { if (window.addEventListener) {
   const off = () => { UIB.id = null; if (UIB.el) UIB.el.style.transform = 'translate(-60px,-50%)'; };
   window.addEventListener('touchstart', e => { const t = e.changedTouches[0]; if (!t || e.touches.length > 1 || t.clientX > 26 || !uiWin() || $('storyDlg').classList.contains('show')) return; UIB.id = t.identifier; UIB.x = t.clientX; UIB.y = t.clientY; }, { capture: true, passive: true });
@@ -64318,7 +64473,7 @@ function isltShore(I) { const n = 96, lx = I.x - HOME.x, lz = I.z - HOME.z, cut 
   for (const I of ISLT.L) if (!I.hf) isltBuild(I); } catch (e) { console.warn('islets', e); } })();
 /* only drawn in detail when you are near */
 islandTick = (o => function (dt) { const r = o(dt); ISLT.t = (ISLT.t || 0) - dt; if (ISLT.t <= 0) { ISLT.t = .5; if (!ISLT.w && typeof SURF !== 'undefined' && SURF.far) { ISLT.w = 1; for (const I of ISLT.L) try { isltShore(I); } catch (e) { console.warn('islet shore', e); } } for (const I of ISLT.L) if (I.gr) I.gr.visible = gq !== 'low' && Math.hypot(player.pos.x - I.x, player.pos.z - I.z) < I.R + 45; } return r; })(islandTick);
-drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && !(typeof MP2 !== 'undefined' && MP2.world) && typeof mctx !== 'undefined') for (const I of ISLT.L) { if (I.hf) continue; const c = mctx, x = tx(I.x), z = tz(I.z), k = Math.abs(tx(I.x + 10) - x) / 10; for (const [q, col] of [[1, '#d8c08a'], [.7, '#5f8a42']]) { c.fillStyle = col; c.beginPath(); for (let i = 0; i <= 28; i++) { const a = i / 28 * 6.283, r = isltRim(I, a) * q * k; c[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, z + Math.sin(a) * r); } c.fill(); } } } catch (e) { } return o.apply(this, arguments); })(drawExtraRadar);
+drawExtraRadar = (o => function (tx, tz, edgeMark) { try { if (S.isl && !S.dun && !(typeof MP2 !== 'undefined' && MP2.world) && typeof mctx !== 'undefined') for (const I of ISLT.L) { if (I.hf) continue; const c = mctx, x = tx(I.x), z = tz(I.z), k = Math.abs(tx(I.x + 10) - x) / 10, far = 60 * k; if (x < -far || z < -far || x > c.canvas.width + far || z > c.canvas.height + far) continue; for (const [q, col] of [[1, '#d8c08a'], [.7, '#5f8a42']]) { c.fillStyle = col; c.beginPath(); for (let i = 0; i <= 28; i++) { const a = i / 28 * 6.283, r = isltRim(I, a) * q * k; c[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r, z + Math.sin(a) * r); } c.fill(); } } } catch (e) { } return o.apply(this, arguments); })(drawExtraRadar);
 /* ============ 灰礁 2.0: the watchman's rock (owner 24 Dec 21:51: 海岛那边要进这里的那个岛) ============
    After real skerries: slabs of grey rock in steps, all leaning the same way, black with weed where the tide reaches, orange lichen, two pools the sea
    left behind, thrift in the cracks. 贺三更 lives under the front half of a wreck turned keel up (as the boat sheds of Lindisfarne), his bell hangs in an
@@ -65233,7 +65388,7 @@ skinFxTick = (o => function (dt) { o.apply(this, arguments); try { if (XRL.on &&
   if (XRL.cape > 0) { XRL.cape = Math.max(0, XRL.cape - dt * 2.1); const F = SU.M.drc5, k = XRL.cape * XRL.cape * .95; if (F && xlOn() && XLF.k < k) { const q = XLF.q; XLF.ph += dt * 9; F.uniforms.uF.value = k; F.uniforms.uPh.value = XLF.ph; pm.g.getWorldQuaternion(q); q.invert(); const f = pm.g.rotation.y; F.uniforms.uB.value.set(-Math.sin(f), .22, -Math.cos(f)).applyQuaternion(q).normalize(); XRL.open = 1; } else XRL.cape = 0; } else if (XRL.open) { XRL.open = 0; if (SU.M.drc5) SU.M.drc5.uniforms.uF.value = XLF.k; } } catch (e) { if (!XRL.er) { XRL.er = 1; console.warn('xl roll', e); } } })(skinFxTick);
 renderer.render = (o => function (sc, cam) { if (!XRL.hide || sc !== scene || cam !== camera || !pm || !pm.g || S.paused) return o.call(this, sc, cam); const v = pm.g.visible; pm.g.visible = false; try { return o.call(this, sc, cam); } finally { pm.g.visible = v; } })(renderer.render);
 /* its sound: silk of sky torn past the ear, a short breath of the dragon */
-xlvMake = (o => function (kind, v) { if (kind !== 'roll') return o.apply(this, arguments); const sr = AC.sampleRate, n = Math.floor(sr * .5), O = new Float32Array(n), TP = 6.28318, ex = Math.exp; let q = 55 + v * 91, ph = 0, a1 = 0, a2 = 0, b1 = 0, b2 = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1; for (let i = 0; i < n; i++) { const t = i / sr, x = R(), e = Math.sin(Math.min(1, t / .36) * 3.1416), f = 500 + 2600 * Math.sin(Math.min(1, t / .34) * 2.6), r = ex(-Math.PI * 520 / sr), c = 2 * r * Math.cos(TP * f / sr), w = x * (1 - r) + c * a1 - r * r * a2; a2 = a1; a1 = w; ph += (84 + 50 * e) * [1, 1.06, .95][v] / sr; const s = ((2 * (ph % 1) - 1) * (.7 + .3 * Math.sin(TP * 31 * t)) + x * .3) * Math.min(1, t / .05) * ex(-Math.max(0, t - .12) / .09), r2 = ex(-Math.PI * 170 / sr), c2 = 2 * r2 * Math.cos(TP * 640 / sr), g = s * (1 - r2) + c2 * b1 - r2 * r2 * b2; b2 = b1; b1 = g; const d = t - .30, gl = d > 0 ? (Math.sin(TP * 2093 * d) + .6 * Math.sin(TP * 3136 * d)) * ex(-d / .06) * .10 : 0; O[i] = Math.tanh(w * e * 2.2 + g * 3.2 + gl); } for (let i = 0, k = Math.floor(sr * .03); i < k; i++) O[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.copyToChannel ? b.copyToChannel(O, 0) : b.getChannelData(0).set(O); return b; })(xlvMake);
+xlvReg('roll', function (kind, v) { const sr = AC.sampleRate, n = Math.floor(sr * .5), O = new Float32Array(n), TP = 6.28318, ex = Math.exp; let q = 55 + v * 91, ph = 0, a1 = 0, a2 = 0, b1 = 0, b2 = 0; const R = () => (q = (q * 16807) % 2147483647) / 1073741823.5 - 1; for (let i = 0; i < n; i++) { const t = i / sr, x = R(), e = Math.sin(Math.min(1, t / .36) * 3.1416), f = 500 + 2600 * Math.sin(Math.min(1, t / .34) * 2.6), r = ex(-Math.PI * 520 / sr), c = 2 * r * Math.cos(TP * f / sr), w = x * (1 - r) + c * a1 - r * r * a2; a2 = a1; a1 = w; ph += (84 + 50 * e) * [1, 1.06, .95][v] / sr; const s = ((2 * (ph % 1) - 1) * (.7 + .3 * Math.sin(TP * 31 * t)) + x * .3) * Math.min(1, t / .05) * ex(-Math.max(0, t - .12) / .09), r2 = ex(-Math.PI * 170 / sr), c2 = 2 * r2 * Math.cos(TP * 640 / sr), g = s * (1 - r2) + c2 * b1 - r2 * r2 * b2; b2 = b1; b1 = g; const d = t - .30, gl = d > 0 ? (Math.sin(TP * 2093 * d) + .6 * Math.sin(TP * 3136 * d)) * ex(-d / .06) * .10 : 0; O[i] = Math.tanh(w * e * 2.2 + g * 3.2 + gl); } for (let i = 0, k = Math.floor(sr * .03); i < k; i++) O[n - 1 - i] *= i / k; const b = AC.createBuffer(1, n, sr); b.copyToChannel ? b.copyToChannel(O, 0) : b.getChannelData(0).set(O); return b; });
 
 /* ---------------- DAMAGE NUMBERS ----------------
    Figures cut like his armour (own strokes, no font): white metal at the top, ice, violet, red-purple at the foot, stars in them, a dark edge. One picture sheet is painted once; every figure is an <i> that shows its part of it, so a hit costs
@@ -65252,6 +65407,22 @@ function xlnPut(el, kind, lane) { const s = el.textContent; el.className = 'dn '
   for (let i = 0; i < s.length; i++) { const k = Math.max(0, XLN.G.indexOf(s[i])), q = N[i]; q.textContent = s[i]; q.className = s[i] === '.' ? 'p' : ''; q.style.setProperty('--k', k); } }
 numPop = (o => function (x, y, z, val, kind) { const r = o.apply(this, arguments); try { const on = S.skin === 'xuanlong'; if (on && !XLN.st) xlnSheet(); if (XLN.ok) for (const q of NUM.live) { if (on && q.ln < 3) { if (q.el.firstChild && q.el.firstChild.nodeType === 3) xlnPut(q.el, q.kind, q.ln); else if (q.kind !== q.el.xk) { const s = q.el.textContent; q.el.textContent = s; xlnPut(q.el, q.kind, q.ln); } q.el.xk = q.kind; } } } catch (e) { if (!XLN.er) { XLN.er = 1; console.warn('xl numbers', e); } } return r; })(numPop);
 setTimeout(() => { try { if (S.skin === 'xuanlong') xlnSheet(); } catch (e) { } }, 6000);
+/* ============ 特效先准备好 (owner 25 Dec 16:47: 他们太卡了，看看到底什么东西那样卡) ============
+   A phone has to translate every shader the first time it is drawn, and stands still meanwhile. The 御星 set and the mythic skins met theirs in the middle of the fight: first shot, first hit,
+   first dragon, first skill = one stop each. Now everything a weapon will need is drawn once, invisibly (one triangle without any size), one shader every tenth of a second, right after the
+   weapon came into the hand (or the backup slot) and never while you fight.
+   A NEW EFFECT SHADER: XLB_F kinds go into FXW.X under their weapon skin; anything else = one more line in FXW.mk. (Sounds: xlvReg in z_su11.js.) */
+const FXW = { done: {}, q: [], cur: null, key: '', at: -99, X: { xl_pistol: 'fang', xl_rifle: '', xl_sniper: 'milky gaze', xl_shotgun: 'talon gash', xl_smg: '', xl_dmr: 'vein', xl_rocket: '', xl_axe: 'claw rake scar whirl hand', xl_blade: 'riv slit', xl_pick: 'riv pane gore', xl_spear: 'twist bore', xl_trident: 'wing', xl_hammer: 'smear seal sfr', xl_disc: 'wake cog' },
+  tri() { return FXW.g || (FXW.g = (() => { const g = new THREE.BufferGeometry(), z = n => new THREE.BufferAttribute(new Float32Array(3 * n), n); g.setAttribute('position', z(3)); g.setAttribute('normal', z(3)); g.setAttribute('uv', z(2)); g.setAttribute('color', z(4)); g.userData.keep = 1; return g; })()); },
+  mesh(m) { return new THREE.Mesh(FXW.tri(), m); },
+  mk: { cut: () => FXW.mesh(mfMat(MF_S, XLP, { st: 0, md: 0, ar: 1 })), disc: () => FXW.mesh(mfMat(MF_D, XLP, { st: 0, q: 0, T: 0 })), bits: () => new THREE.Points(FXW.tri(), mfMat(MF_PF, XLP, { st: 0, g: 0, H: 1, dr: 1 }, MF_PV)), spark: () => skSpr({ color: new THREE.Color(0) }, 1e-5),
+    sa: () => FXW.mesh(saMat(0, 'cy')), xf: () => FXW.mesh(xfM(0, 0x86dce8)), ink: () => FXW.mesh(inkMat(0, 'bw')), shade: () => FXW.mesh(inkShadeMat()),
+    body: () => FXW.mesh(xlSkin().clone()), head: () => { const h = xlHead(); h.scale.setScalar(1e-5); return h; } } };
+function fxwNeed() { const L = [], A = [], W = [S.wp, S.wpPrev]; if (W.some(w => w && WSKINS[(S.wsk || {})[w]] && WSKINS[S.wsk[w]].r >= 5) || (SKINS[S.skin] || {}).r >= 5) A.push('cut', 'disc', 'bits', 'spark'); const xl = S.skin === 'xuanlong' || W.some(w => w && /^xl_/.test((S.wsk || {})[w] || '')); if (xl) { L.push('tail', 'star'); A.push('body', 'head'); } for (const w of W) { const k = w && (S.wsk || {})[w] || ''; if (/^cg_/.test(k)) A.push('sa'); if (/^jian9/.test(k)) A.push('xf'); if (/^(bw_|moyuan)/.test(k)) A.push('ink'); if (k && w === 'blade') A.push('sa', 'shade'); if (FXW.X[k]) L.push(...FXW.X[k].split(' ')); } if (S.skin === 'mechsam') A.push('sa'); if (S.skin === 'moyi') A.push('ink', 'shade'); return A.concat(L.map(k => 'x:' + k)).filter(k => !FXW.done[k]); }
+function fxwFight() { if (input.fire || AIM.on || AIM.sc || S.swingT > 0 || (S.t || 0) - (S.lastHit || -99) < 2) return true; for (const z of zombies) if (!z.dead && !z.slp && Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z) < 10) return true; return false; }
+function fxwTick() { const F = FXW; if (F.cur) { if (F.cur.drawn || ++F.cur.n > 40) { scene.remove(F.cur.o); F.cur = null; } return; } if (!S.started || S.dead || S.paused || document.hidden || !SU.u) return; const key = S.skin + '|' + S.wp + '|' + (S.wsk || {})[S.wp] + '|' + S.wpPrev; if (key !== F.key) { F.key = key; F.at = S.t; F.q = fxwNeed(); } if (!F.q.length || (S.t - F.at > 2.5 && fxwFight())) return;
+  const k = F.q.shift(); if (F.done[k]) return; F.done[k] = 1; try { let o; if (k.startsWith('x:')) { const m = xlbMat(k.slice(2)); m.userData.busy = 0; o = F.mesh(m); } else o = F.mk[k](); const c = F.cur = { o, n: 0, drawn: 0 }; o.position.copy(player.pos); o.traverse(m => { m.frustumCulled = false; m.renderOrder = 30; if (m.isMesh || m.isPoints || m.isSprite) m.onAfterRender = () => { c.drawn = 1; }; }); scene.add(o); } catch (e) { F.cur = null; } }
+setInterval(() => { try { fxwTick(); } catch (e) { } }, 110);
 /* ============ 残影连斩: the katana's skill (owner 25 Dec 14:42: 「武士刀和长矛技能有点像…以后不再往前冲，而是同时挥砍很多刀，范围很大，一两秒里直接挥砍完，全部皮肤都要跟上」) ============
    No dash any more. For FLUR_T seconds he stands in a storm of his own blade: FLUR_N cuts to every side, two sickles each, he may walk while it lasts, then one great round cut.
    Damage: the SAME total as before (WS2.V.blade): 72% in six bites during the cuts, 28% with the last one, everything within FLUR_R metres.
@@ -66760,7 +66931,7 @@ const camPos = new THREE.Vector3(HOME.x, camH, HOME.z + camD);
    with a 1.5 m dead zone so wading / swimming (body a little under 0) does not move the view */
 function camGy() { const y = pm.g.position.y; return y >= 0 ? y : Math.min(0, y + 1.5); }
 function SF(f, a, b, c) { try { return f(a, b, c); } catch (e) { showErr(e); } }
-function update(dt) {
+function update(dt) { BGT.u = 0;
   if (S.paused) return;
   S.t += dt;
   if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) el.banner.classList.remove('show'); }
@@ -66883,4 +67054,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798279408').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798287146').catch(()=>{});</script></body></html>
