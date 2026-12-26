@@ -1115,7 +1115,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798259523";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798260443";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -10086,8 +10086,8 @@ const SKIN_BUILD = {
 };
 function skinOn(h, out, key) {
   const k = key === undefined ? S.skin : key, B = SKIN_BUILD[k];
-  if (h._base) h._base.forEach(m => { m.visible = !B; });
   (h._hid || []).forEach(m => { m.visible = true; }); h._hid = [];   /* plain body boxes an outfit with its own slimmer body hides (kit.hide) */
+  if (h._base) h._base.forEach(m => { m.visible = !B; });   /* AFTER the line above: worn armour had put the old jacket into _hid, and it came back over the outfit */
   if (!B) return; B(Object.assign(skinKit(h, out), { h, out, hide: L => L.forEach(m => { if (m && m.isMesh) { m.visible = false; h._hid.push(m); } }) }));
 }
 // an outfit takes priority over the gear's looks
@@ -65172,6 +65172,38 @@ const INSM = {
     B: [[0, 0, 0, 0, 0], [.5, .05, -.03, .02, .03], [1.7, .02, -.04, .02, .02], [2.3, -.04, .05, 0, .07], [2.65, -.04, -.07, 0, 0], [3.1, -.04, .05, 0, .07], [3.4, .20, .02, .02, .03], [3.8, .20, .02, .02, .03], [4.3, 0, 0, 0, 0]],
     C: [[0, 1.12, .10, .25], [.8, .96, .08, .28], [1.6, .92, -.02, .30], [2.7, 1.08, -.08, .02], [3.4, .90, .10, .04], [4.3, 1.05, .10, .2]],
     E: [[.1, INPS.cloth], [.45, () => INPS.wh(.6, 1.4)], [.95, () => INPS.wh(.5, 1.5)], [1.4, () => INPS.wh(.5, 1.6)], [1.95, INPS.grab], [2.45, () => INPS.wh(.9, 1.2)], [3.06, INPS.grab], [3.3, () => INPS.ring(.6)]] } };
+/* ============ standing ON the paving (owner 26 Dec 12:37: 石地我的脚站不上去) ============
+   Paving, kerbs, squares, thick roads and floor slabs are solid things 5-60 cm high drawn on top of the ground, but everybody was put at the height of the GROUND
+   (hillH), so feet were inside the stone. footY(x, z) = top of such a slab above that spot, or null. It is read from the real pictures (the chunk's mesh and the
+   landmarks' meshes), so new paving works by itself: only flat faces that look up, large enough (triangle ≥ .2 m²) and at most FOT_UP over the ground count, small junk
+   does not. One grid of .5 m per chunk. Mainland only (the island and dungeons have their own floors).
+   Used by you (hillGy, eased), monsters, animals, pets, companions (gndY) and the aim line (aimGy). Bridges and planks (bridgeY) keep their own height. */
+const FOT_N = 96, FOT_UP = .62, FOTG = new Map(), FOTK = { v: 0, t: 0, job: null, ring: [[0, 0], [0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]] };
+function* fotAdd(G, m, x0, z0, ck) { const g = m.geometry, P = g && g.attributes && g.attributes.position; if (!P || !P.array || m.isInstancedMesh || m.isSprite) return;
+  const A = P.array, I = g.index ? g.index.array : null, n = I ? I.length : P.count, ox = m.position.x, oy = m.position.y, oz = m.position.z, s = CH / FOT_N;
+  for (let i = 0; i + 2 < n; i += 3) { if (i % 384 === 0) yield; const a = (I ? I[i] : i) * 3, b = (I ? I[i + 1] : i + 1) * 3, c = (I ? I[i + 2] : i + 2) * 3;
+    const ay = A[a + 1], by = A[b + 1], cy = A[c + 1]; if (ay - by > .12 || by - ay > .12 || ay - cy > .12 || cy - ay > .12) continue;
+    const ax = A[a] + ox, az = A[a + 2] + oz, bx = A[b] + ox, bz = A[b + 2] + oz, cx = A[c] + ox, cz = A[c + 2] + oz, D = (bx - ax) * (cz - az) - (cx - ax) * (bz - az); if (Math.abs(D) < .4) continue;
+    const u0 = Math.min(ax, bx, cx), u1 = Math.max(ax, bx, cx), v0 = Math.min(az, bz, cz), v1 = Math.max(az, bz, cz); if (u1 < x0 || u0 > x0 + CH || v1 < z0 || v0 > z0 + CH) continue;
+    const y = Math.max(ay, by, cy) + oy, mx = (ax + bx + cx) / 3, mz = (az + bz + cz) / 3; if (y > 400) continue; const gh = hillH(mx, mz); if (y < gh - .6 || y > gh + 1.4) continue;
+    const i0 = Math.max(0, Math.floor((u0 - x0) / s)), i1 = Math.min(FOT_N - 1, Math.floor((u1 - x0) / s)), j0 = Math.max(0, Math.floor((v0 - z0) / s)), j1 = Math.min(FOT_N - 1, Math.floor((v1 - z0) / s));
+    for (let j = j0; j <= j1; j++) { if (i1 - i0 > 12) yield; for (let k = i0; k <= i1; k++) { const x = x0 + (k + .5) * s, z = z0 + (j + .5) * s, w1 = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / D, w2 = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / D; if (w1 < -.03 || w2 < -.03 || w1 + w2 > 1.03) continue;
+      const h = ay + (by - ay) * w1 + (cy - ay) * w2 + oy, q = j * FOT_N + k, e = h - hillH(x, z); if (e > .02 && e <= FOT_UP && h > G[q]) G[q] = h; } } } }
+function fotGrid(cx, cz) { const o = FOTG.get(ckey(cx, cz)); return o ? o.G : null; }
+/* the grids of the chunks round you are worked out ahead, at most 1.2 ms a picture (all at once was a hitch); while one is being redone the old one counts */
+function* fotMake(key, ch, cx, cz, near, sig) { const G = new Float32Array(FOT_N * FOT_N).fill(-999), x0 = cx * CH, z0 = cz * CH; if (ch.ml) yield* fotAdd(G, ch.ml, x0, z0); for (const m of near) if (m.material && !m.material.transparent) yield* fotAdd(G, m, x0, z0); FOTG.set(key, { G, ml: ch.ml, sig, t: FOTK.t }); }
+function fotWork(ms) { const t0 = mtNow(); do { if (!FOTK.job) { FOTK.job = fotNext(); if (!FOTK.job) return; } if (FOTK.job.next().done) FOTK.job = null; } while (mtNow() - t0 < ms); }
+function fotNext() { const px = Math.floor(player.pos.x / CH), pz = Math.floor(player.pos.z / CH); if (FOTG.size > 40) for (const k of FOTG.keys()) if (!chunks.has(k)) FOTG.delete(k);
+  for (const [a, b] of FOTK.ring) { const cx = px + a, cz = pz + b, key = ckey(cx, cz), ch = chunks.get(key); if (!ch) continue; const o = FOTG.get(key), x0 = cx * CH + CH / 2, z0 = cz * CH + CH / 2; if (o && o.ml === ch.ml && o.t === FOTK.t) continue;
+    const near = []; for (const [, R] of LMB) for (const m of R.meshes || []) { const q = m.geometry && m.geometry.boundingSphere; if (q && Math.hypot(q.center.x + m.position.x - x0, q.center.z + m.position.z - z0) < q.radius + CH * .71) near.push(m); }
+    const sig = near.map(m => m.id).join(); if (o && o.ml === ch.ml && o.sig === sig) { o.t = FOTK.t; continue; } return fotMake(key, ch, cx, cz, near, sig); } return null; }
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); if (!S.isl && !S.dun) try { fotWork(1.2); } catch (e) { FOTK.job = null; console.warn('foot', e); } return r; })(petsTick);
+function footY(x, z) { try { if (S.isl || S.dun) return null; const cx = Math.floor(x / CH), cz = Math.floor(z / CH), G = fotGrid(cx, cz); if (!G) return null; const h = G[Math.min(FOT_N - 1, Math.floor((z - cz * CH) / CH * FOT_N)) * FOT_N + Math.min(FOT_N - 1, Math.floor((x - cx * CH) / CH * FOT_N))]; return h > -900 ? h : null; } catch (e) { return null; } }
+/* you: up and down a kerb in a tenth of a second, also while something else (gliding, riding) reads the height */
+hillGy = (o => function () { const h = o.apply(this, arguments); try { if (S.isl || S.dun || S.boat || S.up || bridgeY(player.pos.x, player.pos.z) != null) { FOTK.v = 0; return h; }
+  const f = footY(player.pos.x, player.pos.z), w = f == null ? 0 : Math.max(0, f - h), t = mtNow(), d = Math.min(.1, Math.max(0, (t - (FOTK.at || 0)) / 1000)); if (t - (FOTK.ts || 0) > 1000) { FOTK.ts = t; FOTK.t++; } if (t !== FOTK.at) { FOTK.at = t; FOTK.v += (w - FOTK.v) * Math.min(1, d * 16); if (Math.abs(w - FOTK.v) < .004) FOTK.v = w; } return h + FOTK.v; } catch (e) { return h; } })(hillGy);
+gndY = (o => function (x, z) { const h = o.apply(this, arguments); try { if (waterAt(x, z) > 0 || Math.abs(x - player.pos.x) > 45 || Math.abs(z - player.pos.z) > 45) return h; const f = footY(x, z); return f != null && f > h && bridgeY(x, z) == null ? f : h; } catch (e) { return h; } })(gndY);
+aimGy = (o => function (x, z) { const h = o.apply(this, arguments); if (S.isl || S.dun || S.up) return h; const f = footY(x, z); return f != null && f > h ? f : h; })(aimGy);
 /* ============ 设置 4.0 (owner 23 Dec 22:32: 比如设定那边，去搞定; replaces Settings 2.0) ============
    Runs AFTER core/x_fp.js. Every file still adds its own row to #setBox (`.setrow`: a <span> label + switch / choice / slider / button, listeners stay);
    this last wrapper puts each row into its page and group and gives it an icon, a clear name and one line that says what it does.
@@ -66316,4 +66348,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798259523').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798260443').catch(()=>{});</script></body></html>
