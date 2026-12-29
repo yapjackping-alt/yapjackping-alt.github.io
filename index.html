@@ -1115,7 +1115,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798536276";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798559468";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -1231,6 +1231,12 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize); resize();
+/* 29 Dec (owner's picture: an upright picture in the left half of a phone lying down): the iPhone's resize event can come before the new size is there, or get lost while the page
+   stands still. viewTick (every picture, core/d_main.js) compares the size itself; viewStale = the phone lies the other way than the page thinks. */
+const VSZ = { w: 0, h: 0, t: 0 };
+function viewStale() { const o = window.orientation; if (typeof o !== 'number') return false; return (o % 180 === 0) !== (window.innerHeight > window.innerWidth) && Math.min(screen.width, screen.height) < 600; }
+function viewTick() { const w = window.innerWidth, h = window.innerHeight; if (w !== VSZ.w || h !== VSZ.h) { const first = !VSZ.w; VSZ.w = w; VSZ.h = h; if (!first) try { window.dispatchEvent(new Event('resize')); } catch (e) { resize(); } }
+  const n = Date.now(); if (n - VSZ.t > 700) { VSZ.t = n; if (viewStale() && globalThis.VPFIX) globalThis.VPFIX(); } }
 
 /* ============ materials & geometry cache ============ */
 const geoCache = {};
@@ -2769,6 +2775,7 @@ const BGT = { u: 0, max: 5, w: {} };
 function bgLeft(id, max) { const l = Math.min(max, BGT.max - BGT.u); if (l >= .8) { BGT.w[id] = 0; return l; } if ((BGT.w[id] = (BGT.w[id] | 0) + 1) > 25) { BGT.w[id] = 0; return 1; } return 0; }
 function bgRun(f, a) { const t = gcNow(); try { return f(a); } finally { BGT.u += gcNow() - t; } }
 const gcNow = () => (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+const gcCover = () => { const f = document.getElementById('fade'); return !!(f && f.className && /\btrv\b/.test(f.className) && !/\bend\b/.test(f.className)); };   /* the travel picture hides the world: bigger slices */
 const gcOver = () => GCK.on && gcNow() > GCK.end;
 const CHK_PRE = [], CHK_POST = [];   /* (cx, cz) before / after a chunk is built, before onChunkLoad (z_biome2 uses them) */
 function genChunk(cx, cz) { CHK_PRE.forEach(f => f(cx, cz)); const on = GCK.on; GCK.on = false; try { const it = genChunkG(cx, cz); while (!it.next().done); } finally { GCK.on = on; } CHK_POST.forEach(f => f(cx, cz)); }
@@ -2923,7 +2930,7 @@ function gcFinish() { const J = GCJ.job; if (!J) return; GCJ.job = null; const o
   try { if (J.st === 'pre') { CHK_PRE.forEach(f => f(J.cx, J.cz)); J.st = genChunkG(J.cx, J.cz); }
     if (typeof J.st === 'object') while (!J.st.next().done); if (J.st !== 'hooks') CHK_POST.forEach(f => f(J.cx, J.cz)); onChunkLoad.forEach(f => f(J.cx, J.cz)); } finally { GCK.on = on; } }
 function gcStep() {   /* one frame's worth of building; true = the chunk is finished */
-  const J = GCJ.job; GCK.on = true; GCK.end = gcNow() + (J.ms || GCK.ms);
+  const J = GCJ.job; GCK.on = true; GCK.end = gcNow() + (gcCover() ? 16 : J.ms || GCK.ms);
   try {
     if (J.st === 'pre') { CHK_PRE.forEach(f => f(J.cx, J.cz)); J.st = genChunkG(J.cx, J.cz); }
     if (typeof J.st === 'object') { if (!J.st.next().done) return false; J.st = 'post'; if (gcOver()) return false; }
@@ -2940,13 +2947,15 @@ function updateChunks(px, pz, force) {
   if (!chunks.has(ckey(cx, cz))) force = true;
   if (force) gcFinish();   /* teleports / your own chunk missing: everything at once, as before */
   const f0 = gcNow();
-  if (GCJ.job && !force) { gcStep(); if (GCJ.job || gcNow() - f0 > GCK.ms * .6) { chunkPending = true; return; } }   /* finished early: the next one may start this frame */
+  if (GCJ.job && !force) { gcStep(); if (GCJ.job || gcNow() - f0 > (gcCover() ? 14 : GCK.ms * .6)) { chunkPending = true; return; } }   /* finished early: the next one may start this frame */
   const need = [];
   for (let dx = -genR; dx <= genR; dx++) for (let dz = -genR; dz <= genR; dz++) if (!chunks.has(ckey(cx + dx, cz + dz))) need.push({ cx: cx + dx, cz: cz + dz, d: dx * dx + dz * dz });
   need.sort((a, b) => a.d - b.d);
   let made = 0;
-  if (force) for (const n of need) { genChunk(n.cx, n.cz); onChunkLoad.forEach(f => f(n.cx, n.cz)); made++; }
-  else for (const n of need) { if (gcNow() - f0 > GCK.ms * .6) break; GCJ.job = { k: ckey(n.cx, n.cz), cx: n.cx, cz: n.cz, st: 'pre', ms: n.d <= 2 ? 8 : 4 }; gcStep(); if (GCJ.job) break; made++; }   /* a chunk right next to you gets a bigger slice */
+  /* 29 Dec: arriving used to build the whole view (up to 81 chunks) without a pause: ~600 MB of short-lived data at once, and the iPhone closed the page
+     one second after 传送 / 上船. Only the nine chunks round you are built at once now, the rest frame by frame while the travel picture still covers them (ui/z_travel.js waits). */
+  if (force) for (const n of need) { if (n.d > 2) break; genChunk(n.cx, n.cz); onChunkLoad.forEach(f => f(n.cx, n.cz)); made++; }
+  else for (const n of need) { if (gcNow() - f0 > (gcCover() ? 14 : GCK.ms * .6)) break; GCJ.job = { k: ckey(n.cx, n.cz), cx: n.cx, cz: n.cz, st: 'pre', ms: gcCover() ? 16 : n.d <= 2 ? 8 : 4 }; gcStep(); if (GCJ.job) break; made++; }   /* a chunk right next to you gets a bigger slice */
   chunkPending = made < need.length || !!GCJ.job || genR < LOAD_R;
   for (const ch of [...chunks.values()]) if (Math.max(Math.abs(ch.cx - cx), Math.abs(ch.cz - cz)) > LOAD_R + 1) { onChunkUnload.forEach(f => f(ch.cx, ch.cz)); unloadChunk(ch); }
 }
@@ -8753,6 +8762,7 @@ function goGround0(x, z) {
   S.isl = false; S.recallT = 0; clearGround();
   updateChunks(x, z, true); { const p = safeSpot(x, z); x = p.x; z = p.z; }
   player.pos.set(x, 0, z); updateChunks(x, z, true);
+  { const p = safeSpot(x, z); if (p.x !== x || p.z !== z) { x = p.x; z = p.z; player.pos.set(x, 0, z); updateChunks(x, z, true); } }   /* only the nearest chunks are there: look once more on the ground really built */
   for (let i = 0; i < 30 && overlapsAny(player.pos.x, player.pos.z, .7, .7, .2); i++) player.pos.x += 2;
   camPos.set(player.pos.x, camH, player.pos.z + camD);
   setLayerVisuals(); S.spawnT = 2; S.hordeT = 150; S.landT = S.t; if (!coopWouldFollow(x, z)) spawnWave(4, false);
@@ -24226,8 +24236,9 @@ async function muLoad(P) { const need = P.need, files = {}; for (const k in need
     const ids = new Set(); for (const m of need[k]) ids.add(k === 'drm' ? m : muNear(k, m));
     for (const n of ids) { const id = k + n; if (MU.B[id]) { MU.B[id].t = Date.now(); continue; } if (!F[n]) continue; try { MU.B[id] = { b: await muDecode(F[n]), L: F.L, t: Date.now() }; } catch (e) { } } }
   return true; }
-/* sounds nobody has used for two minutes are let go */
-function muFree() { const now = Date.now(); for (const id in MU.B) if (now - MU.B[id].t > 120000) delete MU.B[id]; }
+/* sounds nobody has used for 40 seconds are let go (they are decoded again when a piece needs them) */
+function muUsed(id) { const n = MU.cur && MU.cur.P && MU.cur.P.need; return !!(n && n[id.slice(0, 3)]); }
+function muFree() { const now = Date.now(); for (const id in MU.B) if (now - MU.B[id].t > 40000 && !muUsed(id)) delete MU.B[id]; }
 /* ---------- theory ---------- */
 const muDeg = (P, d, a) => { const s = MSC[P.sc], i = ((d - 1) % 7 + 7) % 7; return s[i] + 12 * Math.floor((d - 1) / 7) + (a === 'b' ? -1 : a === '#' ? 1 : 0); };
 function muChord(P, c) { const m = /^([b#]?)([1-7])(.*)$/.exec(c), d = +m[2], r = muDeg(P, d, m[1]), f = m[3], t = x => muDeg(P, d + x, '') - muDeg(P, d, '');
@@ -24301,7 +24312,7 @@ function muFightBar(C, h, t, bar) { const P = C.P, len = P.E * P.e, n = P.E === 
 const MU_F1 = ['i', '1', '2', 'b', '3', 'o'], MU_F2 = ['i', '1', 'b', '3', 'o'];
 function muStart(k, P) { const now = AC.currentTime; muStop(2.2); const b = muBuses(P); b.g.gain.setTargetAtTime(P.g, now + .15, P.hot ? .15 : .9); MU.cur = { k, P, b, next: now + .35, sec: 0, step: 0, bar: 0, rnd: 0, rest: 0 }; MU.theme = k; }
 function muStop(sec) { const o = MU.cur; if (!o) return; const now = AC.currentTime; o.b.g.gain.cancelScheduledValues(now); o.b.g.gain.setTargetAtTime(0, now, sec / 3); setTimeout(() => { for (const n of o.b.nodes) try { n.disconnect(); } catch (e) { } }, sec * 2600 + 2500); MU.cur = null; }
-async function muSwitch(k) { if (MU.want === k) return; MU.want = k; const P = muCompile(k); if (!P) return; let ok = false; try { ok = await muLoad(P); } catch (e) { } if (MU.want !== k) return; if (!ok) { MU.want = ''; MU.retry = Date.now() + 15000; return; } muStart(k, P); MU.want = ''; muFree(); }
+async function muSwitch(k) { if (MU.want === k) return; MU.want = k; const P = muCompile(k); if (!P) return; let ok = false; try { ok = await muLoad(P); } catch (e) { } if (MU.want !== k) return; if (!ok) { MU.want = ''; MU.retry = Date.now() + 15000; return; } muStart(k, P); MU.want = ''; muFree(); setTimeout(muFree, 45000); }
 function muSched(ahead) { const C = MU.cur, P = C.P; if (C.next < AC.currentTime - .4) C.next = AC.currentTime + .08; const F = C.rnd % 2 ? MU_F2 : MU_F1;
   while (C.next < ahead) { const t = C.next;
     if (C.rest > 0) { /* silence between two rounds: only the place's own sounds (and the fight layer, if it comes to that) */ if (C.step % P.E === 0) { if (MU.fw > .02) { const A = P.sec['1'].ch; muFightBar(C, A[C.bar % A.length], t, C.bar); } C.bar++; } C.step++; C.next += P.e; if ((C.rest -= P.e) <= 0) { C.step = 0; C.bar = 0; } continue; }
@@ -24541,6 +24552,7 @@ try { const st = document.createElement('style'); st.textContent = '#bkPanel .sn
   const isP = () => typeof window.orientation === 'number' ? window.orientation % 180 === 0 : (screen.orientation && screen.orientation.type) ? /portrait/.test(screen.orientation.type) : innerHeight > innerWidth;
   const fix = () => { const portrait = isP(); lastP = portrait;
     const want = portrait ? base + ',height=device-height' : base; if (m.content !== want) { m.content = want; setTimeout(() => { try { resize(); } catch (e) { } }, 150); } };
+  /* the tag is right but the page still has the old shape: write it anew once, that makes the phone measure again */ let again = 0; globalThis.VPFIX = () => { fix(); if (Date.now() - again < 2500) return; again = Date.now(); const c = m.content; m.content = c + ',minimum-scale=1'; setTimeout(() => { m.content = c; }, 60); };
   fix(); addEventListener('orientationchange', () => setTimeout(fix, 300)); [400, 1200, 3000].forEach(t => setTimeout(fix, t)); addEventListener('resize', () => setTimeout(fix, 100));
   const st = document.createElement('style'); st.textContent = 'html.sa{min-height:min(100lvh,calc(100% + env(safe-area-inset-top)))}'; document.head.appendChild(st);
 } catch (e) { } })();
@@ -29146,11 +29158,11 @@ const GPUGC = { g: [], t: [], now: 0, t15: 0, freedG: 0, freedT: 0, on: true };
   };
 })();
 const gcImgOk = t => { const im = t.image; return !!im && ((typeof HTMLCanvasElement !== 'undefined' && im instanceof HTMLCanvasElement) || (typeof HTMLImageElement !== 'undefined' && im instanceof HTMLImageElement) || (typeof ImageBitmap !== 'undefined' && im instanceof ImageBitmap)); };
-function gpuGcSweep() {
+function gpuGcSweep(all) {
   const stamp = {}, lg = new Set(), lt = new Set();
   const roots = [scene]; try { if (typeof islandG !== 'undefined' && islandG && !islandG.parent) roots.push(islandG); } catch (e) { }
   for (const R of roots) R.traverse(o => { if (o.geometry) lg.add(o.geometry); const m = o.material; if (m) for (const mm of (Array.isArray(m) ? m : [m])) { if (!mm) continue; if (mm.map) lt.add(mm.map); if (mm.alphaMap) lt.add(mm.alphaMap); if (mm.emissiveMap) lt.add(mm.emissiveMap); } });
-  const old = GPUGC.now - 30, cacheOf = new Map(); try { for (const k in geoCache) cacheOf.set(geoCache[k], k); } catch (e) { }
+  const old = all ? GPUGC.now + 9 : GPUGC.now - 30, cacheOf = new Map(); try { for (const k in geoCache) cacheOf.set(geoCache[k], k); } catch (e) { }
   GPUGC.g = GPUGC.g.filter(g => { if (lg.has(g) || g.__gcT > old) return true;
     try { g.dispose(); } catch (e) { } g.__gcIn = 0; GPUGC.freedG++; const k = cacheOf.get(g); if (k != null) delete geoCache[k]; return false; });
   GPUGC.t = GPUGC.t.filter(t => { if (lt.has(t) || t.__gcT > old || !gcImgOk(t)) return true;
@@ -29161,6 +29173,10 @@ function gpuGcSweep() {
 petsTick = (o => function (dt) { const r = o.apply(this, arguments);
   /* real time, not game time: a slow phone (low FPS) must not slow the collector down */
   if (GPUGC.on) try { const n = performance.now() / 1000; GPUGC.now = n; if (!GPUGC.t15) GPUGC.t15 = n; if (n - GPUGC.t15 >= 15) { GPUGC.t15 = n; gpuGcSweep(); } } catch (e) { } return r; })(petsTick);
+
+/* 29 Dec: leaving a land. The list above kept every mesh of the old land in memory for up to 45 s, just while the new land was being built = both at once.
+   Now what is no longer in the scene is let go right away, before the new ground is made. */
+unloadAllChunks = (o => function () { const n = chunks.size; const r = o.apply(this, arguments); if (n) try { gpuGcSweep(1); } catch (e) { } return r; })(unloadAllChunks);
 /* ============ PvP 竞技场 (owner 19 Nov: "联机加入 PvP 模式") ============
    Owner's choices: all four modes (1v1 决斗, 2v2 / 3v3 团队战, 大乱斗, 大陆野外 PvP 区 — the last one is z_pvpzone.js),
    everyone fights with their OWN gear/level/skins, no rewards (just for fun), find opponents by inviting or by 自动匹配.
@@ -40214,6 +40230,7 @@ function retDraw() {
 Object.assign(QUALITY.high, { pr: 3, sh: 1536, soft: 1, area: 42, every: 0, lr: 4, fog: 1.65, grass: 1, fx: 1.25, glow: 1 });
 Object.assign(QUALITY.mid, { pr: 1.5, sh: 1024, soft: 0, area: 30, every: 0, lr: 3, fog: 1, grass: 1, fx: .6, glow: 0 });
 Object.assign(QUALITY.low, { pr: 1, sh: 0, soft: 0, area: 30, every: 0, lr: 2, fog: .85, grass: 0, fx: .35, glow: 0 });
+try { if (sessionStorage.getItem('ember_lite') === '1') QUALITY.high.lr = 3; } catch (e) { }   /* the phone has just closed the page for want of memory (PLITE, z_perf.js): a smaller piece of land until the next fresh start */
 function gfxQ() { return QUALITY[gq] || QUALITY.mid; }
 applyQuality = (o => function (q) {
   const r = o(q), Q = gfxQ();
@@ -62537,9 +62554,10 @@ function asBusy(mood, now) { const L = AS_LIM[mood] || AS_LIM.attack, h = ASND.h
   let n = 0; for (const t of h) if (now - t < L[1]) n++; return n >= L[0]; }
 function asLoad() { if (ASND.st || !AC) return; ASND.st = 1;
   const go = () => { const D = window.ANIM_SND; if (!D) { ASND.st = 3; return; } let n = 0;
+    let C = AC; try { const O = window.OfflineAudioContext || window.webkitOfflineAudioContext; C = new O(1, 1, 24000); } catch (e) { C = AC; }   /* the recordings are 22 kHz: decoded at the phone's 48 kHz they took twice the memory for nothing */
     for (const k in D) { n++; try { const bin = atob(D[k]), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
       const fin = () => { if (--n === 0) ASND.st = 2; };
-      const pr = AC.decodeAudioData(a.buffer, buf => { ASND.b[k] = buf; fin(); }, fin); if (pr && pr.catch) pr.catch(() => { }); } catch (e) { n--; } }
+      const pr = C.decodeAudioData(a.buffer, buf => { ASND.b[k] = buf; fin(); }, fin); if (pr && pr.catch) pr.catch(() => { }); } catch (e) { n--; } }
     if (n <= 0) ASND.st = 2;
     try { delete window.ANIM_SND; } catch (e) { window.ANIM_SND = null; } };
   if (window.ANIM_SND) return go();
@@ -64789,7 +64807,7 @@ renderTalents = (o => function () { const r = o.apply(this, arguments); try { co
 /* ============ from the title into the game (owner 24 Dec: 「镜头放大到塔里才有火光」「火有时候会卡在一个动作」「卡的话就在火苗那边等；一定要非常漂亮；要有自己的音效」) ============
    1 gateAt(ms) = the whole timetable: the light of the tower goes out, the flight (coverView in z_cover.js) ends INSIDE the lantern room (coverRoom), a breath of silence, THEN
      the flame catches (GTT.FIRE) and lights the room.
-   2 #cvGate = the flame. It must keep burning while the save loads and the page stands still, so it is a strip of 36 painted pictures (gateFlame, drawn once by a shader) moved
+   2 #cvGate = the flame. It must keep burning while the save loads and the page stands still, so it is 36 painted pictures (gateFlame, drawn once by a shader) that take turns, moved
      by CSS. NEVER use steps() in there: WebKit cannot hand such an animation to the phone's compositor (GraphicsLayerCA animationHasStepsTimingFunction), it then runs on the
      page's own thread and the fire FREEZES while the save loads. Pictures are switched by pairs of keyframes at the same moment (gtc). Only transform / opacity.
    3 At GTT.DONE the last picture of the room is kept (gateKeep) and lies behind the flame while you wait: you wait in the tower.
@@ -64801,7 +64819,7 @@ const GATE = { cv: null, n: 0, t: 0, fired: 0, w0: 0, wt: 0, sn: null, dk: 0 };
 const gateS = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 function gateAt(ms) { const x = Math.min(1, ms / GTT.FLY), k = x < .5 ? 4 * x * x * x * (1 - .12 * (1 - 2 * x)) : 1 - Math.pow(-2 * x + 2, 3) / 2;   /* slow away, fast between the lanterns, soft in front of the glass */
   const f = Math.max(0, ms - GTT.FIRE); return { ms, k, lamp: 1 - gateS(.26, .56, x), fire: ms < GTT.FIRE ? 0 : gateS(0, 260, f) * (1 + .7 * Math.exp(-f / 240)) }; }
-function gateStep(G) { const C = COVER; if (G.ms >= GTT.FIRE && !GATE.fired) { GATE.fired = 1; coverGate(0); } if (G.ms >= GTT.DONE && C.done) { const f = C.done, g = $('cvGate'); C.done = null; if (g) { gateKeep(g); g.classList.add('gtnt'); } setTimeout(f, 200); } }
+function gateStep(G) { const C = COVER; if (G.ms >= GTT.FIRE && !GATE.fired) { GATE.fired = 1; coverGate(0); } if (G.ms >= GTT.DONE && C.done && (G.ms > GTT.DONE + 1500 || !viewStale())) { const f = C.done, g = $('cvGate'); C.done = null; if (g) { gateKeep(g); g.classList.add('gtnt'); } setTimeout(f, 200); } }
 /* the picture that was just drawn stays behind the flame */
 function gateKeep(g) { try { const s = renderer.domElement, k = Math.min(1, 1500 / Math.max(s.width, s.height)), c = document.createElement('canvas'); c.width = s.width * k | 0; c.height = s.height * k | 0; c.getContext('2d').drawImage(s, 0, 0, c.width, c.height); g.querySelector('.gt_n').appendChild(c); } catch (e) { console.warn('gate', e); } }
 const gateH = () => Math.round(innerWidth < innerHeight ? Math.min(innerHeight * .25, innerWidth * .56) : innerHeight * .42);   /* height of the flame */
@@ -64848,14 +64866,18 @@ function gateFlame() { if (GATE.cv) return GATE.cv; const lo = typeof gq !== 'un
   m.frustumCulled = false; sc.add(m); const px = new Uint8Array(W * H * 4); try { renderer.setRenderTarget(rt); renderer.render(sc, cm); renderer.readRenderTargetPixels(rt, 0, 0, W, H, px); } finally { renderer.setRenderTarget(t); }
   rt.dispose(); m.geometry.dispose(); m.material.dispose(); const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), I = x.createImageData(W, H), D = I.data;
   for (let y = 0; y < H; y++) { let o = y * W * 4, i = (H - 1 - y) * W * 4; for (let k = 0; k < W; k++, o += 4, i += 4) { const a = px[i + 3]; if (!a) continue; const f = 255 / a; D[o] = px[i] * f; D[o + 1] = px[i + 1] * f; D[o + 2] = px[i + 2] * f; D[o + 3] = a; } }
-  x.putImageData(I, 0, 0); return GATE.cv = c; }
+  x.putImageData(I, 0, 0);
+  /* 29 Dec (owner's picture: 火焰卡卡、有时候只有一部分出来): one strip of 36 pictures was a layer of 3000 x 2000 pixels on the phone; WebKit cuts such a layer into tiles and only paints
+     those it has seen, so with the page standing still parts were missing. Now 36 small pictures lie on one another and take turns (opacity, one shared animation, each starts a little later). */
+  const B = document.createElement('div'); B.className = 'gt_c'; for (let i = 0; i < GF_N * GF_M; i++) { const q = document.createElement('canvas'); q.width = w; q.height = h; q.getContext('2d').drawImage(c, (i % GF_N) * w, (i / GF_N | 0) * h, w, h, 0, 0, w, h); q.style.animationDelay = ((i / (GF_N * GF_M) - 1) * 1.62).toFixed(4) + 's'; B.appendChild(q); }
+  c.width = c.height = 1; return GATE.cv = B; }
 
 /* ---- the gate ---- bg 0 = the flame alone over the picture (the scene behind it turns dark by itself), else it brings its own night within bg seconds */
 function coverGate(bg) { let g = $('cvGate'); if (g) return g; g = document.createElement('div'); g.id = 'cvGate'; const h = gateH(), R = (a, b) => a + Math.random() * (b - a);
   let q = ''; for (let i = 0; i < 16; i++) { const d = R(1.7, 3.4); q += '<i style="--x:' + (R(-1, 1) * h * .55 | 0) + 'px;--z:' + (R(-1, 1) * h * .5 | 0) + 'px;--y:' + (-R(.9, 1.9) * h | 0) + 'px;--s:' + R(.5, 1.25).toFixed(2) + ';animation-duration:' + d.toFixed(2) + 's;animation-delay:' + (.25 + i * .19).toFixed(2) + 's"></i>'; }
   for (let i = 0; i < 14; i++) { const a = R(-2.9, -.25), r = R(.7, 1.7) * h; q += '<b style="--x:' + (Math.cos(a) * r | 0) + 'px;--y:' + (Math.sin(a) * r | 0) + 'px;--s:' + R(.6, 1.5).toFixed(2) + ';animation-duration:' + R(.55, 1.1).toFixed(2) + 's"></b>'; }
-  g.innerHTML = '<div class="gt_n"></div><div class="gt_v"></div><div class="gt_w"><div class="gt_o"><div class="gt_g2"></div><div class="gt_g1"></div><div class="gt_s"><div class="gt_f"><div class="gt_c"></div></div></div></div>' + q + '</div><small>' + T2('正在进入', 'Entering') + '<u>.</u><u>.</u><u>.</u></small>';
-  g.style.setProperty('--h', h + 'px'); g.style.setProperty('--ty', (innerHeight * .173 - h * .2 | 0) + 'px');   /* where the hole begins: your back, a little under the middle (camera of the first moment, z_cover.js) */ g.style.setProperty('--b', (bg || .15) + 's'); if (bg) g.classList.add('gtnt', 'gtal'); try { g.querySelector('.gt_c').appendChild(gateFlame()); } catch (e) { console.warn('flame', e); }
+  g.innerHTML = '<div class="gt_n"></div><div class="gt_v"></div><div class="gt_w"><div class="gt_o"><div class="gt_g2"></div><div class="gt_g1"></div><div class="gt_s"><div class="gt_f"></div></div></div>' + q + '</div><small>' + T2('正在进入', 'Entering') + '<u>.</u><u>.</u><u>.</u></small>';
+  g.style.setProperty('--h', h + 'px'); g.style.setProperty('--ty', (innerHeight * .173 - h * .2 | 0) + 'px');   /* where the hole begins: your back, a little under the middle (camera of the first moment, z_cover.js) */ g.style.setProperty('--b', (bg || .15) + 's'); if (bg) g.classList.add('gtnt', 'gtal'); try { g.querySelector('.gt_f').appendChild(gateFlame()); } catch (e) { console.warn('flame', e); }
   document.body.appendChild(g); GATE.t = cvNow(); gsFire(bg ? .25 : 0); g._t = setTimeout(() => { if (g.isConnected) g.remove(); document.body.classList.remove('cvin'); gsStop(.5); }, 30000); return g; }
 function coverGateOff() { const g = $('cvGate'); if (!g || g._o) return; g._o = 1; clearTimeout(g._t); g.classList.add('gtof'); gsOpen(); setTimeout(() => g.remove(), 1000); }
 function coverGo(done) { const C = COVER, st = $('start'); if (C.push || $('cvGate')) return; C.done = () => { C.pull = -1; C.burn = -1; document.body.classList.add('cvin'); try { done(); } finally { if (!S.started) coverBack(); } }; GATE.fired = 0; GATE.w0 = 0;
@@ -64866,12 +64888,11 @@ function coverBack() { const C = COVER, st = $('start'), s = $('cvGate'); C.push
 function gateReady(T) { const G = GATE; if (!G.w0) { G.w0 = T; G.n = 0; G.wt = T; } const g = T - G.wt; G.wt = T; G.n = g < 62 ? G.n + 1 : 0; S.invT = Math.max(S.invT || 0, .5); const w = T - G.w0; if (w < 350 || T - G.t < 1100) return false; if (w > 7000) { G.w0 = 0; return true; }
   if (G.n < 8 && !(w > 3000 && g < 110)) return false; try { if (!S.isl && !S.dun && GCJ.job && w < 4000) return false; } catch (e) { } G.w0 = 0; return true; }
 
-/* 36 pictures: each stands still for its 1/36, the jump to the next lies between two keyframes at (nearly) the same moment */
-function gateKeys() { const n = GF_N * GF_M; let q = '@keyframes gtc{'; for (let i = 0; i < n; i++) { const t = 'transform:translate(' + (-(i % GF_N) * 100 / GF_N).toFixed(4) + '%,' + (-(i / GF_N | 0) * 100 / GF_M) + '%)'; q += (i * 100 / n).toFixed(4) + '%,' + (i === n - 1 ? '100' : ((i + 1) * 100 / n - .002).toFixed(4)) + '%{' + t + '}'; } return q + '}'; }
+function gateKeys() { const k = 100 / (GF_N * GF_M); return '@keyframes gtc{0%,' + k.toFixed(3) + '%{opacity:1}' + (k + .06).toFixed(3) + '%,99.94%{opacity:0}100%{opacity:1}}'; }   /* never steps(): the phone does not run those by itself */
 { const s = document.createElement('style'); s.id = 'cvGateCss'; s.textContent =
   '#cvGate{position:fixed;inset:0;z-index:2147483601;pointer-events:none;overflow:hidden;contain:strict}#cvGate *{position:absolute;box-sizing:border-box}#cvGate .gt_n{inset:0;background:rgb(6,7,13);opacity:0;transition:opacity var(--b) linear}#cvGate.gtnt .gt_n{opacity:1}#cvGate.gtal .gt_n{animation:gtin var(--b) linear both}@keyframes gtin{0%{opacity:0}}' +
   /* the foot of the flame = .w, a little under the middle of the picture */ '#cvGate .gt_w{left:50%;top:50%;width:0;height:0;transform:translateY(calc(var(--h)*.36))}#cvGate .gt_o{left:0;top:0;width:0;height:0;animation:gtup .62s cubic-bezier(.2,1.5,.4,1) both}#cvGate.gtal .gt_o{animation-delay:.25s}@keyframes gtup{0%{transform:scale(.04,.02);opacity:0}18%{opacity:1}55%{transform:scale(1.12,1.2)}100%{transform:none}}' +
-  '#cvGate .gt_f{width:calc(var(--h)*.6667);height:var(--h);left:calc(var(--h)*-.33333);top:calc(var(--h)*-1);overflow:hidden}#cvGate .gt_c{left:0;top:0;width:900%;height:400%;animation:gtc 1.62s linear infinite;will-change:transform}#cvGate canvas{left:0;top:0;width:100%;height:100%}#cvGate .gt_s{left:0;top:0;width:0;height:0;animation:gts 1.13s ease-in-out infinite alternate}@keyframes gts{0%{transform:skewX(-2.2deg) scale(1,.97)}45%{transform:skewX(1.4deg) scale(.98,1.03)}100%{transform:skewX(2.4deg) scale(1.02,.99)}}' + gateKeys() +
+  '#cvGate .gt_f{width:calc(var(--h)*.6667);height:var(--h);left:calc(var(--h)*-.33333);top:calc(var(--h)*-1);overflow:hidden}#cvGate .gt_c{inset:0}#cvGate canvas{left:0;top:0;width:100%;height:100%}#cvGate .gt_n canvas{object-fit:cover}#cvGate .gt_c canvas{opacity:0;animation:gtc 1.62s linear infinite;will-change:opacity}#cvGate .gt_s{left:0;top:0;width:0;height:0;animation:gts 1.13s ease-in-out infinite alternate}@keyframes gts{0%{transform:skewX(-2.2deg) scale(1,.97)}45%{transform:skewX(1.4deg) scale(.98,1.03)}100%{transform:skewX(2.4deg) scale(1.02,.99)}}' + gateKeys() +
   /* the corners of the room sink into the dark, the eye stays with the fire */ '#cvGate .gt_v{inset:0;background:radial-gradient(ellipse 75% 62% at 50% 50%,transparent 45%,rgba(6,7,13,.62) 100%);opacity:0;animation:gtv 1.6s ease .1s both}@keyframes gtv{to{opacity:1}}#cvGate.gtal .gt_v{display:none}' +
   '#cvGate .gt_g1,#cvGate .gt_g2{border-radius:50%;left:calc(var(--r)*-.5);top:calc(var(--r)*-.5 - var(--h)*.36);width:var(--r);height:var(--r)}#cvGate .gt_g1{--r:calc(var(--h)*1.9);background:radial-gradient(circle,rgba(255,168,72,.50) 0,rgba(255,132,44,.30) 20%,rgba(255,104,28,.13) 42%,rgba(255,84,20,.035) 60%,transparent 70%);animation:gtb1 .93s ease-in-out infinite alternate}#cvGate .gt_g2{--r:calc(var(--h)*4.4);background:radial-gradient(circle,rgba(255,120,44,.17) 0,rgba(224,84,30,.085) 28%,rgba(180,56,24,.03) 50%,transparent 70%);animation:gtb2 2.7s ease-in-out infinite alternate}@keyframes gtb1{0%{transform:scale(.95);opacity:.84}40%{transform:scale(1.03);opacity:1}65%{transform:scale(.98);opacity:.9}100%{transform:scale(1.06);opacity:.98}}@keyframes gtb2{0%{transform:scale(.94);opacity:.8}100%{transform:scale(1.08);opacity:1}}' +
   /* sparks: i rise with the heat, b fly when it catches */ '#cvGate i,#cvGate b{left:-1.5px;top:calc(var(--h)*-.3);width:3px;height:3px;border-radius:50%;background:#ffd08a;box-shadow:0 0 5px 1px rgba(255,130,40,.75);opacity:0}#cvGate i{animation:gti 2s linear infinite}@keyframes gti{0%{opacity:0;transform:scale(var(--s))}10%{opacity:1}45%{transform:translate(var(--z),calc(var(--y)*.5)) scale(var(--s))}75%{opacity:.75}100%{opacity:0;transform:translate(var(--x),var(--y)) scale(.25)}}#cvGate b{animation:gtk .8s cubic-bezier(.1,.7,.3,1) both}#cvGate.gtal b{animation-delay:.25s}@keyframes gtk{0%{opacity:1;transform:none}60%{opacity:.9}100%{opacity:0;transform:translate(var(--x),var(--y)) scale(.2)}}' +
@@ -65682,8 +65703,10 @@ function trvGo(o, fn) { input.fire = false; const f = $('fade');
   const begin = () => { trvSnd(wipe, 0); trvWipe(wipe, k, false, 460, () => { const m = trvImg(k), W = innerWidth, H = innerHeight; let bg = '';
       f.style.setProperty('--tc', R[4]); f.innerHTML = '<div class="trvb"></div><div class="trvo">' + (TRO[over] || '') + trvParts(R[3]) + '</div><div class="trvd"></div><div class="trvt"><small>' + (o.how || '') + '</small><b>' + (o.n || '') + '</b>' + (o.sub ? '<em>' + o.sub + '</em>' : '') + '<div class="trvl"><u><s></s></u><span><svg viewBox="0 0 32 32">' + (TRV_IC[ic] || TRV_IC.walk) + '</svg></span></div>' + (o.tip ? '<p>' + o.tip + '</p>' : '') + '</div>';
       const b = f.firstChild; const put = () => { if (trvOk(m)) b.style.backgroundImage = 'url("' + m.src + '")'; }; if (trvOk(m)) put(); else { b.style.background = 'radial-gradient(circle at 50% 40%,' + R[4] + '44,#0b0d11 70%)'; if (m) m.addEventListener('load', put); }
-      f.className = 'on trv'; setTimeout(() => { const a = performance.now(); go(); const s = performance.now(); let l = s, n = 0; const w = () => { const t = performance.now(); if (t - l < 70) n++; else n = 0; l = t; if (n >= 4 || t - s > 1600) { f.classList.add('end'); setTimeout(() => { trvSnd(wout, 1); trvWipe(wout, k, true, wout === 'fog' ? 780 : 640, null); requestAnimationFrame(() => requestAnimationFrame(fin)); }, 220); } else requestAnimationFrame(w); }; requestAnimationFrame(w); }, o.ms || 1000); }); };
+      f.className = 'on trv'; setTimeout(() => { const a = performance.now(); go(); const s = performance.now(); let l = s, n = 0; const w = () => { const t = performance.now(); S.invT = Math.max(S.invT || 0, .6); if (t - l < 70) n++; else n = 0; l = t; if (trvFull(t - s) && n >= 4 || t - s > 4500) { f.classList.add('end'); setTimeout(() => { trvSnd(wout, 1); trvWipe(wout, k, true, wout === 'fog' ? 780 : 640, null); requestAnimationFrame(() => requestAnimationFrame(fin)); }, 220); } else requestAnimationFrame(w); }; requestAnimationFrame(w); }, o.ms || 1000); }); };
   const m = trvImg(k); if (trvOk(m) || !m) begin(); else { let d = 0; const n = () => { if (!d) { d = 1; begin(); } }; m.addEventListener('load', n); m.addEventListener('error', n); setTimeout(n, 260); } }
+/* the ground two chunks round you stands (what the first picture shows); on the island and in dungeons there is nothing to wait for */
+function trvFull(ms) { try { if (S.isl || S.dun || !S.started) return true; const a = Math.floor(player.pos.x / CH), b = Math.floor(player.pos.z / CH); for (let i = -2; i < 3; i++) for (let j = -2; j < 3; j++) if (!chunks.has(ckey(a + i, b + j))) return false; return !(GCJ.job && ms < 1200); } catch (e) { return true; } }
 function trvSnd(w, open) { try { switch (w) { case 'door': case 'gate': sfxNoise(.42, .16, open ? 260 : 340); setTimeout(() => { try { sfxTone(90, 46, .22, .2, 'triangle'); } catch (e) { } }, open ? 60 : 400); break; case 'water': sfxNoise(open ? .9 : 1.2, .13, 520, { type: 'bandpass', q: .6 }); break; case 'rune': sfxTone(open ? 900 : 300, open ? 420 : 1200, .7, .08, 'sine'); sfxTone(open ? 1350 : 450, open ? 630 : 1800, .7, .04, 'sine'); break;
     case 'burn': sfxNoise(.8, .11, 900, { type: 'bandpass', q: .5 }); break; case 'ice': sfxNoise(.5, .09, 3800, { type: 'bandpass', q: 1.2 }); sfxTone(open ? 2100 : 1500, open ? 1500 : 2300, .3, .04, 'sine'); break; case 'rock': sfxNoise(.7, .17, 180); break; case 'iris': sfxNoise(.5, .1, 700, { type: 'bandpass', q: 2 }); sfxTone(140, 70, .4, .12, 'sine'); break; case 'wave': sfxNoise(.35, .1, 2400, { type: 'bandpass', q: .8 }); break; default: sfxNoise(.9, .09, 420, { type: 'bandpass', q: .5 }); } } catch (e) { } }
 
@@ -68028,7 +68051,7 @@ petUpdate = (o => function (P, dt) { const r = o.apply(this, arguments); try { i
    - skins, plates, cloth (`blSkin`): corners within BLD.cell melt into one (never across a sharp edge: the main direction of the normal is part of the key);
      the points stay the same, so bones, patterns, light and moving cloth work as before;
    - hair strands (attribute aH, z_pegasus.js): every third ring, one strip instead of two; the see-through second pass is left out;
-   - standing fur in layers (attribute aD, z_jiuwei.js): every second layer.
+   - standing fur in layers (attribute aD, z_jiuwei.js; aS = layers as instances, z_divine.js): every second layer.
    Which list is drawn is decided right before each picture (blHook): the coarse one only for the GAME camera and only while a metre is smaller than BLD.px pixels.
    Zoomed in, photos, portraits, shop and pet page = full. After drawing the range goes back to the full list, so whoever reads the geometry finds it as it was;
    code that reads geometry.index itself must stop at blFull(g).
@@ -68048,23 +68071,39 @@ function blSkin(g, cell) { const P = g.attributes.position.array, N = g.attribut
 /* the same for a baked template {p, n, c} (three corners per triangle): small stones do not need the triangles of a big one */
 function blTpl(t, cell) { try { const BLT = blTpl.M || (blTpl.M = new Map()); let m = BLT.get(t); if (!m) BLT.set(t, m = {}); if (m[cell]) return m[cell]; const g = { index: null, attributes: { position: { array: t.p, count: t.p.length / 3 }, normal: { array: t.n } } }, I = blSkin(g, cell), r = Object.assign({}, t), f = a => { const o = new Float32Array(I.length * 3); I.forEach((v, i) => { for (let k = 0; k < 3; k++) o[i * 3 + k] = a[v * 3 + k]; }); return o; };
   if (!I.length || I.length * 3 > t.p.length * .7) return m[cell] = t; for (const k in t) if (t[k] && t[k].length === t.p.length) r[k] = f(t[k]); return m[cell] = r; } catch (e) { return t; } }
-function blMake(o) { const g = o.geometry, u = g.userData; if (u.blN || u.blNo) return !!u.blN; u.blNo = 1; const A = g.attributes, full = g.index ? g.index.count : A.position.count; if (full < BLD.min * 3 || g.groups.length || g.drawRange.count !== Infinity || g.isInstancedBufferGeometry || A.position.isInterleavedBufferAttribute) return false;
-  if (A.aW || A.aQ || A.aS) return false;   /* wings and puffs get their shape in the shader: their points say nothing */
+function blMake(o) { const g = o.geometry, u = g.userData; if (u.blN || u.blNo) return !!(u.blN || u.blI); u.blNo = 1; const A = g.attributes, full = g.index ? g.index.count : A.position.count; if (full < BLD.min * 3 || g.groups.length || g.drawRange.count !== Infinity || g.isInstancedBufferGeometry && !(A.aS && A.aF) || A.position.isInterleavedBufferAttribute) return false;
+  if (A.aW || A.aQ || A.aS && !A.aF) return false;   /* wings and puffs get their shape in the shader: their points say nothing */
+  if (A.aS) { const L = A.aS.array, n = L.length; if (n < 5) return false;   /* fur grown in layers by the graphics chip: every second layer first (from the tips), so half the count is an even, thinner coat */
+    const V = Array.from(L).sort((a, b) => b - a); [...V.filter((e, i) => i % 2 === 0), ...V.filter((e, i) => i % 2)].forEach((v, i) => { L[i] = v; }); A.aS.needsUpdate = true; u.blI = n; return true; }
   let R; if (A.aH && A.aH.itemSize === 4) R = blHair(g); else if (A.aD && A.aU) R = blFur(g); else { const s = o.getWorldScale(BLD.v), k = Math.max(.05, Math.abs(s.x)); R = blSkin(g, BLD.cell / k); }
   if (!R.length || R.length > full * .72) return false; const n = A.position.count, T = n > 65535 ? Uint32Array : Uint16Array, X = new T(full + R.length); if (g.index) X.set(g.index.array); else for (let i = 0; i < full; i++) X[i] = i; X.set(R, full);
   g.setIndex(new THREE.BufferAttribute(X, 1)); u.blN = full; u.blL = R.length; u.blH = A.aH ? 1 : 0; g.setDrawRange(0, full); return true; }
 function blHook(o) { if (o.userData.bl) return; o.userData.bl = 1; const f = o.onBeforeRender, a = o.onAfterRender;
-  o.onBeforeRender = function (r, sc, cam, g, m) { const v = f.apply(this, arguments), u = g.userData; if (!u.blN || !BLD.on || sc !== scene || cam !== camera) return v; const e = this.matrixWorld.elements, p = cam.position, d = Math.hypot(e[12] - p.x, e[13] - p.y, e[14] - p.z);
-    const h = r.domElement.height / (2 * Math.max(.5, d) * Math.tan(cam.fov * Math.PI / 360)); if (h > BLD.px * (this.userData.blF ? 1 : 1.12)) { this.userData.blF = 1; return v; } this.userData.blF = 0; if (u.blH && m.transparent) g.setDrawRange(u.blN, 0); else g.setDrawRange(u.blN, u.blL); return v; };
-  o.onAfterRender = function (r, sc, cam, g) { const u = g.userData; if (u.blN) g.setDrawRange(0, u.blN); return a.apply(this, arguments); }; }
+  o.onBeforeRender = function (r, sc, cam, g, m) { const v = f.apply(this, arguments), u = g.userData; if (!(u.blN || u.blI) || !BLD.on || sc !== scene || cam !== camera) return v; const e = this.matrixWorld.elements, p = cam.position, d = Math.hypot(e[12] - p.x, e[13] - p.y, e[14] - p.z);
+    const h = r.domElement.height / (2 * Math.max(.5, d) * Math.tan(cam.fov * Math.PI / 360)); if (h > BLD.px * (this.userData.blF ? 1 : 1.12)) { this.userData.blF = 1; return v; } this.userData.blF = 0; if (u.blI) { g.instanceCount = u.blI + 1 >> 1; return v; } if (u.blH && m.transparent) g.setDrawRange(u.blN, 0); else g.setDrawRange(u.blN, u.blL); return v; };
+  o.onAfterRender = function (r, sc, cam, g) { const u = g.userData; if (u.blI) g.instanceCount = u.blI; if (u.blN) g.setDrawRange(0, u.blN); return a.apply(this, arguments); }; }
 function blAdd(root) { if (root && root.traverse) BLD.q.push([root, mtNow() + 250]); }
 function blTick() { const J = BLD.q[0]; if (!J || mtNow() < J[1]) return; if (!J[2]) { J[2] = []; J[0].traverse(o => { if (o.isMesh && !o.isInstancedMesh && o.geometry && o.geometry.attributes && o.geometry.attributes.position && !Array.isArray(o.material)) J[2].push(o); }); }
-  while (J[2].length) { const o = J[2].pop(); if (o.geometry.userData.blN) { blHook(o); continue; } if (o.geometry.userData.blNo) continue; try { if (blMake(o)) blHook(o); } catch (e) { console.warn('beastlod', e); } if (o.geometry.userData.blN) return; } BLD.q.shift(); }
+  while (J[2].length) { const o = J[2].pop(); if (o.geometry.userData.blN || o.geometry.userData.blI) { blHook(o); continue; } if (o.geometry.userData.blNo) continue; try { if (blMake(o)) blHook(o); } catch (e) { console.warn('beastlod', e); } if (o.geometry.userData.blN) return; } BLD.q.shift(); }
 if (typeof renderer.render === 'function' && THREE.BufferGeometry.prototype && THREE.BufferGeometry.prototype.setDrawRange) {
   beastBuild = (o => function () { const r = o.apply(this, arguments); if (r) blAdd(r.g); return r; })(beastBuild);
   animalMesh = (o => function () { const r = o.apply(this, arguments); if (r) blAdd(r.g); return r; })(animalMesh);
   skinOn = (o => function (h) { const r = o.apply(this, arguments); if (h === pm) blAdd(h.g); return r; })(skinOn);
   petsTick = (o => function () { const r = o.apply(this, arguments); try { blTick(); } catch (e) { BLD.q.shift(); } return r; })(petsTick); }
+
+/* ---- not in the picture = not drawn (owner 29 Dec: 很卡，一进入游戏就卡) ----
+   Skins with bones are never sorted out by three.js here (frustumCulled false: their box says nothing about the pose), so EVERY pet of the island was drawn in every
+   picture, also those walking about behind you: with seven 神兽 on the island 4 of them were outside and the picture took 490 instead of 218 without them.
+   Now a round space round each pet and wild animal is tested against the camera that really draws (scene.onBeforeRender = after zoom, scope and photo mode, before
+   shadows and glow); outside → its group is switched off for this one picture and back on right after it. */
+const BCL = { f: null, m: null, s: null, off: [] };
+function bclSee(cam) { const L = BCL.off; if (L.length) bclBack(); if (cam !== camera || !S.started) return; if (!BCL.f) { BCL.f = new THREE.Frustum(); BCL.m = new THREE.Matrix4(); BCL.s = new THREE.Sphere(); }
+  BCL.f.setFromProjectionMatrix(BCL.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  const test = (g, r) => { if (!g || !g.visible) return; const e = g.matrixWorld.elements; BCL.s.center.set(e[12], e[13] + 1.5, e[14]); BCL.s.radius = r; if (!BCL.f.intersectsSphere(BCL.s)) { g.visible = false; L.push(g); } };
+  for (const P of PETS.values()) if (P !== PT.ride && P.h) test(P.h.g, P.h.way || P.h.dw ? 30 : P.h.zl ? 15 : 8);
+  for (const a of zombies) if (a.animal && a.g) test(a.g, 4.5); }
+function bclBack() { for (const g of BCL.off) g.visible = true; BCL.off.length = 0; }
+if (THREE.Frustum && THREE.Sphere) { scene.onBeforeRender = (r, sc, cam) => { try { bclSee(cam); } catch (e) { bclBack(); } }; scene.onAfterRender = () => bclBack(); }
 /* ============ 任务标记该指哪里 (owner 27 Dec: 去看任务和地图哪里有 bug，有就修) ============
    Last wrapper of qmTarget. What was wrong before:
    - a kill step of a land pointed at ANY zombie, also one that does not count (wrong land, level too low for stKillLv); search / event / arc steps
@@ -68172,8 +68211,8 @@ function hvbWatch() { const ids = [...HVS.tiles.keys()]; if (!ids.length) return
 function hvbTick(dt) {
   const want = S.started && S.isl && !S.dun && !(typeof GV !== 'undefined' && GV.on) && !(typeof buildOpen !== 'undefined' && buildOpen);
   if (!want) { if (HVS.on) { HVS.on = false; hvbAllOff(); hvsSee(true); HVS.t = .6; } if (HVS.dirty) { HVS.dirty = false; hvsFind(); } return; }
-  HVS.on = true; HVS.t -= dt;
-  if (HVS.job) { const t = hvsNow(); let r; try { while (!(r = HVS.job.next()).done && hvsNow() - t < 3); } catch (e) { console.warn('bbatch', e); HVS.job = null; HVS.t = 5; return; } if (r.done) HVS.job = null; return; }
+  if (!HVS.on) HVS.go = 7; HVS.on = true; HVS.t -= dt; if (HVS.go > 0) HVS.go -= dt;
+  if (HVS.job) { const t = hvsNow(); let r; try { while (!(r = HVS.job.next()).done && hvsNow() - t < (HVS.go > 0 ? 9 : 3)); } catch (e) { console.warn('bbatch', e); HVS.job = null; HVS.t = 5; return; } if (r.done) { HVS.job = null; HVS.t = Math.min(HVS.t, .1); } return; }   /* 29 Dec 很卡，一进入游戏就卡: one house storey every half second = the first 20 s of a big home at twice the draw calls. Now the next one follows at once, and the first seconds after coming home get more time per picture */
   if (HVS.t > 0) return; HVS.t = .5; hvsFind();
   const by = new Map(); for (const b of builds) if (hvsCan(b)) { const id = HVS.of.get(b); if (!by.has(id)) by.set(id, []); by.get(id).push(b); }
   for (const id of [...HVS.tiles.keys()]) if (!by.has(id)) hvbOff(id);
@@ -70398,7 +70437,7 @@ function showErr(e) {
 window.addEventListener('error', ev => showErr(ev.error || ev.message));
 window.addEventListener('unhandledrejection', ev => { const r = ev.reason; if (r && /not_permitted|unavailable|network/i.test(String(r.code || r.message || r))) return; showErr(r); });
 function frame() {
-  requestAnimationFrame(frame);
+  requestAnimationFrame(frame); viewTick();
   const dt = Math.min(.05, clock.getDelta());
   /* the novel is open: the whole game stands still, nothing is counted, moved or drawn (only a new picture after turning the phone) */
   const nh = globalThis.NVHOLD; if (nh) { if (nh.w !== innerWidth) { nh.w = innerWidth; try { renderer.render(scene, camera); } catch (e) { } } return; }
@@ -70436,4 +70475,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798536276').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798559468').catch(()=>{});</script></body></html>
