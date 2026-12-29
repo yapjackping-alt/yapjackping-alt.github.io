@@ -1115,7 +1115,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798516071";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798531113";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -21947,7 +21947,7 @@ function terBrush(dt) {
     if (tool === 'up') h += 3.2 * dt * w; else if (tool === 'down') h -= 3.2 * dt * w;
     else if (tool === 'flat') h += (TER.flatH - h) * Math.min(1, 6 * dt * w);
     else if (tool === 'smooth') { const m = (old[k - 1] + old[k + 1] + old[k - N] + old[k + N] + old[k] * 2) / 6; h += (m - h) * Math.min(1, 5 * dt * w); }
-    else if (tool === 'reset') h += (0 - h) * Math.min(1, 5 * dt * w);
+    else if (tool === 'reset') { h *= 1 - Math.min(1, 16 * dt * Math.min(1, fall * 2.2)); if (Math.abs(h) < .08) h = 0; }   /* one rub is enough, also for the deepest valley */
     h = clamp(h, TER_MIN, TER_MAX); if (Math.abs(h - h0) > 1e-5) { H[k] = h; changed = true; }
   }
   if (!changed) return; TER.any = true;
@@ -22498,6 +22498,11 @@ function tpFixLevels() { const N = TER_N, P = TPAINT.p, WL = TPAINT.wl, seen = n
   // ground under a building is never dug (it left a farm plot floating over a hole, owner 17 Nov)
   const B = builds.filter(b => b.hp > 0 && !(b.lv | 0) && BT[b.type] && !terLoose(b));
   const locked = k => { const x = gx(k % N), z = gz((k / N) | 0); for (const b of B) { const T = BT[b.type], hw = Math.max(T.hw || .5, T.hd || .5) + .9; if (Math.abs(x - b.x) < hw && Math.abs(z - b.z) < hw) return true; } return false; };
+  /* owner 29 Dec (水和悬崖会弄乱): a pond on top of a cliff and one at its foot touched on the grid, became ONE pond and the whole cliff was dug down to the
+     lower level; and a pond at an edge had walls of ground raised up to it from below. A water point with ground or water far below it beside it is a bank now. */
+  { const rim = [], cut = TER.tool === 'reset' || TER.tool === 'r_all'; for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) { const k = j * N + i; if (P[k] !== 4 || Math.hypot(i * TER_S - TER_O, j * TER_S - TER_O) > TP_SEA_R - 2) continue; const y = WL[k];
+      for (const q of [k - 1, k + 1, k - N, k + N, k - N - 1, k - N + 1, k + N - 1, k + N + 1]) if (P[q] === 4 ? WL[q] < y - 1 : gH(q) < y - 1.2) { rim.push(k); break; } }
+    for (const k of rim) { P[k] = 0; chgSea = true; const i = k % N, j = (k / N) | 0; if (!cut && !locked(k)) { const b = terBase(Math.hypot(i * TER_S - TER_O, j * TER_S - TER_O)); if (b + TER.h[k] < WL[k] + .12) { TER.h[k] = Math.min(TER_MAX, WL[k] + .12 - b); dug = true; } } for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) terVert(i + x, j + y); } }
   for (let s0 = 0; s0 < N * N; s0++) { if (P[s0] !== 4 || seen[s0]) continue; const reg = [s0]; seen[s0] = 1;
     for (let q = 0; q < reg.length; q++) { const k = reg[q], i = k % N, j = (k / N) | 0;   // 8 neighbours: ponds touching only at a corner are one pond too
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = i + di, jj = j + dj; if ((!di && !dj) || ii < 0 || jj < 0 || ii >= N || jj >= N) continue; const kk = jj * N + ii; if (P[kk] === 4 && !seen[kk]) { seen[kk] = 1; reg.push(kk); } } }
@@ -22756,12 +22761,16 @@ function trivDig(s, lv, w) {   // s: spline samples (relative), lv: water level 
   for (let i = 0; i < s.length; i += 2) { minx = Math.min(minx, s[i]); maxx = Math.max(maxx, s[i]); minz = Math.min(minz, s[i + 1]); maxz = Math.max(maxz, s[i + 1]); }
   trivNear(HOME.x + minx, HOME.x + maxx, HOME.z + minz, HOME.z + maxz);
   const i0 = Math.max(1, Math.floor((minx - reach + TER_O) / TER_S)), i1 = Math.min(N - 2, Math.ceil((maxx + reach + TER_O) / TER_S)), j0 = Math.max(1, Math.floor((minz - reach + TER_O) / TER_S)), j1 = Math.min(N - 2, Math.ceil((maxz + reach + TER_O) / TER_S));
-  let ch = false;
+  let ch = false; const FL = trivFalls(s, lv), inF = q => FL.some(f => q >= Math.min(f[0], f[1]) && q <= Math.max(f[0], f[1])), rim = [];
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const x = i * TER_S - TER_O, z = j * TER_S - TER_O; let bd = 1e9, bi = 0;
     for (let q = 0; q < s.length; q += 2) { const d = Math.hypot(x - s[q], z - s[q + 1]); if (d < bd) { bd = d; bi = q / 2; } }
-    if (bd > reach) continue; const W = HOME.x + x, Z = HOME.z + z, lk = terLockW(W, Z); if (lk <= 0) continue;
+    if (bd > reach + .5) continue; const W = HOME.x + x, Z = HOME.z + z, lk = terLockW(W, Z); if (lk <= 0) continue;
+    /* a river along the edge of a cliff gets a bank there (its water hung in the air beyond the edge) */
+    if (bd > half + .1) { const L = lv[bi]; if (!inF(bi) && terH(W, Z) < L + .05 && TPAINT.p[j * N + i] !== 4 && !trivBed(x, z, 99)) { let low = false; for (let q = 0; q < s.length && !low; q += 2) low = lv[q / 2] < L - .5 && Math.hypot(x - s[q], z - s[q + 1]) < half + .4; if (!low) rim.push([j * N + i, L + .14, W, Z, lk]); } }
+    if (bd > reach) continue;
     const bed = lv[bi] - .5, f = bd < half * .55 ? 1 : 1 - (bd - half * .55) / (reach - half * .55), prof = f >= 1 ? 1 : f * f * (3 - 2 * f);
     const cur = terH(W, Z), want = cur + (bed - cur) * prof * lk; if (want < cur - .005) { const k = j * N + i; H[k] = clamp(H[k] - (cur - want), TER_MIN, TER_MAX); ch = true; } }
+  for (const [k, y, W, Z, lk] of rim) { const c = terH(W, Z); if (c < y && y - c < 2.4) { H[k] = clamp(H[k] + (y - c) * lk, TER_MIN, TER_MAX); ch = true; } }
   if (ch) { TER.any = true; for (let j = j0 - 1; j <= j1 + 1; j++) for (let i = i0 - 1; i <= i1 + 1; i++) if (i >= 0 && j >= 0 && i < N && j < N) terVert(i, j); terMeshDone(true); try { terProps(); } catch (e) { } }
 }
 /* owner 22 Dec (瀑布和下面湖泊的联合): one stroke from the top of a hill to the lake makes the whole thing. The river starts and ends at the
@@ -22777,8 +22786,14 @@ function trivFalls(s, lv) { const n = lv.length, out = []; if (n < 3) return out
   return out; }
 function trivFinishRiver(c) {
   let P = c.p.slice(), s = tpathSpline(P), n = s.length / 2; if (n < 4) return;
-  const gh = i => terH(HOME.x + s[i * 2], HOME.z + s[i * 2 + 1]), pd = i => mtPondAt(HOME.x + s[i * 2], HOME.z + s[i * 2 + 1]);
+  const gh = i => terH(HOME.x + s[i * 2], HOME.z + s[i * 2 + 1]), pd = i => { const w = mtPondAt(HOME.x + s[i * 2], HOME.z + s[i * 2 + 1]); return w != null ? w : trivAt(s[i * 2], s[i * 2 + 1]); };
   let lv = []; for (let i = 0; i < n; i++) { const w = pd(i); lv.push(w != null ? w : gh(i) - .18); }
+  /* water never climbs, so a line over a hill used to cut a canyon through it (owner 29 Dec: 水和悬崖会弄乱). Now the line is taken apart where it goes over a
+     top or through a dip: from a top the water runs down both sides, the hill stays */
+  if (!c.sub) { const cut = [0]; let d = 0, hi = 0, lo = 0; for (let i = 1; i < n; i++) { if (lv[i] > lv[hi]) hi = i; if (lv[i] < lv[lo]) lo = i;
+      if (d >= 0 && lv[hi] - lv[i] > 1.5) { if (d > 0 || lv[hi] - lv[0] > 1.5) cut.push(hi); d = -1; lo = i; } else if (d <= 0 && lv[i] - lv[lo] > 1.5) { if (d < 0 || lv[0] - lv[lo] > 1.5) cut.push(lo); d = 1; hi = i; } }
+    if (cut.length > 1) { cut.push(n - 1); const pc = []; for (let q = 0; q + 1 < cut.length; q++) { const p = []; for (let i = cut[q]; i < cut[q + 1]; i += 2) p.push(s[i * 2], s[i * 2 + 1]); p.push(s[cut[q + 1] * 2], s[cut[q + 1] * 2 + 1]); if (p.length >= 6) pc.push([Math.max(lv[cut[q]], lv[cut[q + 1]]), p]); }
+      pc.sort((a, b) => b[0] - a[0]); for (const [, p] of pc) trivFinishRiver({ w: c.w, p, sub: 1 }); return; } }
   const rev = lv[0] < lv[n - 1]; if (rev) lv.reverse(); for (let i = 1; i < n; i++) lv[i] = Math.min(lv[i], lv[i - 1]);
   // never under the lake it runs into
   { const e = pd(rev ? 0 : n - 1); if (e != null) for (let i = 0; i < n; i++) lv[i] = Math.max(lv[i], e); }
@@ -22789,30 +22804,59 @@ function trivFinishRiver(c) {
   for (let i = 0; i < n; i++) if (Math.hypot(s[i * 2], s[i * 2 + 1]) > TP_SEA_R && lv[i] < TP_SEA + .1) lv[i] = TP_SEA + .1;
   // plunge pools
   const pools = []; for (const [a, e] of trivFalls(s, lv)) { const dir = rev ? -1 : 1, q = clamp(e + dir * 2, 0, n - 1); let has = false; for (let k = -1; k <= 3; k++) { const i = clamp(e + dir * k, 0, n - 1); if (pd(i) != null) has = true; } if (has) continue;
-    let dx = s[q * 2] - s[a * 2], dz = s[q * 2 + 1] - s[a * 2 + 1]; const l = Math.hypot(dx, dz) || 1, r = clamp(c.w * .75 + (lv[a] - lv[e]) * .22, 2.4, 5), L = lv[e], px = s[e * 2] + dx / l * r * .6, pz = s[e * 2 + 1] + dz / l * r * .6; pools.push([px, pz, r, L]);
+    let dx = s[q * 2] - s[a * 2], dz = s[q * 2 + 1] - s[a * 2 + 1]; const l = Math.hypot(dx, dz) || 1, r = clamp(c.w * .75 + (lv[a] - lv[e]) * .22, 2.4, 5), px = s[e * 2] + dx / l * r * .6, pz = s[e * 2 + 1] + dz / l * r * .6; let L = lv[e];
+    /* the pool lies in the ground round it, not a little over it (a square sheet of water stood on the grass) */
+    { const G = []; for (let a = -1.6; a <= 1.61; a += .4) { const w = Math.atan2(dz, dx) + a; G.push(terH(HOME.x + px + Math.cos(w) * (r + 1), HOME.z + pz + Math.sin(w) * (r + 1))); } G.sort((a, b) => a - b); const y = G[2] - .12; if (y < L && y > L - 1.2) { L = y; for (let i = e; i >= 0 && i < n; i += dir) lv[i] = Math.min(lv[i], L); } } pools.push([px, pz, r, L]);
     for (let i = 0; i < n; i++) if (Math.hypot(s[i * 2] - px, s[i * 2 + 1] - pz) < r + .5 && Math.abs(lv[i] - L) < .8) lv[i] = L; }
-  trivDig(s, lv, c.w);
+  trivDig(s, lv, c.w); const old = TRIV.list.slice();
   TRIV.list.push({ w: c.w, p: P, l: lv.map(v => Math.round(v * 100) / 100) }); TRIV.dirty = true;
   for (const p of pools) mtPool(HOME.x + p[0], HOME.z + p[1], p[2], p[3]);
   try { if (pools.length || lv.some((v, i) => pd(i) != null)) tpFixLevels(); } catch (e) { console.warn('river pools', e); }
+  trivSettle(false, old);
   try { TPATH.dirty = true; TPAINT.dirty = true; } catch (e) { }
 }
+/* the level of a river at a spot inside its bed (not where it falls), else null */
+function trivAt(x, z, skip) { let bd = 1e9, y = null; for (const r of TRIV.list) { if (r === skip) continue; const s = trivS(r), l = r.l || [], R = r.w / 2 + .25; let F = null; for (let q = 0; q < s.length; q += 2) { const dx = s[q] - x, dz = s[q + 1] - z; if (dx > R || dx < -R || dz > R || dz < -R) continue; const d = Math.hypot(dx, dz) - R; if (d > 0 || d >= bd || l[q / 2] == null) continue; if (!F) F = trivFalls(s, l); const i = q / 2; if (F.some(f => i > Math.min(f[0], f[1]) && i < Math.max(f[0], f[1]))) continue; bd = d; y = l[i]; } } return y; }
+/* owner 29 Dec 14:42 (水和悬崖会弄乱): the ground under a river can change after it was drawn (a valley, a cliff, another river dug through it, 还原) and
+   its water stayed hanging in the air at the old level, sheet over sheet. After every stroke, and once on load, each river is laid on the ground anew:
+   ground gone → the water goes down with it (`cut`, after 还原: that part of the river is gone); ground raised over it → that part is dry;
+   water never climbs: where it would, the river is cut in two. */
+function trivSettle(cut, only) { const out = []; let any = false;
+  for (const r of TRIV.list) { if (only && !only.includes(r)) { out.push(r); continue; }
+    const s = trivS(r), n = s.length / 2, l = r.l || []; if (n < 3 || l.length !== n) { out.push(r); continue; }
+    const F = trivFalls(s, l), Y = l.slice(), dead = new Uint8Array(n), low = new Uint8Array(n), dir = l[0] >= l[n - 1] ? 1 : -1; let ch = false;
+    /* only a stretch of 1.5 m or more counts, and not the lip and the foot of a fall, where the ground is steep anyway */
+    const st = new Int8Array(n); for (let i = 0; i < n; i++) if (!F.some(f => i > Math.min(f[0], f[1]) - 4 && i < Math.max(f[0], f[1]) + 4)) { const g = terH(HOME.x + s[i * 2], HOME.z + s[i * 2 + 1]); st[i] = g < Y[i] - 1 ? 1 : g > Y[i] + .3 ? 2 : 0; }
+    for (let i = 0; i < n;) { let j = i; while (j < n && st[j] === st[i]) j++; if (j - i < 5) st.fill(0, i, j); i = j; }
+    for (let i = 0; i < n; i++) { if (F.some(f => i > Math.min(f[0], f[1]) && i < Math.max(f[0], f[1]))) continue; const x = s[i * 2], z = s[i * 2 + 1], g = terH(HOME.x + x, HOME.z + z), w = mtPondAt(HOME.x + x, HOME.z + z);
+      if (w != null && Math.abs(w - Y[i]) < 2.5) { if (w < Y[i] - .05) { Y[i] = w; ch = true; } continue; }
+      if (st[i] === 1) { ch = true; if (cut) dead[i] = 1; else { const o = w != null ? w : trivAt(x, z, r); Y[i] = o != null && o < Y[i] && o > g ? o : g - .1; low[i] = 1; } }
+      else if (st[i] === 2) { ch = true; dead[i] = 1; } }
+    if (!ch) { out.push(r); continue; } any = true;
+    const parts = []; let a = -1, last = 1e9; const end = i => { if (a >= 0) { const p = [Math.min(a, i), Math.max(a, i)]; { /* a stub that is nothing but a fall out of the air */ if (i !== (dir > 0 ? n - 1 : 0) || a !== (dir > 0 ? 0 : n - 1)) { const f = trivFalls(s.slice(p[0] * 2, p[1] * 2 + 2), Y.slice(p[0], p[1] + 1))[0]; if (f && (dir > 0 ? f[0] : p[1] - p[0] - f[0]) < 4 && !(k => trivAt(s[k * 2], s[k * 2 + 1], r) != null || mtPondAt(HOME.x + s[k * 2], HOME.z + s[k * 2 + 1]) != null)(dir > 0 ? p[0] : p[1])) { if (dir > 0) p[0] += f[1]; else p[1] = p[0] + f[1]; } } if (p[1] - p[0] >= 8) parts.push(p); } } a = -1; last = 1e9; };
+    for (let q = 0; q < n; q++) { const i = dir > 0 ? q : n - 1 - q; if (dead[i]) { end(i - dir); continue; } if (Y[i] > last + .35) end(i - dir); if (a < 0) a = i; Y[i] = Math.min(Y[i], last); last = Y[i]; if (q === n - 1) end(i); }
+    for (const [p, e] of parts) { const P = []; for (let i = p; i <= e; i += 2) P.push(s[i * 2], s[i * 2 + 1]); if ((e - p) % 2) P.push(s[e * 2], s[e * 2 + 1]); if (P.length < 6) continue; const s2 = tpathSpline(P), L = []; let c = p;
+      for (let i = 0; i < s2.length; i += 2) { let bd = 1e9; for (let k = c; k <= Math.min(e, c + 8); k++) { const d = Math.hypot(s2[i] - s[k * 2], s2[i + 1] - s[k * 2 + 1]); if (d < bd) { bd = d; c = k; } } L.push(Math.round(Y[c] * 100) / 100); }
+      out.push({ w: r.w, p: P.map(v => Math.round(v * 100) / 100), l: L }); if (low.subarray(p, e + 1).some(v => v)) (TRIV.dig || (TRIV.dig = [])).push(out[out.length - 1]); } }
+  if (any) { TRIV.list = out; for (const r of TRIV.dig || []) trivDig(trivS(r), r.l, r.w); TRIV.dirty = true; try { TPAINT.dirty = true; } catch (e) { } } TRIV.dig = null; return any; }
 // the ground's height before anything was dug (like the water brush): a loop drawn across an old pond took the dug pond floor
 // as its level, and the whole joined pond dropped ~0.9 m under its banks
 function trivNat(x, z) { const N = TER_N, i = Math.round((x + TER_O) / TER_S), j = Math.round((z + TER_O) / TER_S); if (i < 0 || j < 0 || i >= N || j >= N) return terH(HOME.x + x, HOME.z + z);
   return TER.h[j * N + i] < 0 ? terBase(Math.hypot(x, z)) : terH(HOME.x + x, HOME.z + z); }
 function trivFinishPond(c) {
   const P = c.p, n = P.length / 2; if (n < 5) return; const N = TER_N;
-  let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9, lvl = 1e9;
-  for (let i = 0; i < n; i++) { const x = P[i * 2], z = P[i * 2 + 1]; minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); lvl = Math.min(lvl, trivNat(x, z)); }
-  if (maxx - minx < 1.5 || maxz - minz < 1.5) return; lvl -= .15;
+  let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9, lvl = 1e9; const LV = [];
+  for (let i = 0; i < n; i++) { const x = P[i * 2], z = P[i * 2 + 1]; minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); { const y = trivNat(x, z); LV.push(y); lvl = Math.min(lvl, y); } }
+  if (maxx - minx < 1.5 || maxz - minz < 1.5) return;
+  /* a loop that hangs over the edge of a cliff: the pond belongs to the ground most of the loop lies on, not to the foot of the cliff */
+  LV.sort((a, b) => a - b); if (LV[LV.length - 1] - lvl > 1.5) { const m = LV[LV.length >> 1]; lvl = LV.find(v => v > m - .8); } lvl -= .15;
   const inside = (x, z) => { let c = false; for (let i = 0, j = n - 1; i < n; j = i++) { const xi = P[i * 2], zi = P[i * 2 + 1], xj = P[j * 2], zj = P[j * 2 + 1]; if (((zi > z) !== (zj > z)) && (x < (xj - xi) * (z - zi) / (zj - zi) + xi)) c = !c; } return c; };
   const edge = (x, z) => { let m = 1e9; for (let i = 0, j = n - 1; i < n; j = i++) { const ax = P[j * 2], az = P[j * 2 + 1], bx = P[i * 2], bz = P[i * 2 + 1], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L)); m = Math.min(m, Math.hypot(x - ax - dx * t, z - az - dz * t)); } return m; };
   trivNear(HOME.x + minx, HOME.x + maxx, HOME.z + minz, HOME.z + maxz);
   const i0 = Math.max(1, Math.floor((minx - 2 + TER_O) / TER_S)), i1 = Math.min(N - 2, Math.ceil((maxx + 2 + TER_O) / TER_S)), j0 = Math.max(1, Math.floor((minz - 2 + TER_O) / TER_S)), j1 = Math.min(N - 2, Math.ceil((maxz + 2 + TER_O) / TER_S));
   let ch = false;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const x = i * TER_S - TER_O, z = j * TER_S - TER_O, W = HOME.x + x, Z = HOME.z + z, lk = terLockW(W, Z); if (lk <= 0) continue;
-    const inn = inside(x, z), e = edge(x, z), k = j * N + i; let fall;
+    const inn = inside(x, z), e = edge(x, z), k = j * N + i; let fall; if (terH(W, Z) < lvl - 1.2) continue;
     if (inn) fall = Math.min(1, .35 + e / 2.2); else if (e < 1.3) fall = .3 * (1 - e / 1.3); else continue;
     const want = lvl + .15 - .75 * fall, cur = terH(W, Z); if (want < cur - .005) { H_set(k, TER.h[k] - (cur - want) * lk); ch = true; }
     if (inn && e > .35 && lk >= .99) { TPAINT.p[k] = 4; TPAINT.wl[k] = lvl; ch = true; } }
@@ -22838,10 +22882,12 @@ function trivMesh(r) {
   // where the river lies in a lake it takes the lake's level of now (a lake can sink later when another pond joins it)
   { const o = Y.slice(), st = new Int8Array(n); for (let i = 0; i < n; i++) { const w = mtPondAt(HOME.x + s[i * 2], HOME.z + s[i * 2 + 1]); if (w != null && Math.abs(w - Y[i]) < 2) { Y[i] = w; st[i] = 7; } }
     for (const d of [1, -1]) for (let q = 1; q < n; q++) { const i = d > 0 ? q : n - 1 - q, j = i - d; if (!st[i] && st[j] > 1 && Math.abs(o[i] - o[j]) < .12) { Y[i] = Y[j]; st[i] = st[j] - 1; } } }
+  const cap = [new Float32Array(n).fill(99), new Float32Array(n).fill(99)];   /* beyond it the ground falls away: no water hanging over the edge of a cliff */
   for (let i = 0; i < n; i++) { const x = HOME.x + s[i * 2], z = HOME.z + s[i * 2 + 1], dx = D[i * 2], dz = D[i * 2 + 1], y = Y[i];
-    const side = sd => { for (let d = wMin * .6; d <= w + .001; d += .25) if (terH(x - dz * d * sd, z + dx * d * sd) >= y) return Math.min(w, Math.max(wMin, d + .35)); return wMin; };
+    const side = sd => { for (let d = .3; d <= w + .001; d += .25) { const g = terH(x - dz * d * sd, z + dx * d * sd); if (g >= y && d >= wMin * .6) return Math.min(w, Math.max(wMin, d + .35)); if (g < y - .75) return cap[sd > 0 ? 1 : 0][i] = Math.max(.15, d - .4); } return wMin; };
     WL.push(side(-1)); WR.push(side(1)); }
   for (let it = 0; it < 3; it++) for (const A of [WL, WR]) { const B = A.slice(); for (let i = 1; i < n - 1; i++) A[i] = (B[i - 1] + B[i] * 2 + B[i + 1]) / 4; }
+  for (let i = 0; i < n; i++) { WL[i] = Math.min(WL[i], cap[0][i]); WR[i] = Math.min(WR[i], cap[1][i]); }
   for (let i = 1; i < n - 1; i++) { const ax = D[i * 2 - 2], az = D[i * 2 - 1], bx = D[i * 2 + 2], bz = D[i * 2 + 3], cr = ax * bz - az * bx, ang = Math.acos(Math.max(-1, Math.min(1, ax * bx + az * bz))), ds = Math.hypot(s[i * 2 + 2] - s[i * 2 - 2], s[i * 2 + 3] - s[i * 2 - 1]) / 2;
     if (ang > .01) { const R = ds / ang * .95; if (cr > 0) WR[i] = Math.min(WR[i], Math.max(.3, R)); else WL[i] = Math.min(WL[i], Math.max(.3, R)); } }
   for (let i = 0; i < n; i++) { const x = s[i * 2], z = s[i * 2 + 1], dx = D[i * 2], dz = D[i * 2 + 1], y = Y[i];
@@ -22850,13 +22896,19 @@ function trivMesh(r) {
   // no ribbon where the water falls, and none lying in a lake at the same level (two sheets in one plane flicker)
   const FL = trivFalls(s, Y), skip = new Uint8Array(n), wet = i => { const w = mtPondAt(HOME.x + s[i * 2], HOME.z + s[i * 2 + 1], 1); return w != null && Math.abs(w - Y[i]) < .15; };
   for (const [a, e] of FL) for (let i = Math.min(a, e); i < Math.max(a, e); i++) skip[i] = 1; for (let i = 0; i < n - 1; i++) if (wet(i) && wet(i + 1)) skip[i] = 1;
-  for (let i = 0; i < n - 1; i++) if (!skip[i]) for (let q = 0; q < 8; q++) { const a = i * 9 + q, b = a + 1, cc = a + 9, d = cc + 1; idx.push(a, b, cc, b, d, cc); }
+  /* where two rivers share a bed only the first one is drawn: a piece whose corners all lie in the other's water is left out */
+  const near = []; for (const o of TRIV.list) { if (o === r) break; if (o._y) near.push(o); } r._y = { Y, WL, WR };
+  const cov = (k) => { const px = pos[k * 3] - HOME.x, pz = pos[k * 3 + 2] - HOME.z, py = pos[k * 3 + 1]; const pw = mtPondAt(px + HOME.x, pz + HOME.z, 1); if (pw != null && Math.abs(pw - py) < .3) return true;
+    for (const o of near) { const os = trivS(o), oy = o._y, R = o.w / 2 + 1; for (let q = 0; q < os.length; q += 2) { const dx = os[q] - px, dz = os[q + 1] - pz; if (dx > R || dx < -R || dz > R || dz < -R) continue; const i = q / 2; if (oy.Y[i] == null || Math.abs(oy.Y[i] - py) > .6) continue; if (Math.hypot(dx, dz) < Math.min(oy.WL[i], oy.WR[i]) - .15) return true; } } return false; };
+  const cv = near.length || TPAINT.p.indexOf(4) >= 0 ? Array.from({ length: n * 9 }, (_, k) => cov(k)) : null;
+  for (let i = 0; i < n - 1; i++) if (!skip[i]) for (let q = 0; q < 8; q++) { const a = i * 9 + q, b = a + 1, cc = a + 9, d = cc + 1; if (cv && cv[a] && cv[b] && cv[cc] && cv[d]) continue; idx.push(a, b, cc, b, d, cc); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aP', new THREE.Float32BufferAttribute(aP, 2)); g.setAttribute('aG', new THREE.Float32BufferAttribute(aG, 2)); g.setAttribute('aS', new THREE.Float32BufferAttribute(aS, 4)); g.setAttribute('aK', new THREE.Float32BufferAttribute(aK, 4)); g.setIndex(idx);
   const m = new THREE.Mesh(g, wnMat('flow')); m.renderOrder = WRF_O; m.userData.noCast = 1; for (const [a, e] of FL) try { mtFall(m, s, Y, WL, WR, a, e); } catch (er) { console.warn('river fall', er); } return m;
 }
 function trivRebuild() {
   if (!TRIV.g) { TRIV.g = new THREE.Group(); scene.add(TRIV.g); }
   for (const c of TRIV.g.children.slice()) { TRIV.g.remove(c); c.traverse(o => { if (o.geometry && !o.geometry.userData.keep && !o.isSprite) o.geometry.dispose(); }); }
+  for (const r of TRIV.list) Object.defineProperty(r, '_y', { value: null, writable: true, configurable: true, enumerable: false });
   for (const r of TRIV.list) { const m = trivMesh(r); if (m) TRIV.g.add(m); }
   // the line being drawn shows as a light trail
   if (TRIV.cur && TRIV.cur.p.length >= 4) { const pts = []; for (let i = 0; i < TRIV.cur.p.length; i += 2) { const x = HOME.x + TRIV.cur.p[i], z = HOME.z + TRIV.cur.p[i + 1]; pts.push(new THREE.Vector3(x, terH(x, z) + .25, z)); }
@@ -22884,6 +22936,7 @@ terBrush = (o => function (dt) {
 
 petsTick = (o => function (dt) { const r = o(dt); try {
   if (TRIV.cur && !TER.down) { const c = TRIV.cur; TRIV.cur = null; TRIV.dirty = true; if (c.p.length >= 6) { if (c.k === 'pond') trivFinishPond(c); else trivFinishRiver(c); } }
+  if (TER.down) { TRIV.was = 3; TRIV.tl = TER.tool; } else if (TRIV.was && !--TRIV.was) { if (TRIV.list.length) trivSettle(TRIV.tl === 'reset' || TRIV.tl === 'r_all'); }
   TRIV.t -= dt; if (TRIV.dirty && TRIV.t <= 0) { TRIV.t = TRIV.cur ? .1 : .25; TRIV.dirty = false; trivRebuild(); }
   if (TRIV.g) TRIV.g.visible = S.isl && !S.dun;
 } catch (e) { console.warn('triv', e); } return r; })(petsTick);
@@ -22895,6 +22948,8 @@ islPondNear = (o => function (px, pz) { const r = o(px, pz); if (r) return r;
 
 serialize = (o => function () { const d = o(); try { if (TRIV.list.length) { d.ter = d.ter || { v: 2, h: [], gy: {} }; d.ter.rivers = TRIV.list.map(r => ({ w: r.w, p: r.p.map(v => Math.round(v * 100) / 100), l: (r.l || []).map(v => Math.round(v * 100) / 100) })); } } catch (e) { } return d; })(serialize);
 applySave = (o => function (d) { const r = o(d); try { const L = d && d.ter && d.ter.rivers; TRIV.list = Array.isArray(L) ? L.filter(q => q && Array.isArray(q.p) && q.p.length >= 4).map(q => ({ w: clamp(+q.w || 2.6, .6, 6), p: q.p.map(Number), l: Array.isArray(q.l) ? q.l.map(Number) : [] })) : []; TRIV.cur = null; TRIV.dirty = true; TRIV.t = 0; } catch (e) { } return r; })(applySave);
+// saves made before 29 Dec: water left hanging by later digging comes down to the ground
+applySave = (o => function (d) { const r = o(d); try { if (TRIV.list.length) trivSettle(false); } catch (e) { console.warn('river settle', e); } return r; })(applySave);
 /* ============ swimming in your own ponds and rivers (owner: "in water the character should swim, not stand on it") ============
    On the island, where painted water (水池 / 圈池塘) or a drawn river is deeper than about half a metre, you swim: body
    flat at the surface, arm strokes and kicks, slower, no shooting; walk out where it gets shallow. */
@@ -54870,16 +54925,16 @@ function surfSand(col) { const m = new THREE.MeshLambertMaterial({ color: col })
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vSh; varying vec2 vWq;\n' + WN_GROUND).replace('#include <color_fragment>', '#include <color_fragment>\nfloat wCaus = 0.; wnGround(diffuseColor.rgb, wCaus, vWq, vSh, 0.);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * wSunC * wCaus;'); };
   m.customProgramCacheKey = () => 'wnsand'; return m; }
 /* what the terrain's shader needs per vertex: (–, wave phase, wave size, water level or −99) */
-function surfGround0() { const g = TER.mesh && TER.mesh.geometry; if (!g || !TER.RN) return; const RN = TER.RN, N = TER_N, P = g.attributes.position.array, M = TER_M; let at = g.attributes.aSh; if (!at) { at = new THREE.BufferAttribute(new Float32Array(RN * RN * 4), 4); g.setAttribute('aSh', at); } const A = at.array;
+function surfGround0() { const g = TER.mesh && TER.mesh.geometry; if (!g || !TER.RN) return; const RN = TER.RN, N = TER_N, P = g.attributes.position.array, NR = g.attributes.normal.array, M = TER_M; let at = g.attributes.aSh; if (!at) { at = new THREE.BufferAttribute(new Float32Array(RN * RN * 4), 4); g.setAttribute('aSh', at); } const A = at.array;
   /* water level per ground point: your ponds and rivers, spread two points into the bank */
   let L = new Float32Array(N * N).fill(-99); for (let k = 0; k < N * N; k++) if (TPAINT.p[k] === 4) L[k] = TPAINT.wl[k];
   /* ground far below a water level is not under that water: it is the cliff beside a waterfall (it was tinted deep blue down to the foot) */
   const dry = (k, y) => y - TER.dp[k] > 1;
   for (const r of TRIV.list) { const s = r._s || (r._s = tpathSpline(r.p)), l = r.l || [], fall = trivFalls(s, l); for (let q = 0; q < s.length; q += 2) { if (fall.some(f => q / 2 > Math.min(f[0], f[1]) && q / 2 < Math.max(f[0], f[1]))) continue; const y = l[Math.min(l.length - 1, q / 2)]; if (y == null) continue; const w = r.w / 2 + 1.6, i0 = Math.ceil((s[q] - w + TER_O) / TER_S), i1 = Math.floor((s[q] + w + TER_O) / TER_S), j0 = Math.ceil((s[q + 1] - w + TER_O) / TER_S), j1 = Math.floor((s[q + 1] + w + TER_O) / TER_S);
-      for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) if (dry(j * N + i, y)) continue; else if (L[j * N + i] < -50 || (TPAINT.p[j * N + i] !== 4 && Math.abs(L[j * N + i] - y) > .02 && Math.hypot(i * TER_S - TER_O - s[q], j * TER_S - TER_O - s[q + 1]) < 1.2)) L[j * N + i] = y; } }
-  if (TPAINT.p.indexOf(4) >= 0 || TRIV.list.length) for (let it = 0; it < 2; it++) { const B = L.slice(); for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) { const k = j * N + i; if (B[k] > -50) continue; let m = -99; for (const q of [k - 1, k + 1, k - N, k + N, k - N - 1, k - N + 1, k + N - 1, k + N + 1]) if (B[q] > -50 && (m < -50 || B[q] < m) && !dry(k, B[q])) m = B[q]; L[k] = m; } }
+      for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) if (dry(j * N + i, y)) continue; else if (L[j * N + i] < -50 || (TPAINT.p[j * N + i] !== 4 && Math.abs(L[j * N + i] - y) > .02 && Math.hypot(i * TER_S - TER_O - s[q], j * TER_S - TER_O - s[q + 1]) < 1.2)) L[j * N + i] = y - (TPAINT.p[j * N + i] === 4 ? 0 : Math.max(0, Math.hypot(i * TER_S - TER_O - s[q], j * TER_S - TER_O - s[q + 1]) - r.w / 2 - .2) * .22); } }
+  if (TPAINT.p.indexOf(4) >= 0 || TRIV.list.length) for (let it = 0; it < 2; it++) { const B = L.slice(); for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) { const k = j * N + i; if (B[k] > -50 || L[k] > -50) continue; let m = -99; for (const q of [k - 1, k + 1, k - N, k + N, k - N - 1, k - N + 1, k + N - 1, k + N + 1]) if (B[q] > -50 && (m < -50 || B[q] < m) && !dry(k, B[q]) && TER.dp[k] > B[q] - .06) m = B[q]; L[k] = m > -50 ? m - (it ? .3 : .08) : m;   /* fades out into the lawn: at one level the sand of the bank ended in a square */ } }
   for (let J = 0; J < RN; J++) for (let I = 0; I < RN; I++) { const k = J * RN + I, x = P[k * 3], z = P[k * 3 + 2], r2 = x * x + z * z; let ph = 0, am = 0, lv = -99;
-    const a = (J >> 1) * N + (I >> 1), b = ((J + 1) >> 1) * N + ((I + 1) >> 1); lv = L[a] > -50 ? L[a] : L[b];
+    const a = (J >> 1) * N + (I >> 1), b = ((J + 1) >> 1) * N + ((I + 1) >> 1); lv = L[a] > -50 ? L[a] : L[b]; if (lv > -50) { const dp = lv - P[k * 3 + 1]; if ((dp > .9 && TPAINT.p[a] !== 4 && TPAINT.p[b] !== 4) || (dp > .65 && NR[k * 3 + 1] < .7)) lv = -99; }   /* the face of a cliff beside water is not under it */
     if (r2 > (ISL_R - 4) * (ISL_R - 4)) { const r = Math.sqrt(r2), th = Math.atan2(z, x), q = surfAt(th); if (lv < -50 || r > ISL_R - .5) { ph = surfPh(th); am = q[1]; lv = SURF_Y; } }
     A[k * 4 + 1] = ph; A[k * 4 + 2] = am; A[k * 4 + 3] = lv; }
   at.needsUpdate = true; }
@@ -58942,7 +58997,7 @@ function mtPondAt(x, z, all) { const N = TER_N, i = Math.round((x - HOME.x + TER
 function mtPool(x, z, r, L) {
   const N = TER_N; TER.near = builds.filter(b => b.hp > 0 && !terLoose(b) && !(b.lv | 0) && Math.abs(b.x - x) < r + 6 && Math.abs(b.z - z) < r + 6);
   const i0 = Math.max(1, Math.floor((x - HOME.x + TER_O - r - 1) / TER_S)), i1 = Math.min(N - 2, Math.ceil((x - HOME.x + TER_O + r + 1) / TER_S)), j0 = Math.max(1, Math.floor((z - HOME.z + TER_O - r - 1) / TER_S)), j1 = Math.min(N - 2, Math.ceil((z - HOME.z + TER_O + r + 1) / TER_S)); let n = 0;
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const X = HOME.x + i * TER_S - TER_O, Z = HOME.z + j * TER_S - TER_O, d = Math.hypot(X - x, Z - z), k = j * N + i; if (d > r || TPAINT.p[k] === 4 || terLockW(X, Z) < .99) continue;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const X = HOME.x + i * TER_S - TER_O, Z = HOME.z + j * TER_S - TER_O, d = Math.hypot(X - x, Z - z), k = j * N + i; if (d > r || TPAINT.p[k] === 4 || terLockW(X, Z) < .99 || Math.abs(terH(X, Z) - L) > 1.6) continue;   /* the rock face behind the fall stays */
     const want = L - .15 - .75 * Math.min(1, (r - d) / (r * .6)) - terBase(Math.hypot(X - HOME.x, Z - HOME.z)); if (TER.h[k] > want) TER.h[k] = Math.max(TER_MIN, want); TPAINT.p[k] = 4; TPAINT.wl[k] = L; n++; }
   TER.near = []; if (!n) return 0; TER.any = true; for (let j = j0 - 1; j <= j1 + 1; j++) for (let i = i0 - 1; i <= i1 + 1; i++) if (i >= 0 && j >= 0 && i < N && j < N) terVert(i, j);
   terMeshDone(true); try { terProps(); } catch (e) { } TPAINT.dirty = true; TER.dirty = 1; return n; }
@@ -68613,7 +68668,7 @@ function ldfForm(t, s) {
   if (t === 'mesa') { const H = (o0 + 1) * UPY, e = .75, y = s.y0 + H; if (o1) { const hx = Math.max(3, Math.abs(bx - ax)), hz = Math.max(3, Math.abs(bz - az)); return { x0: ax - hx - 3, x1: ax + hx + 3, z0: az - hz - 3, z1: az + hz + 3, h: H, w: hx * 2, d: hz * 2, f: (x, z, g) => { const d = Math.max(Math.abs(x - ax) - hx, Math.abs(z - az) - hz); return Math.max(g, g + (y - g) * (1 - ldS(-e, e, d))); } }; }
     const R = clamp(D, 3.5, 42); return round(R + 2, (x, z, g) => { const d = Math.hypot(x - ax, z - az) - R * wob(Math.atan2(z - az, x - ax), .13); return Math.max(g, g + (y - g) * (1 - ldS(-e, e, d))); }, H); }
   if (t === 'terr') { const n = o0 + 3, R = clamp(D, n * 2.6, 45), w = R / n, st = UPY / 2; return round(R, (x, z, g) => { const q = (1 - Math.hypot(x - ax, z - az) / (R * wob(Math.atan2(z - az, x - ax), .1))) * n; if (q <= 0) return g; const l = Math.min(n - 1, Math.floor(q)); return Math.max(g, s.y0 + st * (l + ldS(0, 1.5 / w, q - l))); }, n * st); }
-  if (t === 'dale') { const R = clamp(D, 4, 42), H = Math.min(R * .55, [1.2, 2.6, 5][o0]); return round(R, (x, z, g) => { const d = Math.hypot(x - ax, z - az) / (R * wob(Math.atan2(z - az, x - ax), .14)); return d >= 1 ? g : g - H * (1 - ldS(.35, 1, d)); }, -H); }
+  if (t === 'dale') { const R = clamp(D, 4, 42), H = Math.min(R * .55, [1.2, 2.6, 5][o0], Math.max(.3, s.y0 - TER_MIN)); return round(R, (x, z, g) => { const d = Math.hypot(x - ax, z - az) / (R * wob(Math.atan2(z - az, x - ax), .14)); return d >= 1 ? g : g - H * (1 - ldS(.35, 1, d)); }, -H); }
   const L = Math.max(D, .01), ux = (bx - ax) / L, uz = (bz - az) / L, bb = p => ({ x0: Math.min(ax, bx) - p, x1: Math.max(ax, bx) + p, z0: Math.min(az, bz) - p, z1: Math.max(az, bz) + p });
   if (t === 'ridge') { const H = [UPY / 2, UPY, UPY * 2.2][o0], w = [2.6, 4.2, 7][o1] + H * .55; return Object.assign(bb(w), { h: H, w: L, f: (x, z, g) => { const v = (x - ax) * ux + (z - az) * uz, c = clamp(v, 0, L), l = (x - ax) * -uz + (z - az) * ux + Math.sin(v * .33 + sd) * Math.min(1.6, L * .06), d = Math.hypot(l, v - c) / w; return d >= 1 ? g : g + H * (1 - d * d) ** 1.6 * (1 + .1 * Math.sin(v * .8 + sd * 3)); } }); }
   const hw = [1.3, 2.2, 3.6][o0], e = 2.6, ya = s.g(ax, az), yb = s.g(bx, bz); return Object.assign(bb(hw + e), { h: yb - ya, w: L, f: (x, z, g) => { const v = (x - ax) * ux + (z - az) * uz, l = Math.abs((x - ax) * -uz + (z - az) * ux); if (v < -1 || v > L + 1) return g; const k = (1 - ldS(hw, hw + e, l)) * ldS(-1, 0, v) * (1 - ldS(L, L + 1, v)); return g + (ya + (yb - ya) * ldS(-.08, 1.08, clamp(v / L, 0, 1)) - g) * k; } }); }
@@ -68671,6 +68726,11 @@ TER_IC.r_all = '<path d="M5 12a7 7 0 1 0 2-5M5 4v4h4" /><path d="M9.5 9.500l5 5M
 TER_IC.r_work = '<path d="M4 15l8-9 7 6-7 8H8z" /><path d="M8 11l7 6M12 20h8" />';
 terBrush = (o => function (dt) { const t = TER.tool; if (!TER.on || (t !== 'r_all' && t !== 'r_work')) return o.apply(this, arguments);
   ldwTake(); if (t === 'r_work') return; try { TER.tool = 'reset'; o.apply(this, arguments); TER.tool = 'p_erase'; o.apply(this, arguments); } finally { TER.tool = t; } })(terBrush);
+/* a quick finger jumps metres between two pictures: the rub goes along the whole way (stripes of the valley stayed) */
+terBrush = (o => function (dt) { const t = TER.tool, a = buildAnchor; if (!TER.on || !a || (t !== 'r_all' && t !== 'reset' && t !== 'p_erase')) { LDF.rb = null; return o.apply(this, arguments); }
+  const b = LDF.rb, R = (TER_SIZES[TER.size] || 4.2) * .5, n = b ? clamp(Math.ceil(Math.hypot(a.x - b.x, a.z - b.z) / R), 1, 8) : 1; LDF.rb = { x: a.x, z: a.z };
+  try { for (let i = 1; i <= n; i++) { buildAnchor = b ? { x: b.x + (a.x - b.x) * i / n, z: b.z + (a.z - b.z) * i / n } : a; o.call(this, Math.max(dt, .03)); } } finally { buildAnchor = a; } })(terBrush);
+terTick = (o => function () { if (!TER.down) LDF.rb = null; return o.apply(this, arguments); })(terTick);
 const LDGS = { g: 0, v: {}, l: {} };
 try { const v = JSON.parse(localStorage.getItem('ember_ldg') || '{}'); LDGS.g = clamp(v.g | 0, 0, 2); if (v.v && typeof v.v === 'object') LDGS.v = v.v; if (v.l && typeof v.l === 'object') LDGS.l = v.l; } catch (e) { }
 const ldgLd = k => !!LD_T[k], ldgNow = () => TER.tool === 'ld' ? ldTool() : TER.tool;
@@ -70354,4 +70414,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798516071').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798531113').catch(()=>{});</script></body></html>
