@@ -1117,7 +1117,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798649678";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798654936";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -11675,9 +11675,10 @@ function combatPower() {
 /* ============ 海岛防守: every night at 20:00 the dead swim over to your island — it always happens ============
    At 20:00 (your phone's time) a raid hits the island. If you're on the island, three waves come ashore and you
    fight them (their level follows your 战力, middle of the band your power can handle). If you're out on the
-   ground you get 60 seconds to sail home. Not online, not home in time, or you fall: the island is raided —
-   some of your buildings are broken (repair costs only a little wood) and part of the stored supplies is lost.
-   Hold out for the reward. */
+   ground you get 60 seconds to sail home. Not online, not home in time, or you fall: whoever is on the island fights
+   for you (owner 31 Dec: 为什么宠物炮台不会帮助我们守家): `idefGuard` adds up turrets, grown pets and companions and
+   sets them against the raid. All of it held = nothing is lost and half the reward; held for a part = only the rest of the
+   damage (buildings broken, 20% of the storage) gets through. When you come back a report says who did what. */
 const IDEF_H = 20, IDEF_WARN = 60, IDEF_LOSS = .2;
 const ID = { on: false, wave: 0, left: 0, queue: 0, t: 0, spT: 0, tier: 1, lv: 1, zs: [], pend: 0, key: '' };
 // the raid this moment belongs to: today's 20:00 once it has passed, otherwise yesterday's
@@ -11688,19 +11689,37 @@ function idefTier() { const cp = combatPower(); let t = 1; for (let k = 2; k <= 
 
 /* ---- the clock: checked every few seconds and right after loading */
 function idefCheck() {
-  if (!S.started || ID.on || ID.pend) return;
+  if (!S.started || ID.on || ID.pend || (typeof HCIN !== 'undefined' && HCIN)) return;   /* inside 灰潮孤岛 S holds the run, not you: the report comes when you are out */
   const key = raidKey();
   if (!S.idef) { S.idef = { d: key, r: 0 }; return; }          // a new character / an older save: start counting from here
   if (S.idef.d === key) return;
   const age = Date.now() - raidAt().getTime(); ID.key = key;
-  if (age > 3 * 60000 || S.dead) { idefRaid(T2('你不在的时候，海岛被丧尸袭击了', 'While you were away, zombies raided the island')); return; }
+  if (age > 3 * 60000 || S.dead) { const away = age > 3 * 60000; idefRaid(away ? T2('你不在的时候，丧尸袭击了海岛', 'While you were away, zombies raided the island') : T2('你倒下了', 'You fell'), 1, away); return; }
   if (S.isl) idefStart(); else { ID.pend = S.t + IDEF_WARN; banner(T2('海岛遭到袭击！', 'The island is under attack!'), T2(IDEF_WARN + ' 秒内回岛防守，不然建筑会被破坏、物资会被抢', 'Get home within ' + IDEF_WARN + ' s or buildings break and supplies are lost'), 4); try { sfx.growl(); } catch (e) { } }
   idefHud();
 }
 setTimeout(() => { setInterval(() => { try { idefCheck(); } catch (e) { } }, 4000); }, 3000);
 
+function idefSize() { ID.tier = Math.min(idefTier(), Math.floor((Math.max(1, S.level) - 1) / 10) + 1); ID.lv = Math.max(1, Math.min(10 * (ID.tier - 1) + 4, (S.level | 0) + 1)); }
+
+/* ---- the raid without you: damage per second of everything that defends, against the life of the three waves in ID_TIME seconds.
+   Turrets do not reach everybody all the time (x .5), pets and companions have to walk (x .8). away = the game was closed: the followers
+   are home too; otherwise they are with you. 幼年 pets stay in the kennel. part = share of the raid still standing. ---- */
+const ID_TIME = 120;
+function idefGuard(part, away) {
+  if (!ID.on) idefSize(); const L = ID.lv, D = dif().hp * .85, n = 27 + 3 * Math.floor(ID.tier / 3);
+  const need = (n * (.55 * ZT.walker.hp + .3 * ZT.runner.hp + .15 * ZT.brute.hp) * lvHp(L + 1) + 3 * ZT.brute.hp * lvHp(L + 3)) * D * (part == null ? 1 : part) / ID_TIME;
+  const G = { tur: [0, 0], pet: [0, 0], comp: [0, 0] }, add = (k, v) => { if (v > 0) { G[k][0]++; G[k][1] += v; } }, up = (1 + (S.level - 1) * .08) * (1 + ts('tur'));
+  for (const b of builds) { if (b.broken || b.hp <= 0) continue; const i = tgOf(b.type);
+    if (i >= 0) add('tur', .5 * tgDmg(b.type) * up * Math.min(3, TG[i].n2) / (tgCd(b.type) * (ts('sentry') ? .5 : 1)));
+    else if (b.type === 'hmg') add('tur', .5 * 9 / .13 * up); else if (b.type === 'tesla') add('tur', .5 * 34 * 3 / 1.3 * up); else if (b.type === 'spike') add('tur', 7 * up); }
+  for (const p of S.pets || []) if (ptStg(p) >= 1 && (away || p.mode === 'home')) add('pet', .8 * petDps(p));
+  for (const c of S.comps || []) if (away || c.mode === 'home') add('comp', .8 * compDps(c));
+  const all = G.tur[1] + G.pet[1] + G.comp[1]; return Object.assign(G, { all, need, k: need > 0 ? Math.min(1, all / need) : 1 });
+}
+
 function idefStart() {
-  ID.pend = 0; ID.tier = Math.min(idefTier(), Math.floor((Math.max(1, S.level) - 1) / 10) + 1); ID.lv = Math.max(1, Math.min(10 * (ID.tier - 1) + 4, (S.level | 0) + 1)); ID.on = true; ID.wave = 0; ID.zs = []; ID.t = 0; S.idef = { d: ID.key || raidKey(), r: 0 };
+  ID.pend = 0; idefSize(); ID.on = true; ID.wave = 0; ID.zs = []; ID.t = 0; S.idef = { d: ID.key || raidKey(), r: 0 };
   try { document.querySelectorAll('.overlay.show').forEach(o => o.classList.remove('show')); S.paused = false; } catch (e) { }
   banner(T2('海岛防守', 'Island Defense'), T2('丧尸要上岸了！守住 3 波 · 敌人 Lv.' + ID.lv, 'Zombies are coming ashore! Hold 3 waves · enemy Lv.' + ID.lv), 3); try { sfx.growl(); } catch (e) { }
   idefNext(); saveGame(); idefHud();
@@ -11716,7 +11735,7 @@ function idefSpawn() {
   ID.zs.push(zb); ID.queue--;
 }
 function idefTick(dt) {
-  if (ID.pend) { if (S.isl && !S.dead) idefStart(); else if (S.t > ID.pend || S.dead) { ID.pend = 0; idefRaid(T2('你没赶回海岛', 'You didn\'t make it home')); } idefHud(); return; }
+  if (ID.pend) { if (S.isl && !S.dead) idefStart(); else if (S.t > ID.pend || S.dead) { ID.pend = 0; idefRaid(S.dead ? T2('你倒下了', 'You fell') : T2('你没赶回海岛', 'You didn\'t make it home')); } idefHud(); return; }
   if (!ID.on) return;
   if (S.dead || !S.isl) { idefEnd(false, S.dead ? T2('你倒下了', 'You fell') : T2('你离开了海岛', 'You left the island')); return; }
   ID.t += dt; if (ID.queue > 0) { ID.spT -= dt; if (ID.spT <= 0) { ID.spT = .7; idefSpawn(); } }
@@ -11726,25 +11745,49 @@ function idefTick(dt) {
   idefHud();
 }
 function idefEnd(win, why) {
+  const nx = 3 * Math.floor(ID.tier / 3) / 3, rest = win ? 0 : Math.min(1, (ID.zs.filter(z => !z.dead).length + ID.queue + [21 + 2 * nx, 12 + nx, 0][ID.wave - 1]) / (27 + 3 * nx));
   ID.on = false; for (const z of ID.zs) if (!z.dead) { scene.remove(z.g); z.removed = true; z.dead = true; } ID.zs = []; idefHud();
-  if (!win) { idefRaid(why); return; }
+  if (!win) { idefRaid(why, rest); return; }
   S.idef = { d: ID.key || raidKey(), r: 1 }; stInc('idef');
   const t = ID.tier, c = 120 * t + 100; S.coin += c; matAdd('stone', 15 + 3 * t); matAdd('wood', 15 + 3 * t); matAdd('metal', 6 + t); matAdd('steel', 1 + Math.floor(t / 3)); matAdd('estone', 2);
   try { addGem(20, '海岛防守'); } catch (e) { } try { seaXp(60); } catch (e) { }
   let extra = ''; if (Math.random() < .35) { try { dropGear(makeGear(t, Math.max(1, S.level), 3, .5, 3), player.pos.x, player.pos.z); extra = T2(' · 史诗以上装备 ×1', ' · Epic+ gear'); } catch (e) { } }
   banner(T2('守住了！', 'Held!'), T2('余烬币 +' + c + ' · 晶石 +20 · 石头、木头、铁片、精钢锭、强化石', 'Coins +' + c + ' · gems +20 · stone, wood, iron, steel, Enhance Stones') + extra, 4); try { sfx.build(); } catch (e) { } refreshHud(); saveGame();
 }
-// the raid got through: some buildings break, part of the storage is carried off
-function idefRaid(why) {
-  S.idef = { d: ID.key || raidKey(), r: 2 }; ID.pend = 0;
-  const cand = builds.filter(b => !b.home && !b.broken && b.hp > 0); let nb = 0;
-  for (const b of cand) if (Math.random() < .45) { buildBreak(b); nb++; }
-  const lost = []; const M = (S.stash && S.stash.m) || {};
-  for (const k in M) { const n = Math.floor(M[k] * IDEF_LOSS); if (n > 0) { M[k] -= n; if (!M[k]) delete M[k]; lost.push((ITEMS[k] ? ITEMS[k].n : k) + ' ×' + n); } }
-  banner(T2('海岛被破坏了', 'The island was raided'), (why ? why + T2('。', '. ') : '') + T2(nb + ' 处建筑坏了（用一点木头就能修）' + (lost.length ? '，储物柜被抢走两成物资' : ''), nb + ' buildings broke (a little wood repairs them)' + (lost.length ? ', 20% of stored supplies lost' : '')), 5);
-  if (lost.length) feed(T2('被抢走：', 'Lost: ') + lost.slice(0, 6).join('、') + (lost.length > 6 ? '…' : ''), '#ff9b8a');
-  idefHud(); saveGame();
+// you are not there (any more): the island defends itself, what it cannot hold breaks buildings and carries supplies off
+function idefRaid(why, part, away) {
+  const G = idefGuard(part, away), miss = G.k >= 1 ? 0 : 1 - G.k, who = idefWho(G); S.idef = { d: ID.key || raidKey(), r: miss ? 2 : 1 }; ID.pend = 0;
+  const cand = builds.filter(b => !b.home && !b.broken && b.hp > 0); let nb = 0; const lost = [];
+  if (miss) {
+    for (const b of cand) if (Math.random() < .45 * miss) { buildBreak(b); nb++; }
+    const M = (S.stash && S.stash.m) || {};
+    for (const k in M) { const n = Math.floor(M[k] * IDEF_LOSS * miss); if (n > 0) { M[k] -= n; if (!M[k]) delete M[k]; lost.push((ITEMS[k] ? ITEMS[k].n : k) + ' ×' + n); } }
+  }
+  let rw = '';
+  if (!miss) { const t = ID.tier, c = Math.round((120 * t + 100) / 2), R = [['stone', 8 + t], ['wood', 8 + t], ['metal', 3 + Math.floor(t / 2)], ['estone', 1]]; S.coin += c; R.forEach(r => matAdd(r[0], r[1])); stInc('idef');
+    rw = T2('余烬币 +' + c, 'Coins +' + c) + R.map(r => ' · ' + ITEMS[r[0]].n + ' +' + r[1]).join(''); }
+  const pc = Math.round(G.k * 100), head = miss ? (pc >= 1 ? T2('挡住了 ' + pc + '%', pc + '% held off') : T2('海岛被破坏了', 'The island was raided')) : T2('他们守住了海岛！', 'They held the island!');
+  if (away) { if (cand.length || lost.length || who.length) ID.rep = { head, html: idefHtml(G, why, nb, lost, rw, miss) }; }
+  else { banner(head, why + T2('。', '. ') + (miss ? T2(nb + ' 处建筑坏了' + (lost.length ? '，储物柜少了一些物资' : ''), nb + ' buildings broke' + (lost.length ? ', some stored supplies lost' : '')) : rw), 5);
+    if (who.length) feed(T2('帮你守家：', 'Defended by: ') + who.map(w => w[0] + ' ×' + w[1]).join('、'), '#9fe8ff');
+    if (lost.length) feed(T2('被抢走：', 'Lost: ') + lost.slice(0, 6).join('、') + (lost.length > 6 ? '…' : ''), '#ff9b8a'); }
+  idefHud(); refreshHud(); saveGame();
 }
+const idefWho = G => [[T2('炮塔和陷阱', 'Turrets & traps'), G.tur], [T2('宠物', 'Pets'), G.pet], [T2('伙伴', 'Companions'), G.comp]].filter(x => x[1][0]).map(x => [x[0], x[1][0], x[1][1] / G.all]);
+function idefHtml(G, why, nb, lost, rw, miss) {
+  const W = idefWho(G); let h = '<p>' + why + T2('。', '. ') + (miss ? T2('留在岛上的只挡住了一部分。', 'Those on the island could only hold part of it.') : T2('留在岛上的把它们全部挡下来了，什么都没少。', 'Those on the island stopped them all, nothing was lost.')) + '</p>';
+  h += W.length ? W.map(w => '<div class="idrw"><span>' + w[0] + ' ×' + w[1] + '</span><i><u style="width:' + Math.max(3, Math.round(w[2] * 100)) + '%"></u></i><b>' + Math.round(w[2] * 100) + '%</b></div>').join('') : '<p>' + T2('岛上没有炮塔，也没有长大的宠物或伙伴，没有人能守家。', 'There were no turrets, grown pets or companions to defend it.') + '</p>';
+  if (rw) h += '<p><b>' + T2('奖励', 'Reward') + '</b><br>' + rw + '</p>';
+  if (nb) h += '<p><b>' + T2('坏了 ' + nb + ' 处建筑', nb + ' buildings broke') + '</b><br>' + T2('回到海岛按「修复」，每处 2 个木头', 'Press Repair on the island, 2 wood each') + '</p>';
+  if (lost.length) h += '<p><b>' + T2('被抢走', 'Carried off') + '</b><br>' + lost.slice(0, 8).join('、') + (lost.length > 8 ? '…' : '') + '</p>';
+  if (miss) h += '<p>' + T2('多造几座炮塔、升级炮塔，或者把宠物和伙伴养强一点，下次就守得住。', 'More or better turrets, stronger pets and companions will hold it next time.') + '</p>';
+  return h;
+}
+/* the report waits until you are really in the game and nobody is talking */
+setInterval(() => { try { if (!ID.rep || !S.started || S.paused || S.dead || S.dun || document.body.classList.contains('cvin') || $('cvGate') || $('ginfo') || !stCalm()) return;
+  const R = ID.rep; ID.rep = null; oddsPop(R.head, R.html); } catch (e) { } }, 700);
+(() => { if (!document.head || !document.head.appendChild) return; const st = document.createElement('style');
+  st.textContent = '.idrw{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:14px}.idrw>span{flex:0 0 118px}.idrw>i{flex:1;height:8px;border-radius:4px;background:#272b31;overflow:hidden}.idrw u{display:block;height:100%;border-radius:4px;background:#f07a2c}.idrw>b{flex:0 0 40px;text-align:right}'; document.head.appendChild(st); })();
 /* ---- broken buildings: sagging and dark, turrets don't fire; 2 wood each to repair */
 const brokeMat = new THREE.MeshLambertMaterial({ color: 0x2a2220, transparent: true, opacity: .55 });
 function buildBreak(b) {
@@ -11767,11 +11810,11 @@ function idefHud() {
 }
 const idLeft = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? Math.floor(m / 60) + T2(' 小时 ', 'h ') + (m % 60) + T2(' 分', 'm') : m + T2(' 分钟', ' min'); };
 function idefRow(box) {
-  const r = S.idef && S.idef.d === raidKey() ? S.idef.r : 0, nb = brokenList().length;
+  const r = S.idef && S.idef.d === raidKey() ? S.idef.r : 0, nb = brokenList().length, idPc = Math.floor(idefGuard(1, true).k * 100);
   hubRow(box, T2('海岛防守 · 每晚 8 点', 'Island Defense · 8 pm nightly'),
     (ID.on ? T2('正在防守！', 'Defending now!') : r === 1 ? T2('上一次守住了。', 'You held last time.') : r === 2 ? T2('上一次海岛被破坏了。', 'The island was raided last time.') : '') +
-    T2('下一次袭击：' + idLeft(nextRaid()) + '后。到时在海岛上就会开打（等级跟着你的战力），守住有奖励；不在线或没赶回来，建筑会被破坏、储物柜物资会被抢走两成。',
-      ' Next raid in ' + idLeft(nextRaid()) + '. Be on the island to fight (level follows your power) and win a reward; offline or away, buildings break and 20% of stored supplies is lost.'),
+    T2('下一次袭击：' + idLeft(nextRaid()) + '后。到时在海岛上就会开打（等级跟着你的战力），守住有奖励。你不在的时候，由炮塔、长大的宠物和伙伴守家，现在能挡住 ' + idPc + '%；挡不住的部分才会破坏建筑、抢走物资。',
+      ' Next raid in ' + idLeft(nextRaid()) + '. Be on the island to fight (level follows your power) and win a reward. While you are away, turrets, grown pets and companions defend it: right now they hold ' + idPc + '%; only the rest breaks buildings and takes supplies.'),
     r === 2 ? '#ff9b8a' : '#ffc94a', null, null, false, '守');
   if (nb) hubRow(box, T2('修复建筑', 'Repair buildings'), T2(nb + ' 处建筑坏了 · 需要木头 ×' + nb * 2, nb + ' broken · wood ×' + nb * 2), '#ff9b8a', T2('一键修复', 'Repair all'), repairAll, matHave('wood') < nb * 2, '修');
 }
@@ -70567,4 +70610,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798649678').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798654936').catch(()=>{});</script></body></html>
