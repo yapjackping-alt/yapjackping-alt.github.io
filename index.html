@@ -1117,7 +1117,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798801221";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798804606";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -36789,12 +36789,12 @@ function pzMax(z) { return z.max * (z.boss ? POISE.boss : (z.elite || z.tough) ?
 function pzMul() { try { const id = curW().id; if (isMelee()) return id === 'hammer' ? 2 : id === 'axe' || id === 'pick' ? 1.6 : 1.3; if (id === 'sniper') return 1.3; return 1; } catch (e) { return 1; } }
 const PZM = new THREE.SpriteMaterial({ map: hpTex, color: 0xffd23a, transparent: true, depthWrite: false, depthTest: false });
 const PZG = new THREE.SpriteMaterial({ map: hpTex, color: 0x9a9a9a, transparent: true, depthWrite: false, depthTest: false });
-function pzBar(z) { if (z.pzFg || !z.g) return; try { const y = (z.hpBg ? z.hpBg.position.y : 2.4 * (z.sc || 1)) - .12;
-    const bg = new THREE.Sprite(hpBgMat); bg.scale.set(1.06, .085, 1); bg.position.set(0, y, 0); bg.renderOrder = 9;
+function pzBar(z) { if (z.pzFg || !z.g) return; try { const y = (z.hpBg ? z.hpBg.position.y : 2.4 * (z.sc || 1));
+    const bg = new THREE.Sprite(hpBgMat); bg.scale.set(1.06, .085, 1); bg.position.set(0, y, 0); bg.renderOrder = 9; if (bg.center && bg.center.set) bg.center.set(.5, .5 + .125 / .085);   /* below the life bar ON THE SCREEN */
     const fg = new THREE.Sprite(PZM); fg.scale.set(1, .045, 1); fg.position.set(0, y, 0); fg.renderOrder = 10; z.g.add(bg); z.g.add(fg); z.pzFg = fg; z.pzBg = bg; } catch (e) { } }
 function pzShow(z) { const fg = z.pzFg; if (!fg) return; const imm = z.pzI > 0 && !(z.stg > 0), k = z.stg > 0 ? 1 : imm ? z.pzI / (z.boss ? POISE.immBoss : POISE.imm) : clamp((z.pz || 0) / pzMax(z), 0, 1);
   const on = !z.dead && k > .005; fg.visible = z.pzBg.visible = on; if (!on) return; fg.material = imm ? PZG : PZM;
-  const w = Math.max(.002, k); fg.scale.x = w; if (fg.center && fg.center.set) fg.center.set(.5 / w, .5); }
+  const w = Math.max(.002, k); fg.scale.x = w; if (fg.center && fg.center.set) fg.center.set(.5 / w, .5 + .125 / .045); }
 hurtZombie = (o => function (z, dmg, dx, dz) { const ok = pzOk(z), hp0 = ok ? z.hp : 0; const r = o.apply(this, arguments);
   try { if (!ok || z.dead || z.stg > 0) return r; if (typeof ABY !== 'undefined' && ABY.on && ABY.fx) return r;   /* abyss card effects don't fill the bar (owner 6 Dec: monsters knelt all the time) */
  const took = Math.max(0, hp0 - z.hp) || 0; if (!took) return r; z.pzT = 0; if (z.pzI > 0) return r;
@@ -69909,6 +69909,51 @@ const ldpSig = () => { let s = ''; for (const b of builds) if (LDP_DECK[b.type] 
 const frpKey = b => [b.type, Math.round(b.x * 100) / 100, Math.round(b.z * 100) / 100, b.lv | 0];
 serialize = (o => function () { const d = o.apply(this, arguments); try { const L = builds.filter(b => b.fr && b.hp > 0).map(b => [...frpKey(b), b.fr[0], b.fr[1], Math.round(b.rot * 1000) / 1000]); if (L.length) d.free = L; } catch (e) { } return d; })(serialize);
 applySave = (o => function (d) { const r = o.apply(this, arguments); try { if (d && Array.isArray(d.free)) for (const [t, x, z, lv, s, y, rot] of d.free) { const b = builds.find(q => q.type === t && !q.fr && (q.lv | 0) === lv && Math.abs(q.x - x) < .02 && Math.abs(q.z - z) < .02 && Math.abs((q.rot || 0) - (rot || 0)) < .01); if (b) frpApply(b, [s, y]); } } catch (e) { console.warn('free load', e); } return r; })(applySave);
+/* ============ 少提示 + 名字不挡血条 (owner 1 Jan 2027: 有些怪物他的名字挡着他的血量; 游戏里面有很多提示，没有用还挡画面，可以的话关掉) ============
+   (1) NAMES: bar, level and name of a monster used to hang above each other in the WORLD; the camera looks down, so on the screen they slid together
+       and the name lay over the bar. `hpStack` puts all of them at the height of the bar and stacks them ON THE SCREEN (sprite.center):
+       stagger bar · life bar · Lv · name. Every NEW name tag on a monster is found by itself (any sprite child of z.g with a text texture).
+   (2) HINTS: feed() (small lines on the left) and banner() (pill at the top) only let through what you need:
+       · a page is open (nothing is covered) or the tutorial runs → everything;
+       · the answer to a button you just pressed (材料不够, 背包满了 …) → yes, unless it says what you can see anyway (QT_NO);
+       · everything that comes by itself → only what is in QT_FEED / QT_BAN (danger, something broke, dungeon goals, raids, rare finds, payments).
+       A new message that comes by itself and really matters = its words in one of these two lists. 设置 → 操作 → 提示 「显示全部提示」 brings all back. */
+const QT = { all: (() => { try { return localStorage.getItem('ember_hints') === '1'; } catch (e) { return false; } })(), tap: -9e9, log: [] };
+const QT_NO = /^\+\s*\d+ |^\+\d+ 生命|技能冷却|^手持|^备用武器|换上了|^体力|树倒|采完了|散架|^建成|^放好了|^盖好了 \d|已添加标记|已删除标记|上到二楼|回到地面|^进入 |守护挡下|护盾挡下|沙盾挡下|^闪避|一击毙命|^战吼|^影分身|^过热|^下来了|^骑上了|^▸|^Equipped|^Built /;
+const QT_FEED = new RegExp(['存档', '付款', '充值', '坏了', '报废', '快用完', '背包满', '背包放不下', '背包只放得下', '自爆者', '快翻滚', '逃出去', '声波来了', '热脉动要来', '毒潮', '孢子快满', '寒风来了', '好冷', '钩住', '保护他', '撑不住了', '锅炉快灭', '又冻上', '圈移走', '调音台又响', '电回来了', '计时暂停', '计时重来', '离空投太远',
+  '抵消石', '幸运符', '首领掉落', '^掉落了', '获得配件', '图纸碎片', '^新武器', '得到武器', '它身上没有武器', '^任务「', '任务没做到', '^任务完成', '任务奖励', '找到线索', '线索就在', '顺序错了', '^对了', '求救', '合成好了', '孵出来', '宠物窝里的', '打光了', '没有.{1,8}弹了', '枯萎', '池塘的水没了', '被水淹', '被打爆', '被抢走', '外海风浪', '那边就是大陆', '画质自动', '录屏', '拍照', '饿死', '肚子饿', '生肉吃坏', '空投补给箱', '钥匙', '地板下面是空',
+  'sav', 'pay', 'broke', 'full', 'quest', 'bag', 'key', 'Out of', 'drown', 'quality', 'SOS', 'hungry'].join('|'), 'i');
+const QT_BAN = new RegExp(['^升级！', '请重新打开', 'restart', '尸潮来袭', '遭到袭击', 'raid', '海岛防守', '^第 \\d+ 波', '^Wave', '守住', '防线', '没守住', '防御塔', '苏醒', '从海里', '快死了', '饿坏', '快饿死', '报废', '坏了', '掉了一个', '受了重伤', '稀有配件', '传说物品', '神话', '不朽', '收藏品', '收藏套装', '隐藏剧情', '获得新武器', '获得武器', '求救', '得救了', '石碑已点亮', '获得外观', '^委托完成', '^任务完成', '完成$', '完成 ·', '被发现', '快跑', '^护送', '倒下了$', '回去再拿', '潜入', '机关', '出海失败', '加载失败', '登录', '充值', '付款', '礼包', '进入 PvP', '局$', '开打', '^第 \\d+ 夜', '^Night', '撑过了第', '第一次撑过', '^第 \\d+ 层', '^Floor', '选一扇门', 'way is open', '声音太大', '警铃', '柜子里有东西', '太烫', '商队', '断了', '跑掉了', '钓到了', '新品种', '挖到宝藏', '商船到了', '深渊号到了', '开张了', '你被打僵', '奖励', '通关', '抽空', '抽完', '出货', '欢迎回来', '已经回到', '发现奇观'].join('|'), 'i');
+/* story dungeons tell you what to do next in these lines: there everything but QT_NO is shown (not in the abyss / on 灰潮孤岛, they talk all the time) */
+function qtDun() { return !!S.dun && !(typeof ABY !== 'undefined' && ABY.on) && !(typeof HCIN !== 'undefined' && HCIN); }
+function qtOk(t, list) { if (QT.all) return true; t = String(t == null ? '' : t).replace(/<[^>]*>/g, '');
+  if (S.dead || S.paused || !S.started) return true;
+  if (QT_NO.test(t)) return false;
+  if (newQuiet() || qtDun() || performance.now() - QT.tap < 900) return true;
+  return list.test(t); }
+function qtDrop(t) { QT.log.push(String(t).slice(0, 60)); if (QT.log.length > 60) QT.log.shift(); }
+feed = (o => function (text) { let ok = true; try { ok = qtOk(text, QT_FEED); } catch (e) { } if (!ok) { qtDrop(text); return; } return o.apply(this, arguments); })(feed);
+banner = (o => function (text) { let ok = true; try { ok = qtOk(text, QT_BAN); } catch (e) { } if (!ok) { qtDrop(text); return; } return o.apply(this, arguments); })(banner);
+/* "you just pressed something": any button, not the stick, the attack key or the bare picture */
+function qtTap(ev) { try { const e = ev.target; if (!e || !e.closest || e.tagName === 'CANVAS' || e === document.body || e.closest('#stickzone,#bFire')) return; QT.tap = performance.now(); } catch (e) { } }
+if (typeof window !== 'undefined' && window.addEventListener) { window.addEventListener('pointerdown', qtTap, true); window.addEventListener('click', qtTap, true);
+  window.addEventListener('keydown', ev => { if (!ev.repeat && !/^(Key[WASD]|Arrow|Shift|Space|Control)/.test(ev.code || '')) QT.tap = performance.now(); }, true); }
+
+/* ---- bar · Lv · name, one above the other on the SCREEN ---- */
+function hpStack(z, full) { const bg = z.hpBg; if (!bg || !z.g || !bg.center || !bg.center.set) return; const y = bg.position.y;
+  if (full || !z._stk) { z._stk = []; const lv = Object.values(lvMats); let tag = null;
+    for (const c of z.g.children) { if (!c.isSprite || c === bg || c === z.hpFg || c === z.pzBg || c === z.pzFg || !c.material || !c.material.map || c.material.map === hpTex || c.material.depthTest !== bg.material.depthTest) continue;
+      if (lv.includes(c.material)) { tag = c; c.position.set(0, y, 0); c.center.set(.5, .5 - .31 / c.scale.y); } else if (c.userData.s0 || (labelSprite.all || []).includes(c)) z._stk.push(c); }
+    z._stkT = tag && tag.visible ? .31 + tag.scale.y * .3 : .1; }
+  let h = z._stkT; for (const c of z._stk) { c.position.set(0, y, 0); const s = c.userData.s0 ? .06 : .24; c.center.set(.5, -(h - s * c.scale.y) / c.scale.y); h += c.scale.y * (1 - 2 * s) + .02; } }
+let _stkN = 0;
+function hpStackTick() { _stkN++; for (let i = 0; i < zombies.length; i++) { const z = zombies[i]; if (!z || z.dead || !z.hpBg) continue; const full = (i + _stkN) % 20 === 0; if (full || !z._stk || z._stk.length) hpStack(z, full); } }
+petsTick = (o => function () { const r = o.apply(this, arguments); try { hpStackTick(); } catch (e) { } return r; })(petsTick);
+zSpecialTick = (o => function () { const r = o.apply(this, arguments); try { if (S.dun) hpStackTick(); } catch (e) { } return r; })(zSpecialTick);
+
+renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!box) return; const r = document.createElement('div'); r.className = 'setrow'; r.innerHTML = '<span>' + T2('显示全部提示', 'Show every hint') + '</span>'; const w = document.createElement('div'); w.className = 'opts';
+    for (const [v, n] of [[true, '开'], [false, '关']]) { const b = document.createElement('button'); b.className = 'sbtn' + (QT.all === v ? ' on' : ''); b.textContent = n; b.onclick = () => { QT.all = v; try { localStorage.setItem('ember_hints', v ? '1' : '0'); } catch (e) { } renderSettings(); }; w.appendChild(b); }
+    r.appendChild(w); box.appendChild(r); } catch (e) { } })(renderSettings);
 /* ============ 设置 4.0 (owner 23 Dec 22:32: 比如设定那边，去搞定; replaces Settings 2.0) ============
    Runs AFTER core/x_fp.js. Every file still adds its own row to #setBox (`.setrow`: a <span> label + switch / choice / slider / button, listeners stay);
    this last wrapper puts each row into its page and group and gives it an icon, a clear name and one line that says what it does.
@@ -69933,6 +69978,7 @@ const SET4 = [
   [/海岛视角|Island view/i, 'ctl', 'view', 'eye', '海岛上的视角', 'View on the island'],
   [/灵敏度|look speed/i, 'ctl', 'fp', 'hand', '转头速度', 'Look speed'], [/左右位置|left \/ right/i, 'ctl', 'fp', 'arrow', '武器左右位置', 'Weapon left / right'], [/武器大小|weapon: size/i, 'ctl', 'fp', 'size', '武器大小', 'Weapon size'],
   [/指引箭头|Arrow/i, 'ctl', 'help', 'arrow', '脚下的指引箭头', 'Guide arrows at your feet', '指向任务和你在地图上做的标记', 'Point to your quest and map marks'],
+  [/全部提示|every hint/i, 'ctl', 'help', 'eye', '显示全部提示', 'Show every hint', '关着就只留重要的：危险、东西坏了、副本目标', 'Off = only what matters: danger, broken gear, dungeon goals'],
   [/按钮|按键|Key|Button/i, 'ctl', 'pc', 'key'],
   [/伤害数字|Damage/i, 'gen', 'play', 'hit', '伤害数字', 'Damage numbers'], [/^语言|^Language/i, 'gen', 'play', 'lang', '语言', 'Language'],
   [/当前角色|Character/i, 'gen', 'acc', 'user'], [/存档备份|Backup/i, 'gen', 'acc', 'save', '存档备份', 'Back up your save', '换手机、删掉游戏以后还能取回来', 'Get it back on a new phone'], [/测试代码|Test code/i, 'gen', 'oth', 'code']
@@ -69942,7 +69988,7 @@ function set2Reset(tab) {
   const rm = k => { try { localStorage.removeItem(k); } catch (e) { } };
   if (tab === 'gfx') { rm('ember_qm'); applyQuality(qualityPick()); rm('ember_fps'); FPSC.cap = 60; rm('ember_autopr'); APERF.auto = true; rm('ember_perf'); APERF.show = false; rm('ember_nlight'); try { fxReset(); } catch (e) { } }
   else if (tab === 'snd') { VOL.all = .8; VOL.sfx = 1; VOL.amb = .7; VOL.musOn = true; VOL.mus = .4; try { applyVol(); } catch (e) { } }
-  else if (tab === 'ctl') { rm('ember_garw'); rm('ember_fpsens'); FPX.sens = 100; rm('ember_fpwx'); rm('ember_fpws'); FPX.wx = 0; FPX.ws = 1; }
+  else if (tab === 'ctl') { rm('ember_garw'); rm('ember_hints'); QT.all = false; rm('ember_fpsens'); FPX.sens = 100; rm('ember_fpwx'); rm('ember_fpws'); FPX.wx = 0; FPX.ws = 1; }
   else { rm('ember_dmgn'); DMGN_OFF = NUM.full = false; }
   renderSettings(); }
 function set4Row(r) { const s = r.querySelector(':scope > span'), old = (s ? s.textContent : r.textContent).trim(), D = SET4.find(d => d[0].test(old)) || [0, 'gen', 'oth', 'dot']; r.dataset.p = D[1]; r.dataset.g = D[2];
@@ -71259,4 +71305,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798801221').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798804606').catch(()=>{});</script></body></html>
