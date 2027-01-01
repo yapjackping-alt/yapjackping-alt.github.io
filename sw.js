@@ -1,10 +1,10 @@
 /* THE GAME OPENS FROM THE PHONE, NEVER FROM THE NET (owner 2 Jan 2027: 游戏一直在加载，一直进不去). Before, every start asked the server first and a slow
    connection that neither answers nor fails kept you waiting for ever. Now: the page and everything else come out of the cache at once; a new build is downloaded in
    the background by the install step below and is there the next time the game is opened (or at a tap on the pill, ui/z_newver.js). */
-const C = 'ember-1798824346', KEEP = ['ember-mus1', 'ember-trv3', 'ember-map1'];
+const C = 'ember-1798826790', KEEP = ['ember-mus1', 'ember-trv3', 'ember-map2'];
 const get = u => fetch(new Request(u, { cache: 'no-cache', credentials: 'same-origin' })).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r; });
 async function page() { const r = await get('index.html'), q = r.clone(), R = q.body.getReader(), a = await R.read(); R.cancel().catch(() => {});   /* is it really this build? (a mirror may still hand out the old one) */
-  if (!new TextDecoder().decode(a.value.slice(0, 200)).includes('ember 1798824346')) throw new Error('old page'); return r; }
+  if (!new TextDecoder().decode(a.value.slice(0, 200)).includes('ember 1798826790')) throw new Error('old page'); return r; }
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil((async () => { const c = await caches.open(C); if (await c.match('index.html')) return;
   for (const u of ['three.min.js', 'manifest.json', 'icon-180.png']) await c.put(u, await get(u)); await c.put('index.html', await page()); })()); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C && !KEEP.includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())));
