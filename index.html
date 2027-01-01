@@ -1117,7 +1117,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798795553";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798798459";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -4521,22 +4521,19 @@ function houseTick() {
   for (const hh of HOUSES) for (const c of hh.cont) if (!c.open && c.m.visible) { c.m.rotation.y += .03; c.m.position.y += Math.sin(S.t * 3 + c.mx) * .004; }
 }
 
-/* ============ talents: one point per level, everything can be maxed eventually ============
-   98 points by Lv.99 and exactly 98 ranks in total, so a long-lived survivor ends up with every talent at max.
-   Each rank costs 1 talent point plus some 余烬币; deeper talents need a minimum level. Many talents do something
-   special (instant kills, burning rounds, dodging, a shield) rather than only adding numbers. */
+/* ============ talents 3.0 (owner 1 Jan 2027: 天赋技能要更完美、多样性、多伤害；参考多种游戏结合成我们自己的) ============
+   ONE STAR MAP, five routes: 0 战斗 1 生存 2 生活 3 元素 (fire / thunder / ice / poison, one arm each) 4 召唤.
+   Star kinds: 普通 1 点 · 核心 (big) 2 点 · 大天赋 (key) 3 点, at most TREE_KEY_MAX · 觉醒 (aw) 5 点, Lv.60, only ONE of all.
+   共鸣 TREE_RES: points spent in one route give an extra at three steps. 元素反应: two arms' cores lit = the two elements react.
+   武器专精 = three stars for whatever weapon you hold (wmA wrA wkA → wm_<id>… in recalcTree).
+   Effects: combat/z_talent2.js (page, mastery, ghosts) and combat/z_tal3.js (elements, awakenings, builds, two sets).
+   n.n / n.d are read at run time in the player's language. Old saves: TREE_V2_C = what the old stars had cost (given back once). */
 const TREE_BR = [
   { id: 'cb', n: '战斗', s: '更痛、更快、更致命', c: '#ff6a3a', c2: '#ffb27a' },
   { id: 'sv', n: '生存', s: '更硬、更能扛、更能跑', c: '#4fc3a1', c2: '#a8ecd6' },
   { id: 'en', n: '求生技巧', s: '经验、建造、炮塔、采集', c: '#ffc94a', c2: '#ffe6a0' }
 ];
 const pct = v => Math.round(v * 1000) / 10 + '%';
-// b: branch · lv: level needed · c: coin cost of the first rank (grows with each rank) · st: stat per rank
-/* 5 Dec (owner item 13: 天赋要很严格，参考别的游戏，页面也要改成树状星图): the old 3 lists that could all be maxed are GONE.
-   A STAR MAP: every node is learned once (max 1), costs 1 point (核心 2, 大天赋 3) + coins, and must touch a node you already
-   lit (starting from the centre 起点). Points come slower: pointsEarned(99) = 59 of ~115 → you can light about half the map.
-   大天赋 (key) = at most TREE_KEY_MAX 3 at once; the seven 武器专精 are one group (ex 'wm'): only ONE of them.
-   Layout: x,y in map units computed from par + ang (degrees, screen y down) + dist. b: 0 战斗 1 生存 2 生活 3 武器. */
 const TREE_KEY_MAX = 3;
 const TREE_OLD_C = { cb_dmg: 40, cb_me: 40, cb_rate: 60, cb_crit: 80, cb_rel: 60, cb_one: 200, cb_mag: 120, cb_burn: 180, cb_cdm: 220, cb_save: 250, cb_exe: 900, cb_fz: 1200,
   sv_hp: 40, sv_sta: 40, sv_spd: 60, sv_reg: 80, sv_dodge: 120, sv_arm: 150, sv_med: 120, sv_hpp: 200, sv_lch: 260, sv_low: 300, sv_und: 1000, sv_ps: 1300,
@@ -4551,89 +4548,147 @@ const TREE_WK = {
   rocket: ['高爆弹头', '爆炸范围 +30%'], spear: ['破阵', '对精英和首领的伤害 +20%'], trident: ['怒涛', '对减速中的敌人伤害 +20%'],
   hammer: ['震荡', '眩晕时间 +50%，对眩晕中的敌人伤害 +15%'], disc: ['回旋锋刃', '飞盘多弹 2 次']
 };
+const TREE_V2_C = { c1: 40, c2: 60, c3: 80, c4: 200, c5: 220, c6: 600, c7: 1200, ca1: 60, ca2: 120, ca3: 250, ca4: 900, cb1: 40, cb2: 80, cb3: 180, cb4: 400, cc1: 200, cc2: 1000, cd1: 900, s1: 40, s2: 60, s3: 150, s4: 300, s5: 300, s6: 1000, sa1: 40, sa2: 70, sa3: 80, sa4: 800, sb1: 120, sb2: 200, sb3: 1300, sc1: 150, sc2: 300, sc3: 1000, l1: 50, l2: 40, l3: 60, l4: 100, l5: 250, l6: 1100, la1: 150, la2: 300, lb1: 80, lb2: 80, lb3: 100, lb4: 200, lb5: 1000, w0: 50 };   // a weapon star: w_<id>1 80, 2 140, 3 800
 const TREE = [];
+/* the lines of the seven+seven weapon keystones in English (the Chinese ones are TREE_WK) */
+const TREE_WKE = { pistol: 'every 3rd bullet deals double damage', rifle: 'hits slow for 1.5 s; +10% damage to slowed enemies', sniper: 'after a kill the next shot deals +60% and you move 15% faster for 3 s', shotgun: 'pellets deal +30% within 5 m and push further',
+  axe: 'every chop splashes 40% of its damage within 2.5 m', pick: 'hits make the enemy take +15% damage for 4 s', blade: 'hits in quick succession deal +8% each (up to +40%)', smg: '+25% damage to enemies within 4 m', dmr: 'hitting the same enemy again and again deals +6% each (up to +30%)',
+  rocket: 'blast radius +30%', spear: '+20% damage to elites and bosses', trident: '+20% damage to slowed enemies', hammer: 'stuns last 50% longer, +15% damage to stunned enemies', disc: 'the disc bounces 2 more times' };
+const TREE_ROUTE = [['战斗', 'Combat'], ['生存', 'Survival'], ['生活', 'Living'], ['元素', 'Elements'], ['召唤', 'Summoning']];
+/* 共鸣: [points, stats, zh, en] */
+const TREE_RES = [
+  [[8, { critDmg: .2 }, '暴击伤害 +20%', '+20% critical damage'], [16, { rate: .08 }, '攻击速度 +8%', '+8% attack speed'], [24, { dmg: .08 }, '所有伤害 +8%', '+8% all damage']],
+  [[8, { hpPct: .08 }, '最大生命 +8%', '+8% max life'], [16, { armor: .06 }, '受到的伤害 -6%', '-6% damage taken'], [24, { healthy: .12 }, '生命高于 70% 时伤害 +12%', '+12% damage while above 70% life']],
+  [[5, { xp: .05 }, '获得经验 +5%', '+5% XP'], [10, { gatherX: .15 }, '砍树、采矿多得一份的几率 +15%', '+15% chance of extra wood and ore'], [15, { spd: .04, xp: .05 }, '移动速度 +4%，经验再 +5%', '+4% move speed, another +5% XP']],
+  [[8, { elA: .12 }, '所有元素伤害 +12%', '+12% elemental damage'], [16, { react: .5 }, '元素反应的伤害 +50%', '+50% reaction damage'], [24, { elA: .18 }, '所有元素伤害再 +18%', 'another +18% elemental damage']],
+  [[8, { petDmg: .15, mate: .15 }, '宠物和伙伴伤害 +15%', '+15% pet and companion damage'], [16, { guard: .08 }, '有宠物或伙伴跟着时，受到的伤害 -8%', '-8% damage taken while somebody follows you'], [24, { petDmg: .25, mate: .25, ghD: .4 }, '宠物和伙伴伤害再 +25%，亡魂伤害 +40%', 'another +25% pet and companion damage, +40% ghost damage']]
+];
+/* 元素反应: the cores (f3 t3 i3 p3) of both arms lit */
+const TREE_RX = [
+  { k: 'ft', a: 'f3', b: 't3', t: ['超载', 'Overload', '着火的敌人被雷打中：爆炸，炸伤 3 米内所有敌人', 'Lightning on a burning enemy: an explosion, 3 m'] },
+  { k: 'fi', a: 'f3', b: 'i3', t: ['融化', 'Melt', '火碰上寒气：这个敌人立刻受到一次重伤', 'Fire meets frost: one heavy blow to that enemy'] },
+  { k: 'fp', a: 'f3', b: 'p3', t: ['毒燃', 'Toxic blaze', '毒被点着：一团毒火烧到 3.5 米内的敌人，并让它们也中毒', 'The poison catches fire: burns and poisons everyone within 3.5 m'] },
+  { k: 'ti', a: 't3', b: 'i3', t: ['超导', 'Superconduct', '雷打中带寒气的敌人：3 米内的敌人 4 秒内多受 12% 伤害', 'Lightning on a chilled enemy: everyone within 3 m takes +12% damage for 4 s'] },
+  { k: 'tp', a: 't3', b: 'p3', t: ['电解', 'Electrolysis', '雷打中中毒的敌人：把毒电到附近 3 个敌人身上', 'Lightning on a poisoned enemy: the poison jumps to 3 enemies nearby'] },
+  { k: 'ip', a: 'i3', b: 'p3', t: ['凝毒', 'Frozen venom', '寒气碰上毒：毒 6 秒内不会消退，发作快一半', 'Frost meets poison: it does not wear off for 6 s and works 50% faster'] }
+];
+const treeReact = k => { const r = TREE_RX.find(q => q.k === k); return !!(r && treeRank(r.a) && treeRank(r.b)); };
 (function () {
-  const P = {}, add = (id, par, ang, dist, o) => { const p = P[par] || { x: 0, y: 0 }, a = ang * Math.PI / 180;
-    const n = Object.assign({ id, par, x: Math.round(p.x + Math.cos(a) * dist), y: Math.round(p.y + Math.sin(a) * dist), max: 1, pt: 1, st: {}, link: par ? [par] : [] }, o);
-    if (n.key) n.pt = 3; else if (n.big) n.pt = 2; const dd = n.d; n.d = () => dd; P[id] = n; TREE.push(n); };
-  add('root', null, 0, 0, { b: -1, lv: 1, c: 0, pt: 0, n: '起点', g: 'chosen', d: '所有路线从这里出发' });
+  const P = {}, RT = { f: 3, t: 3, i: 3, p: 3, e: 3, c: 0, w: 0, s: 1, l: 2, m: 4 };
+  const add = (id, par, ang, dist, lv, c, g, kind, st, t, o) => { const p = P[par] || { x: 0, y: 0 }, a = ang * Math.PI / 180;
+    const n = Object.assign({ id, par, b: RT[id[0]], x: Math.round(p.x + Math.cos(a) * dist), y: Math.round(p.y + Math.sin(a) * dist), max: 1, lv, c, g, st, link: par ? [par] : [] }, o);
+    if (id === 'root') n.b = -1; if (kind === 'big') n.big = 1; if (kind === 'key') n.key = 1; if (kind === 'aw') n.aw = 1;
+    n.pt = id === 'root' ? 0 : n.aw ? 5 : n.key ? 3 : n.big ? 2 : 1; const L = i => { try { return T2(t[i], t[i + 1]); } catch (e) { return t[i]; } };
+    Object.defineProperty(n, 'n', { get: () => L(0), enumerable: true }); n.d = () => L(2) + (n.more ? n.more() : ''); P[id] = n; TREE.push(n); };
+  add('root', null, 0, 0, 1, 0, 'chosen', '', {}, ['起点', 'Start', '所有路线从这里出发', 'Every route begins here']);
   // ---- 战斗 (up)
-  add('c1', 'root', -90, 120, { b: 0, lv: 1, c: 40, n: '枪械强化', g: 'dmg', st: { dmg: .05 }, d: '所有武器伤害 +5%' });
-  add('c2', 'c1', -90, 110, { b: 0, lv: 3, c: 60, n: '速射', g: 'rate', st: { rate: .05 }, d: '攻击速度 +5%' });
-  add('c3', 'c2', -90, 110, { b: 0, lv: 5, c: 80, n: '致命一击', g: 'crit', st: { crit: .03 }, d: '暴击率 +3%（基础 5%）' });
-  add('c4', 'c3', -90, 115, { b: 0, lv: 10, c: 200, big: 1, n: '精准射手', g: 'crit', st: { crit: .04, critDmg: .2 }, d: '暴击率 +4%，暴击伤害 +20%' });
-  add('c5', 'c4', -90, 110, { b: 0, lv: 18, c: 220, n: '重创', g: 'critdmg', st: { critDmg: .3 }, d: '暴击伤害 +30%（基础 ×2）' });
-  add('c6', 'c5', -90, 115, { b: 0, lv: 26, c: 600, big: 1, n: '处决者', g: 'exec', st: { exec: 1 }, d: '对生命低于 30% 的敌人（含首领）伤害 +60%' });
-  add('c7', 'c6', -90, 125, { b: 0, lv: 40, c: 1200, key: 1, n: '杀戮狂热', g: 'frenzy', st: { frenzy: 1 }, d: '每次击杀，4 秒内攻击速度 +35%（可刷新）' });
-  add('ca1', 'c2', -150, 105, { b: 0, lv: 5, c: 60, n: '快速装填', g: 'reload', st: { reload: .1 }, d: '换弹时间 -10%' });
-  add('ca2', 'ca1', -150, 100, { b: 0, lv: 12, c: 120, n: '扩容弹匣', g: 'mag', st: { mag: 6 }, d: '枪械弹匣容量 +20%' });
-  add('ca3', 'ca2', -150, 100, { b: 0, lv: 20, c: 250, n: '弹无虚发', g: 'save', st: { save: .12 }, d: '每次开枪有 12% 不消耗子弹' });
-  add('ca4', 'ca3', -150, 115, { b: 0, lv: 25, c: 900, key: 1, n: '弹射子弹', g: 'dbl', st: { rico: 1 }, d: '枪械子弹打中后弹向 6 米内另一个敌人，造成 50% 伤害（每发一次）' });
-  add('cb1', 'c2', -30, 105, { b: 0, lv: 3, c: 40, n: '近战强化', g: 'exec', st: { melee: .07 }, d: '近战武器伤害 +7%' });
-  add('cb2', 'cb1', -30, 100, { b: 0, lv: 8, c: 80, n: '近战强化 II', g: 'exec', st: { melee: .07 }, d: '近战武器伤害再 +7%' });
-  add('cb3', 'cb2', -30, 100, { b: 0, lv: 15, c: 180, n: '燃烧弹', g: 'frenzy', st: { burn: 1.5 }, d: '枪械命中会点燃目标，3 秒内每秒烧掉这一击 15% 的伤害' });
-  add('cb4', 'cb3', -30, 110, { b: 0, lv: 22, c: 400, big: 1, n: '一击毙命', g: 'exec', st: { oneshot: .006 }, d: '每次攻击有 0.6% 几率秒杀等级不高于你的普通丧尸' });
-  add('cc1', 'c4', -150, 110, { b: 0, lv: 14, c: 200, n: '狂热', g: 'rate', st: { rate: .05 }, d: '攻击速度再 +5%' });
-  add('cc2', 'cc1', -150, 115, { b: 0, lv: 30, c: 1000, key: 1, n: '亡魂随从', g: 'chosen', st: { ghost: 1 }, d: '击杀有 12% 几率唤出一个亡魂，8 秒内每秒攻击附近敌人（30% 武器伤害），最多 3 个' });
-  add('cd1', 'c4', -30, 125, { b: 0, lv: 24, c: 900, key: 1, n: '玻璃大炮', g: 'dmg', st: { dmg: .35, hpPct: -.25 }, d: '所有伤害 +35%，但最大生命 -25%' });
+  add('c1', 'root', -90, 125, 1, 40, 'dmg', '', { dmg: .06 }, ['火力', 'Firepower', '所有武器伤害 +6%', '+6% damage with every weapon']);
+  add('c2', 'c1', -90, 110, 3, 60, 'rate', '', { rate: .06 }, ['速射', 'Quick hands', '攻击速度 +6%', '+6% attack speed']);
+  add('c3', 'c2', -90, 110, 5, 80, 'crit', '', { crit: .04 }, ['致命一击', 'Killer eye', '暴击率 +4%（基础 5%）', '+4% critical chance (base 5%)']);
+  add('c4', 'c3', -90, 115, 10, 200, 'crit', 'big', { crit: .05, critDmg: .25 }, ['精准射手', 'Marksman', '暴击率 +5%，暴击伤害 +25%', '+5% critical chance, +25% critical damage']);
+  add('c5', 'c4', -90, 110, 18, 260, 'dmg', '', { elite: .12 }, ['猎杀者', 'Big game', '对精英和首领的伤害 +12%', '+12% damage to elites and bosses']);
+  add('c6', 'c5', -90, 115, 26, 600, 'exec', 'big', { exec: 1 }, ['处决者', 'Executioner', '对生命低于 30% 的敌人（含首领）伤害 +60%', '+60% damage to enemies below 30% life (bosses too)']);
+  add('c7', 'c6', -90, 125, 40, 1200, 'frenzy', 'key', { frenzy: 1 }, ['杀戮狂热', 'Frenzy', '每次击杀，4 秒内攻击速度 +35%（可刷新）', 'Every kill: +35% attack speed for 4 s (renews)']);
+  add('c8', 'c7', -90, 140, 60, 5000, 'chosen', 'aw', { awWar: 1 }, ['觉醒 · 战神', 'Awakening · War God', '击杀 12 个敌人（精英算 4 个，打首领时会自己慢慢累积）就化身战神 8 秒：伤害 +35%，攻击速度 +25%', 'After 12 kills (an elite counts as 4, fighting a boss fills it slowly) you become a war god for 8 s: +35% damage, +25% attack speed']);
+  add('ca1', 'c2', -158, 105, 5, 60, 'reload', '', { reload: .12 }, ['快速装填', 'Fast reload', '换弹时间 -12%', '-12% reload time']);
+  add('ca2', 'ca1', -140, 100, 12, 120, 'mag', '', { mag: 7 }, ['扩容弹匣', 'Bigger magazine', '枪械弹匣容量 +23%', '+23% magazine size']);
+  add('ca3', 'ca2', -120, 100, 20, 250, 'save', '', { save: .15 }, ['弹无虚发', 'No waste', '每次开枪有 15% 不消耗子弹', '15% of your shots use no bullet']);
+  add('ca4', 'ca3', -135, 110, 25, 900, 'dbl', 'key', { rico: 1 }, ['弹射子弹', 'Ricochet', '枪械子弹打中后弹向 6 米内另一个敌人，造成 50% 伤害', 'A bullet that hits jumps to another enemy within 6 m for 50% damage']);
+  add('ca5', 'ca3', -75, 118, 30, 1000, 'rate', 'key', { barrage: 1 }, ['弹幕', 'Barrage', '枪械连续开火 1.5 秒后，每枪多射出 1 发追踪子弹；3 秒后多 2 发，每发 25% 伤害。停火就重新累积', 'Keep firing a gun for 1.5 s and every shot sends one more homing bullet, after 3 s two, 25% damage each. Stop and it starts over']);
+  add('cb1', 'c2', -22, 105, 3, 50, 'exec', '', { melee: .1 }, ['近战强化', 'Close combat', '近战武器伤害 +10%', '+10% melee damage']);
+  add('cb2', 'cb1', -40, 100, 8, 100, 'exec', '', { first: .4 }, ['先声夺人', 'First strike', '对满血的敌人，第一下伤害 +40%', 'The first hit on an unhurt enemy deals +40%']);
+  add('cb3', 'cb2', -60, 100, 15, 400, 'exec', 'big', { oneshot: .01 }, ['一击毙命', 'Instant kill', '每次攻击有 1% 几率秒杀等级不高于你的普通丧尸', '1% of your hits kill an ordinary zombie of your level or lower at once']);
+  add('cb4', 'cb3', -45, 110, 25, 900, 'exec', 'key', { wave: 1 }, ['剑气', 'Blade wave', '近战武器每第 3 次挥砍，向前放出一道剑气，打中 9 米内一条线上的敌人（100% 伤害）', 'Every 3rd melee swing sends out a wave that cuts everything on a 9 m line (100% damage)']);
+  add('cb5', 'cb3', -105, 118, 30, 1000, 'exec', 'key', { reap: 1 }, ['斩杀', 'Reaper', '打中后只剩 12% 生命的普通丧尸直接斩杀，精英是 6%（首领除外）', 'An ordinary zombie left with 12% life falls at once, an elite with 6% (not bosses)']);
+  add('cc1', 'c4', -150, 105, 14, 220, 'rate', '', { rate: .06 }, ['狂热', 'Fervour', '攻击速度再 +6%', 'another +6% attack speed']);
+  add('cd1', 'cc1', -105, 125, 24, 900, 'dmg', 'key', { dmg: .3, hpPct: -.25 }, ['玻璃大炮', 'Glass cannon', '所有伤害 +30%，但最大生命 -25%', '+30% all damage, but -25% max life']);
+  add('cc2', 'c4', -30, 105, 14, 220, 'critdmg', '', { critDmg: .35 }, ['重创', 'Deep wounds', '暴击伤害 +35%（基础 ×2）', '+35% critical damage (base ×2)']);
+  add('w1', 'root', -48, 175, 4, 80, 'dmg', '', { wmA: .1 }, ['武器专攻', 'Weapon focus', '你拿在手上的武器伤害 +10%，换哪把都有效', '+10% damage with whatever weapon is in your hand']);
+  add('w2', 'w1', -48, 115, 9, 160, 'rate', '', { wrA: .07 }, ['武器熟手', 'Weapon practice', '你拿在手上的武器攻击速度 +7%', '+7% attack speed with the weapon in your hand']);
+  add('w3', 'w2', -48, 125, 15, 800, 'exec', 'key', { wkA: 1 }, ['武器专精', 'Weapon mastery', '你拿在手上的武器得到它自己的绝招，换武器绝招也跟着换。', 'The weapon in your hand gets its own trick; change the weapon and the trick changes too.'],
+    { more: () => { const w = S.wp, K = TREE_WK[w]; try { return K ? T2(' 现在是' + TREE_WN[w] + '「' + K[0] + '」：' + K[1], ' Now (' + i18nT(TREE_WN[w]) + '): ' + TREE_WKE[w]) : ''; } catch (e) { return ''; } } });
   // ---- 生存 (right)
-  add('s1', 'root', 0, 120, { b: 1, lv: 1, c: 40, n: '强健体魄', g: 'hp', st: { hp: 30 }, d: '最大生命 +30' });
-  add('s2', 's1', 0, 110, { b: 1, lv: 3, c: 60, n: '疾行', g: 'spd', st: { spd: .04 }, d: '移动速度 +4%' });
-  add('s3', 's2', 0, 110, { b: 1, lv: 10, c: 150, n: '防弹衣', g: 'armor', st: { armor: .06 }, d: '受到的伤害 -6%' });
-  add('s4', 's3', 0, 115, { b: 1, lv: 16, c: 300, big: 1, n: '钢铁之躯', g: 'hp', st: { hpPct: .08 }, d: '最大生命 +8%' });
-  add('s5', 's4', 0, 110, { b: 1, lv: 24, c: 300, n: '背水一战', g: 'low', st: { lowArmor: .15 }, d: '生命低于 30% 时受到伤害再 -15%' });
-  add('s6', 's5', 0, 125, { b: 1, lv: 32, c: 1000, key: 1, n: '不死之身', g: 'undying', st: { undying: 1 }, d: '受到致命伤时保留 1 生命并无敌 3 秒（90 秒冷却）' });
-  add('sa1', 's1', -40, 105, { b: 1, lv: 2, c: 40, n: '耐力训练', g: 'sta', st: { sta: 15, staReg: 1.5 }, d: '最大体力 +15，体力回复 +1.5/秒' });
-  add('sa2', 'sa1', -40, 100, { b: 1, lv: 6, c: 70, n: '冲刺者', g: 'spd', st: { sprintCost: .2 }, d: '奔跑消耗的体力 -20%' });
-  add('sa3', 'sa2', -40, 100, { b: 1, lv: 8, c: 80, n: '节能', g: 'sta', st: { swingCost: .25 }, d: '挥砍消耗的体力 -25%' });
-  add('sa4', 'sa3', -40, 115, { b: 1, lv: 20, c: 800, key: 1, n: '烈焰翻滚', g: 'frenzy', st: { fireRoll: 1 }, d: '翻滚路过的地方留下火焰 3 秒，烧伤站在火里的敌人' });
-  add('sb1', 's3', 60, 105, { b: 1, lv: 8, c: 120, n: '闪避', g: 'spd', st: { dodge: .04 }, d: '受到攻击时有 4% 几率完全躲开' });
-  add('sb2', 'sb1', 60, 105, { b: 1, lv: 12, c: 200, big: 1, n: '急救专家', g: 'med', st: { medHeal: 30 }, d: '医疗包回复 +30（基础 50）' });
-  add('sb3', 'sb2', 60, 115, { b: 1, lv: 42, c: 1300, key: 1, n: '余烬护盾', g: 'undying', st: { shield: 1 }, d: '每 25 秒完全挡下一次伤害' });
-  add('sc1', 's4', -60, 105, { b: 1, lv: 16, c: 150, n: '再生', g: 'regen', st: { regen: .8 }, d: '战斗中也会每秒回复 0.8 生命（战斗中所有回血加起来每秒最多 3.5% 生命）' });
-  add('sc2', 'sc1', -60, 105, { b: 1, lv: 20, c: 300, big: 1, n: '嗜血', g: 'leech', st: { leech: 1 }, d: '每次击杀回复 2% 最大生命（战斗中所有回血加起来每秒最多 3.5% 生命）' });
-  add('sc3', 'sc2', -60, 115, { b: 1, lv: 28, c: 1000, key: 1, n: '背水狂暴', g: 'low', st: { berserk: 1 }, d: '生命低于 40% 时伤害 +30%' });
-  // ---- 生活 (left)
-  add('l1', 'root', 180, 120, { b: 2, lv: 1, c: 50, n: '求知', g: 'xp', st: { xp: .05 }, d: '获得经验 +5%' });
-  add('l2', 'l1', 180, 110, { b: 2, lv: 2, c: 40, n: '伐木采矿', g: 'loot', st: { gatherX: .35 }, d: '砍树、采矿时有 35% 几率多得一份' });
-  add('l3', 'l2', 180, 110, { b: 2, lv: 4, c: 60, n: '建筑大师', g: 'shop', st: { bcost: .12 }, d: '建造消耗 -12%' });
-  add('l4', 'l3', 180, 110, { b: 2, lv: 10, c: 100, n: '加固', g: 'armor', st: { bhp: .3 }, d: '建筑耐久 +30%' });
-  add('l5', 'l4', 180, 115, { b: 2, lv: 18, c: 250, big: 1, n: '炮塔专家', g: 'dmg', st: { tur: .35 }, d: '炮塔伤害 +35%' });
-  add('l6', 'l5', 180, 125, { b: 2, lv: 36, c: 1100, key: 1, n: '哨塔指挥官', g: 'crit', st: { sentry: 1 }, d: '炮塔射速翻倍，射程 +40%' });
-  add('la1', 'l1', -120, 105, { b: 2, lv: 14, c: 150, n: '讨价还价', g: 'coin', st: { shop: .06 }, d: '商人价格 -6%' });
-  add('la2', 'la1', -120, 110, { b: 2, lv: 20, c: 300, big: 1, n: '学者', g: 'xp', st: { xp: .1 }, d: '获得经验再 +10%' });
-  add('lb1', 'l2', 140, 105, { b: 2, lv: 6, c: 80, n: '农夫', g: 'loot', st: { farmX: .3 }, d: '收获农田时有 30% 几率多收一份' });
-  add('lb2', 'lb1', 140, 100, { b: 2, lv: 8, c: 80, n: '钓鱼达人', g: 'loot', st: { fishX: .25 }, d: '钓到鱼时有 25% 几率多钓一条' });
-  add('lb3', 'lb2', 140, 100, { b: 2, lv: 10, c: 100, n: '大厨', g: 'regen', st: { cookDur: .5 }, d: '吃料理得到的增益时间 +50%' });
-  add('lb4', 'lb3', 140, 105, { b: 2, lv: 12, c: 200, big: 1, n: '驯兽师', g: 'chosen', st: { petDmg: .2 }, d: '宠物伤害 +20%' });
-  add('lb5', 'lb4', 140, 115, { b: 2, lv: 30, c: 1000, key: 1, n: '兽王', g: 'chosen', st: { petDmg: .3, petHp: .4 }, d: '宠物伤害再 +30%，宠物生命 +40%' });
-  // ---- 武器专精 (down): one hub, then a fan of the seven weapons; their 专精 are ONE group — you can only own one
-  add('w0', 'root', 90, 120, { b: 3, lv: 1, c: 50, n: '武器精通', g: 'dmg', st: { dmg: .03 }, d: '所有武器伤害 +3%' });
-  ['pistol', 'rifle', 'sniper', 'shotgun', 'axe', 'pick', 'blade'].forEach((w, i) => { const a = 90 + (i - 3) * 20, nm = TREE_WN[w], K = TREE_WK[w];
-    add('w_' + w + '1', 'w0', a, 205, { b: 3, lv: 4, c: 80, n: nm + '专攻', g: 'dmg', wid: w, st: { ['wm_' + w]: .1 }, d: '拿' + nm + '时伤害 +10%' });
-    add('w_' + w + '2', 'w_' + w + '1', a, 120, { b: 3, lv: 9, c: 140, n: nm + '熟手', g: 'rate', wid: w, st: { ['wr_' + w]: .07 }, d: '拿' + nm + '时攻击速度 +7%' });
-    add('w_' + w + '3', 'w_' + w + '2', a, 135, { b: 3, lv: 15, c: 800, key: 1, ex: 'wm', wid: w, n: nm + '专精 · ' + K[0], g: 'exec', st: { ['wk_' + w]: 1 }, d: K[1] + '（武器专精只能选一种）' });
-  });
-  // the seven weapons added 6 Dec: a second fan in the gaps of the first, starting further out
-  ['smg', 'dmr', 'rocket', 'spear', 'trident', 'hammer', 'disc'].forEach((w, i) => { const a = 100 + (i - 3) * 20, nm = TREE_WN[w], K = TREE_WK[w];
-    add('w_' + w + '1', 'w0', a, 300, { b: 3, lv: 4, c: 80, n: nm + '专攻', g: 'dmg', wid: w, st: { ['wm_' + w]: .1 }, d: '拿' + nm + '时伤害 +10%' });
-    add('w_' + w + '2', 'w_' + w + '1', a, 120, { b: 3, lv: 9, c: 140, n: nm + '熟手', g: 'rate', wid: w, st: { ['wr_' + w]: .07 }, d: '拿' + nm + '时攻击速度 +7%' });
-    add('w_' + w + '3', 'w_' + w + '2', a, 135, { b: 3, lv: 15, c: 800, key: 1, ex: 'wm', wid: w, n: nm + '专精 · ' + K[0], g: 'exec', st: { ['wk_' + w]: 1 }, d: K[1] + '（武器专精只能选一种）' });
-  });
+  add('s1', 'root', 0, 130, 1, 40, 'hp', '', { hp: 40 }, ['强健体魄', 'Sturdy', '最大生命 +40', '+40 max life']);
+  add('s2', 's1', 0, 110, 3, 60, 'spd', '', { spd: .04 }, ['疾行', 'Swift', '移动速度 +4%', '+4% move speed']);
+  add('s3', 's2', 0, 110, 10, 150, 'armor', '', { armor: .06 }, ['防弹衣', 'Body armour', '受到的伤害 -6%', '-6% damage taken']);
+  add('s4', 's3', 0, 115, 16, 300, 'hp', 'big', { hpPct: .1 }, ['钢铁之躯', 'Iron body', '最大生命 +10%', '+10% max life']);
+  add('s5', 's4', 0, 110, 24, 300, 'low', '', { lowArmor: .15 }, ['背水一战', 'Last stand', '生命低于 30% 时受到伤害再 -15%', 'another -15% damage taken below 30% life']);
+  add('s6', 's5', 0, 125, 32, 1000, 'undying', 'key', { undying: 1 }, ['不死之身', 'Undying', '受到致命伤时保留 1 生命并无敌 3 秒（90 秒冷却）', 'A deadly hit leaves you with 1 life and 3 s of invulnerability (every 90 s)']);
+  add('s7', 's6', 0, 140, 60, 5000, 'undying', 'aw', { awWall: 1 }, ['觉醒 · 不灭', 'Awakening · Unbroken', '生命跌到 35% 以下时自动爆发：回复 30% 生命，震开并重伤 5 米内的敌人，6 秒内受到的伤害减半（60 秒冷却）', 'Below 35% life you burst by yourself: heal 30%, hurl back and wound everyone within 5 m, take half damage for 6 s (every 60 s)']);
+  add('sa1', 's1', -42, 108, 2, 40, 'sta', '', { sta: 20, staReg: 2 }, ['耐力训练', 'Endurance', '最大体力 +20，体力回复 +2/秒', '+20 max stamina, +2 stamina a second']);
+  add('sa2', 'sa1', -30, 105, 6, 70, 'spd', '', { sprintCost: .2, swingCost: .25 }, ['冲刺者', 'Sprinter', '奔跑消耗的体力 -20%，挥砍消耗的体力 -25%', 'Running costs 20% less stamina, swinging 25% less']);
+  add('sa3', 'sa2', -30, 115, 20, 800, 'frenzy', 'key', { fireRoll: 1 }, ['烈焰翻滚', 'Fire roll', '翻滚路过的地方留下火焰 3 秒，烧伤站在火里的敌人', 'Your roll leaves flames for 3 s that burn whoever stands in them']);
+  add('sb1', 's3', 55, 105, 8, 120, 'spd', '', { dodge: .05 }, ['闪避', 'Dodge', '受到攻击时有 5% 几率完全躲开', '5% chance to avoid an attack entirely']);
+  add('sb2', 'sb1', 35, 105, 12, 200, 'med', 'big', { medHeal: 40, thorn: .6 }, ['带刺的急救包', 'Medic with thorns', '医疗包回复 +40（基础 50）；近身打你的敌人会被反伤', '+40 life per medkit (base 50); enemies that hit you up close are hurt in return']);
+  add('sb3', 'sb2', 35, 118, 42, 1300, 'undying', 'key', { shield: 1 }, ['余烬护盾', 'Ember shield', '每 25 秒完全挡下一次伤害', 'Blocks one hit completely every 25 s']);
+  add('sc1', 's4', -55, 105, 16, 150, 'regen', '', { regen: 1 }, ['再生', 'Regeneration', '战斗中也会每秒回复 1 生命（战斗中所有回血加起来每秒最多 3.5% 生命）', '+1 life a second, in a fight too (all healing in a fight together is limited to 3.5% of your life a second)']);
+  add('sc2', 'sc1', -35, 105, 20, 300, 'leech', 'big', { leech: 1 }, ['嗜血', 'Bloodlust', '每次击杀回复 2% 最大生命（战斗中所有回血加起来每秒最多 3.5% 生命）', 'Every kill heals 2% of your life (all healing in a fight together is limited to 3.5% of your life a second)']);
+  add('sc3', 'sc2', -35, 118, 28, 1000, 'low', 'key', { berserk: 1 }, ['背水狂暴', 'Berserk', '生命低于 40% 时伤害 +30%', '+30% damage below 40% life']);
+  // ---- 生活 (upper left)
+  add('l1', 'root', -140, 150, 1, 50, 'xp', '', { xp: .06 }, ['求知', 'Curious', '获得经验 +6%', '+6% XP']);
+  add('l2', 'l1', -140, 110, 2, 40, 'loot', '', { gatherX: .35 }, ['伐木采矿', 'Logger and miner', '砍树、采矿时有 35% 几率多得一份', '35% chance of extra wood and ore']);
+  add('l3', 'l2', -140, 110, 4, 60, 'shop', '', { bcost: .12 }, ['建筑大师', 'Master builder', '建造消耗 -12%', '-12% building costs']);
+  add('l4', 'l3', -140, 120, 20, 300, 'xp', 'big', { xp: .1 }, ['学者', 'Scholar', '获得经验再 +10%', 'another +10% XP']);
+  add('l5', 'l4', -140, 125, 28, 1000, 'regen', 'key', { feast: 1 }, ['药膳', 'Healing kitchen', '吃了增益料理，效果还在的时候：伤害 +12%，受到的伤害 -8%', 'While the effect of a dish lasts: +12% damage, -8% damage taken']);
+  add('l6', 'l5', -140, 140, 60, 5000, 'loot', 'aw', { gatherX: .3, farmX: .5, fishX: .4, xp: .1 }, ['觉醒 · 丰饶', 'Awakening · Plenty', '砍树、采矿、农田、钓鱼多得一份的几率大增，获得经验 +10%', 'Much better chances of extra wood, ore, crops and fish, +10% XP']);
+  add('la1', 'l3', -195, 110, 14, 150, 'coin', '', { shop: .06 }, ['讨价还价', 'Haggler', '商人价格 -6%', '-6% shop prices']);
+  add('lb1', 'l1', -195, 108, 6, 80, 'loot', '', { farmX: .3 }, ['农夫', 'Farmer', '收获农田时有 30% 几率多收一份', '30% chance of an extra harvest']);
+  add('lb2', 'lb1', -170, 105, 8, 80, 'loot', '', { fishX: .25 }, ['钓鱼达人', 'Angler', '钓到鱼时有 25% 几率多钓一条', '25% chance of a second fish']);
+  add('lb3', 'l3', -85, 108, 10, 100, 'regen', '', { cookDur: .5 }, ['大厨', 'Chef', '吃料理得到的增益时间 +50%', 'Effects of dishes last 50% longer']);
+  // ---- 召唤 (left)
+  add('m1', 'root', 172, 150, 3, 50, 'chosen', '', { petDmg: .15 }, ['驯兽师', 'Beast tamer', '宠物伤害 +15%', '+15% pet damage']);
+  add('m2', 'm1', 172, 110, 7, 80, 'chosen', '', { mate: .15 }, ['战友', 'Comrades', '伙伴伤害 +15%', '+15% companion damage']);
+  add('m3', 'm2', 172, 115, 14, 300, 'undying', 'big', { ghost: 1 }, ['亡魂随从', 'Ghost servants', '击杀有 12% 几率唤出一个亡魂，8 秒内不停攻击附近的敌人，最多 3 个', '12% of your kills raise a ghost that strikes enemies nearby for 8 s, at most 3']);
+  add('m4', 'm3', 172, 110, 20, 300, 'undying', '', { ghD: .4, ghCap: 1 }, ['怨念', 'Grudge', '亡魂伤害 +40%，最多再多 1 个', '+40% ghost damage, one more ghost']);
+  add('m5', 'm4', 172, 125, 30, 1100, 'dbl', 'key', { clone: 1 }, ['影分身', 'Shadow double', '放武器技能时分出一个影子，10 秒内跟着你一起攻击，造成你 30% 的伤害', 'Your weapon skill splits off a shadow that fights beside you for 10 s with 30% of your damage']);
+  add('m6', 'm5', 172, 140, 60, 5000, 'undying', 'aw', { awLeg: 1, ghCap: 4, ghCh: .2, ghR: .6 }, ['觉醒 · 亡灵军团', 'Awakening · Legion', '亡魂出现的几率大增，最多再多 4 个，攻击快 60%；打首领时每 5 秒自己来一个', 'Ghosts rise far more often, four more of them, 60% faster; against a boss one comes by itself every 5 s']);
+  add('ma1', 'm1', 125, 105, 10, 100, 'armor', '', { bhp: .3 }, ['加固', 'Reinforced', '建筑耐久 +30%', '+30% building durability']);
+  add('ma2', 'ma1', 150, 105, 18, 250, 'dmg', 'big', { tur: .35 }, ['炮塔专家', 'Turret expert', '炮塔伤害 +35%', '+35% turret damage']);
+  add('ma3', 'ma2', 150, 118, 36, 1100, 'crit', 'key', { sentry: 1 }, ['哨塔指挥官', 'Sentry commander', '炮塔射速翻倍，射程 +40%', 'Turrets fire twice as fast and reach 40% further']);
+  add('mb1', 'm3', 215, 105, 16, 150, 'hp', '', { petHp: .4 }, ['厚皮', 'Thick hide', '宠物生命 +40%', '+40% pet life']);
+  add('mb2', 'mb1', 190, 115, 30, 1000, 'chosen', 'key', { petDmg: .5 }, ['兽王', 'Beast king', '宠物伤害 +50%', '+50% pet damage']);
+  // ---- 元素 (down): a hub and four arms
+  add('e0', 'root', 90, 135, 2, 50, 'frenzy', '', { elA: .1 }, ['元素亲和', 'Attunement', '所有元素伤害 +10%（天赋、配件核心、洗练的元素都算）', '+10% elemental damage (talents, attachment cores and gear lines)']);
+  add('p1', 'e0', 155, 150, 4, 80, 'leech', '', { elP: 1 }, ['淬毒', 'Venom', '攻击让敌人中毒，可以一直叠到 10 层，层数越多越痛，持续 5 秒', 'Your hits poison, up to 10 layers; the more layers the worse it hurts, for 5 s']);
+  add('p2', 'p1', 150, 110, 9, 140, 'leech', '', { pCap: 5 }, ['剧毒', 'Strong venom', '毒最多叠到 15 层', 'Poison reaches 15 layers']);
+  add('p3', 'p2', 145, 115, 15, 320, 'leech', 'big', { pSpread: 1 }, ['传染', 'Contagion', '中毒的敌人死掉时爆开毒雾，伤害 4 米内的敌人，并把一半的毒传给它们', 'A poisoned enemy that dies bursts: it wounds everyone within 4 m and passes half its poison on']);
+  add('p4', 'p3', 140, 110, 22, 260, 'low', '', { pVul: .01 }, ['腐蚀', 'Corrosion', '每层毒让敌人多受 1% 伤害，最多 12%', 'Every layer of poison makes the enemy take 1% more damage, at most 12%']);
+  add('p5', 'p4', 135, 122, 30, 1100, 'exec', 'key', { pBoom: 1 }, ['毒爆', 'Toxic burst', '毒叠满时炸开一次，造成大量伤害（同一个敌人每 6 秒一次，毒不会消失）', 'Poison at full layers bursts for heavy damage (once every 6 s per enemy, the poison stays)']);
+  add('p6', 'p5', 130, 140, 60, 5000, 'leech', 'aw', { awPois: 1, pCap: 10 }, ['觉醒 · 瘟疫', 'Awakening · Plague', '毒的层数上限再 +10，对首领的毒伤 +40%，中毒的敌人伤害降低 10%', 'Ten more layers, +40% poison damage to bosses, poisoned enemies deal 10% less']);
+  add('f1', 'e0', 115, 140, 4, 80, 'frenzy', '', { elF: 1 }, ['引燃', 'Ignite', '攻击会点燃敌人，烧 3 秒', 'Your hits set enemies on fire for 3 s']);
+  add('f2', 'f1', 112, 110, 9, 140, 'frenzy', '', { fHot: .5 }, ['烈焰', 'Blaze', '燃烧伤害 +50%，多烧 2 秒', '+50% burn damage, 2 s longer']);
+  add('f3', 'f2', 108, 115, 15, 320, 'frenzy', 'big', { fBoom: 1 }, ['爆燃', 'Combustion', '着火的敌人死掉时爆炸，炸伤并点燃 3.5 米内的敌人', 'A burning enemy that dies explodes and ignites everyone within 3.5 m']);
+  add('f4', 'f3', 106, 110, 22, 260, 'dmg', '', { fVul: .08 }, ['助燃', 'Fuel', '对着火的敌人伤害 +8%', '+8% damage to burning enemies']);
+  add('f5', 'f4', 104, 122, 30, 1100, 'frenzy', 'key', { meteor: 1 }, ['陨石', 'Meteor', '每击杀 12 个敌人，一颗陨石砸向敌人最多的地方（战斗中也会自己慢慢累积）', 'After 12 kills a meteor falls where most enemies stand (a fight fills it slowly too)']);
+  add('f6', 'f5', 102, 140, 60, 5000, 'frenzy', 'aw', { awFire: 1 }, ['觉醒 · 烈日', 'Awakening · Sun', '战斗时你身边 5.5 米是一片火海，里面的敌人一直燃烧受伤', 'In a fight the ground 5.5 m around you is a sea of fire that keeps burning every enemy in it']);
+  add('t1', 'e0', 65, 140, 4, 80, 'sta', '', { elT: 1 }, ['导电', 'Conductor', '暴击时（或 12% 几率）放出闪电，打中目标和附近 1 个敌人', 'Critical hits (and 12% of the others) release lightning that strikes the target and one enemy nearby']);
+  add('t2', 't1', 68, 110, 9, 140, 'sta', '', { tJump: 2 }, ['连锁', 'Chain', '闪电多跳 2 个敌人', 'Lightning jumps to 2 more enemies']);
+  add('t3', 't2', 72, 115, 15, 320, 'sta', 'big', { tShock: .08 }, ['感电', 'Shocked', '被闪电打中的敌人 4 秒内多受 8% 伤害', 'Enemies struck by lightning take +8% damage for 4 s']);
+  add('t4', 't3', 74, 110, 22, 260, 'crit', '', { crit: .05 }, ['蓄能', 'Charged', '暴击率 +5%', '+5% critical chance']);
+  add('t5', 't4', 76, 122, 30, 1100, 'sta', 'key', { bolt: 1 }, ['落雷', 'Thunderbolt', '打够伤害就引来一道落雷，劈中目标和 2.5 米内的敌人（大约每 2 秒一次）', 'Deal enough damage and a bolt strikes the target and everyone within 2.5 m (about every 2 s)']);
+  add('t6', 't5', 78, 140, 60, 5000, 'sta', 'aw', { awThun: 1 }, ['觉醒 · 雷神', 'Awakening · Thunder God', '放武器技能时，14 米内最多 8 个敌人同时被雷劈中；战斗中每 10 秒也会来一次', 'Your weapon skill brings lightning down on up to 8 enemies within 14 m; in a fight also every 10 s']);
+  add('i1', 'e0', 25, 150, 4, 80, 'armor', '', { elI: 1 }, ['寒气', 'Chill', '攻击让敌人变慢，寒气积满就冻住 1.6 秒（首领冻不住，改成 3 秒内多受 10% 伤害）', 'Your hits slow; enough chill freezes for 1.6 s (bosses do not freeze but take +10% damage for 3 s)']);
+  add('i2', 'i1', 30, 110, 9, 140, 'armor', '', { iDeep: .3 }, ['深寒', 'Deep cold', '更快冻住敌人', 'Freezes sooner']);
+  add('i3', 'i2', 35, 115, 15, 320, 'rare', 'big', { iShat: .35 }, ['碎冰', 'Shatter', '对冻住的敌人伤害 +35%；冻住的敌人死掉时碎开，冰片打伤 3 米内的敌人', '+35% damage to frozen enemies; one that dies frozen shatters and wounds everyone within 3 m']);
+  add('i4', 'i3', 40, 110, 22, 260, 'armor', '', { iArm: .12 }, ['冰甲', 'Ice armour', '变慢的敌人对你的伤害 -12%', 'Slowed enemies deal 12% less damage to you']);
+  add('i5', 'i4', 45, 122, 30, 1100, 'rare', 'key', { nova: 1 }, ['冰霜新星', 'Frost nova', '战斗中每 8 秒，身边 5 米爆开一圈冰刺，伤害敌人并带来大量寒气', 'Every 8 s of a fight a ring of ice bursts 5 m around you, wounding and chilling']);
+  add('i6', 'i5', 50, 140, 60, 5000, 'armor', 'aw', { awIce: 1 }, ['觉醒 · 冰河', 'Awakening · Ice Age', '你身边 8 米的敌人一直变慢、不断积累寒气；首领也会被冻住（12 秒一次）；对变慢的敌人伤害 +12%', 'Enemies within 8 m of you are always slow and gather chill; bosses freeze too (every 12 s); +12% damage to slowed enemies']);
 })();
 const TREE_BY = {}; TREE.forEach(n => TREE_BY[n.id] = n);
 let TS = {};
 const ts = k => HCIN ? hcTs(k) : TS[k] || 0;
 const treeRank = id => (S.tal && S.tal[id]) | 0;
 
-const nodeCoin = n => n.c;
+const nodeCoin = n => S.talP && S.talP[n.id] ? 0 : n.c;   // a star you once paid for costs no coins again (second set, re-learning)
 const branchSpent = b => TREE.reduce((a, n) => a + (n.b === b && treeRank(n.id) ? n.pt : 0), 0);
 const treeSpent = () => TREE.reduce((a, n) => a + (treeRank(n.id) ? n.pt : 0), 0);
 const treeMaxTotal = () => TREE.reduce((a, n) => a + n.pt, 0);
-const pointsEarned = L => L < 2 ? 0 : 1 + Math.floor((L - 2) * .6);   /* Lv.2 → 1 … Lv.99 → 59 */
+const pointsEarned = L => L < 2 ? 0 : 1 + Math.floor((L - 2) * .7);   /* Lv.2 → 1 … Lv.99 → 68 */
 function recalcTree() {
   const o = {};
   TREE.forEach(n => { const r = treeRank(n.id); if (r) for (const k in n.st) o[k] = (o[k] || 0) + n.st[k] * r; });
+  TREE_RES.forEach((R, b) => { const p = branchSpent(b); R.forEach(q => { if (p >= q[0]) for (const k in q[1]) o[k] = (o[k] || 0) + q[1][k]; }); });
+  if (o.wmA || o.wrA || o.wkA) for (const w in WEAP) { if (o.wmA) o['wm_' + w] = o.wmA; if (o.wrA) o['wr_' + w] = o.wrA; if (o.wkA) o['wk_' + w] = 1; }
   TS = o;
 }
 // why a talent can't be upgraded right now ('' = it can)
@@ -4644,10 +4699,10 @@ function nodeBlock(n) {
   if (treeRank(n.id)) return '已点亮';
   if (S.level < n.lv) return 'Lv.' + n.lv + ' 解锁';
   if (!treeLinked(n)) return '要先点亮和它相连的天赋';
-  if (n.ex && TREE.some(m => m.ex === n.ex && treeRank(m.id))) return '武器专精只能选一种（先洗掉另一个）';
+  if (n.aw && TREE.some(m => m.aw && treeRank(m.id))) return '觉醒只能选一个（先洗掉另一个）';
   if (n.key && treeKeys() >= TREE_KEY_MAX) return '大天赋最多同时 ' + TREE_KEY_MAX + ' 个';
   if (S.tp < n.pt) return '天赋点不够（需要 ' + n.pt + ' 点）';
-  if (S.coin < n.c) return '余烬币不足（需 ' + n.c + '）';
+  if (S.coin < nodeCoin(n)) return '余烬币不足（需 ' + nodeCoin(n) + '）';
   return '';
 }
 const WUP = {"pistol":[{},{"metal":1,"powder":1,"coin":17},{"metal":1,"powder":1,"coin":20},{"metal":2,"powder":1,"coin":40},{"metal":3,"powder":1,"circuit":1,"coin":45},{"metal":3,"powder":1,"circuit":1,"coin":55,"heart":1},{"metal":4,"powder":1,"circuit":1,"coin":95},{"metal":5,"powder":1,"circuit":1,"coin":110},{"metal":6,"powder":1,"circuit":1,"coin":170},{"metal":7,"powder":1,"circuit":1,"steel":1,"coin":200},{"metal":8,"powder":1,"circuit":1,"steel":1,"coin":230,"heart":1},{"metal":10,"powder":1,"circuit":1,"steel":1,"coin":340},{"metal":11,"powder":2,"circuit":2,"steel":1,"coin":400},{"metal":14,"powder":2,"circuit":2,"steel":1,"shade":1,"coin":560},{"metal":16,"powder":2,"circuit":3,"steel":1,"shade":1,"coin":650},{"metal":19,"powder":3,"circuit":3,"steel":1,"shade":1,"coin":770,"heart":2},{"metal":20,"powder":4,"circuit":4,"steel":2,"shade":1,"coin":1050},{"metal":25,"powder":4,"circuit":5,"steel":2,"shade":1,"coin":1250},{"metal":30,"powder":5,"circuit":6,"steel":3,"shade":1,"crystal":1,"coin":1650},{"metal":35,"powder":6,"circuit":7,"steel":3,"shade":1,"crystal":1,"coin":1950},{"metal":45,"powder":7,"circuit":9,"steel":4,"shade":1,"crystal":1,"coin":2300,"heart":3},{"metal":50,"powder":8,"circuit":11,"steel":5,"shade":1,"crystal":1,"coin":3050},{"metal":60,"powder":10,"circuit":13,"steel":6,"shade":1,"crystal":1,"coin":3550},{"metal":75,"powder":12,"circuit":17,"steel":8,"shade":1,"crystal":1,"coin":4700},{"metal":85,"powder":14,"circuit":20,"steel":9,"shade":1,"crystal":2,"coin":5500}],"rifle":[{"metal":30,"wood":20,"powder":3,"coin":200},{"metal":1,"wood":1,"coin":25},{"metal":2,"wood":2,"powder":1,"coin":25},{"metal":3,"wood":3,"powder":1,"coin":55},{"metal":4,"wood":4,"powder":1,"coin":65},{"metal":4,"wood":5,"powder":1,"circuit":1,"coin":75,"heart":1},{"metal":5,"wood":6,"powder":1,"circuit":1,"coin":120},{"metal":6,"wood":7,"powder":1,"circuit":1,"coin":150},{"metal":8,"wood":8,"powder":1,"circuit":1,"steel":1,"coin":230},{"metal":9,"wood":9,"powder":1,"circuit":1,"steel":1,"coin":260},{"metal":11,"wood":11,"powder":2,"circuit":1,"steel":1,"coin":310,"heart":2},{"metal":13,"wood":13,"powder":2,"circuit":2,"steel":1,"plate":1,"coin":450},{"metal":15,"wood":15,"powder":2,"circuit":2,"steel":1,"plate":1,"coin":530},{"metal":18,"wood":18,"powder":3,"circuit":3,"steel":1,"plate":1,"coin":750},{"metal":20,"wood":20,"powder":3,"circuit":4,"steel":2,"plate":1,"coin":870},{"metal":25,"wood":25,"powder":4,"circuit":4,"steel":2,"plate":1,"serum":1,"coin":1000,"heart":3},{"metal":30,"wood":30,"powder":5,"circuit":6,"steel":3,"plate":1,"serum":1,"coin":1400},{"metal":35,"wood":35,"powder":6,"circuit":6,"steel":3,"plate":1,"serum":2,"coin":1650},{"metal":40,"wood":40,"powder":7,"circuit":8,"steel":4,"plate":1,"serum":3,"coin":2250},{"metal":50,"wood":50,"powder":8,"circuit":10,"steel":4,"plate":1,"serum":3,"coin":2600},{"metal":60,"wood":55,"powder":9,"circuit":12,"steel":5,"plate":1,"serum":4,"crystal":1,"coin":3050,"heart":4},{"metal":70,"wood":70,"powder":11,"circuit":15,"steel":7,"plate":1,"serum":5,"crystal":1,"coin":4050},{"metal":80,"wood":80,"powder":13,"circuit":18,"steel":8,"plate":1,"serum":5,"crystal":2,"coin":4750},{"metal":100,"wood":95,"powder":16,"circuit":25,"steel":10,"plate":1,"serum":7,"crystal":2,"coin":6250},{"metal":120,"wood":110,"powder":18,"circuit":25,"steel":12,"plate":1,"serum":8,"crystal":2,"coin":7350}],"sniper":[{"metal":40,"circuit":6,"steel":2,"coin":600},{"metal":1,"circuit":1,"coin":25},{"metal":2,"circuit":1,"coin":30},{"metal":3,"circuit":1,"coin":60},{"metal":4,"circuit":1,"coin":75},{"metal":4,"circuit":1,"steel":1,"coin":85,"heart":1},{"metal":5,"circuit":1,"steel":1,"coin":140},{"metal":6,"circuit":1,"steel":1,"coin":170},{"metal":7,"circuit":2,"steel":1,"coin":260},{"metal":9,"circuit":2,"steel":1,"coin":300},{"metal":10,"circuit":2,"steel":1,"crystal":1,"coin":350,"heart":2},{"metal":12,"circuit":3,"steel":1,"crystal":1,"coin":520},{"metal":14,"circuit":3,"steel":2,"crystal":1,"shade":1,"coin":610},{"metal":17,"circuit":5,"steel":2,"crystal":1,"shade":1,"coin":860},{"metal":20,"circuit":5,"steel":3,"crystal":1,"shade":1,"coin":1000},{"metal":25,"circuit":6,"steel":3,"crystal":1,"shade":1,"coin":1150,"heart":3},{"metal":30,"circuit":8,"steel":4,"crystal":1,"shade":1,"coin":1600},{"metal":35,"circuit":10,"steel":5,"crystal":1,"shade":1,"coin":1900},{"metal":40,"circuit":13,"steel":6,"crystal":1,"shade":1,"core":1,"coin":2550},{"metal":45,"circuit":15,"steel":7,"crystal":1,"shade":1,"core":1,"coin":3000},{"metal":55,"circuit":17,"steel":8,"crystal":1,"shade":1,"core":1,"coin":3500,"heart":4},{"metal":65,"circuit":20,"steel":10,"crystal":2,"shade":1,"core":1,"coin":4650},{"metal":80,"circuit":25,"steel":12,"crystal":2,"shade":1,"core":1,"coin":5450},{"metal":95,"circuit":35,"steel":15,"crystal":3,"shade":1,"core":1,"coin":7200},{"metal":110,"circuit":40,"steel":18,"crystal":3,"shade":1,"core":1,"coin":8450}],"shotgun":[{"wood":30,"metal":25,"powder":5,"coin":260},{"wood":1,"metal":1,"powder":1,"coin":20},{"wood":2,"metal":2,"powder":1,"coin":25},{"wood":4,"metal":4,"powder":1,"coin":50},{"wood":5,"metal":4,"powder":1,"coin":60},{"wood":5,"metal":5,"powder":1,"coin":70,"heart":1},{"wood":7,"metal":6,"powder":1,"steel":1,"coin":120},{"wood":8,"metal":7,"powder":1,"steel":1,"coin":140},{"wood":9,"metal":9,"powder":1,"steel":1,"coin":210},{"wood":11,"metal":10,"powder":1,"steel":1,"plate":1,"coin":250},{"wood":13,"metal":12,"powder":2,"steel":1,"plate":1,"coin":290,"heart":2},{"wood":15,"metal":14,"powder":2,"steel":1,"plate":1,"coin":430},{"wood":18,"metal":17,"powder":2,"steel":1,"plate":1,"coin":500},{"wood":20,"metal":20,"powder":3,"steel":1,"plate":1,"coin":710},{"wood":25,"metal":25,"powder":3,"steel":2,"plate":1,"magma":1,"coin":830},{"wood":30,"metal":25,"powder":4,"steel":2,"plate":1,"magma":1,"coin":970,"heart":3},{"wood":35,"metal":35,"powder":4,"steel":2,"plate":1,"magma":1,"coin":1350},{"wood":40,"metal":40,"powder":5,"steel":3,"plate":1,"magma":1,"coin":1550},{"wood":50,"metal":45,"powder":6,"steel":4,"plate":1,"magma":1,"serum":1,"coin":2100},{"wood":60,"metal":55,"powder":7,"steel":4,"plate":1,"magma":1,"serum":2,"coin":2450},{"wood":70,"metal":65,"powder":9,"steel":5,"plate":1,"magma":1,"serum":3,"coin":2900,"heart":4},{"wood":80,"metal":80,"powder":11,"steel":6,"plate":1,"magma":1,"serum":4,"coin":3850},{"wood":95,"metal":90,"powder":12,"steel":7,"plate":1,"magma":1,"serum":5,"coin":4500},{"wood":110,"metal":110,"powder":15,"steel":10,"plate":1,"magma":1,"serum":7,"coin":5950},{"wood":130,"metal":130,"powder":18,"steel":11,"plate":1,"magma":1,"serum":8,"coin":6950}],"axe":[{},{"wood":1,"metal":1,"coin":18},{"wood":3,"metal":1,"coin":20},{"wood":5,"metal":2,"coin":45},{"wood":6,"metal":3,"coin":50},{"wood":7,"metal":3,"coin":60,"heart":1},{"wood":9,"metal":4,"steel":1,"coin":100},{"wood":10,"metal":4,"steel":1,"coin":120},{"wood":13,"metal":5,"steel":1,"coin":180},{"wood":15,"metal":6,"steel":1,"coin":210},{"wood":17,"metal":7,"steel":1,"venom":1,"coin":250,"heart":1},{"wood":20,"metal":9,"steel":1,"venom":1,"coin":360},{"wood":25,"metal":10,"steel":1,"venom":1,"coin":420},{"wood":30,"metal":12,"steel":1,"venom":1,"coin":600},{"wood":35,"metal":14,"steel":1,"venom":1,"plate":1,"coin":700},{"wood":40,"metal":17,"steel":2,"venom":1,"plate":1,"coin":820,"heart":2},{"wood":50,"metal":20,"steel":2,"venom":1,"plate":1,"coin":1150},{"wood":55,"metal":25,"steel":2,"venom":1,"plate":1,"coin":1300},{"wood":65,"metal":30,"steel":3,"venom":1,"plate":1,"coin":1800},{"wood":80,"metal":35,"steel":4,"venom":1,"plate":1,"magma":1,"coin":2100},{"wood":90,"metal":40,"steel":4,"venom":1,"plate":1,"magma":1,"coin":2450,"heart":3},{"wood":110,"metal":45,"steel":5,"venom":1,"plate":1,"magma":1,"coin":3250},{"wood":130,"metal":55,"steel":6,"venom":1,"plate":1,"magma":1,"coin":3800},{"wood":150,"metal":65,"steel":8,"venom":1,"plate":1,"magma":1,"coin":5000},{"wood":180,"metal":75,"steel":9,"venom":1,"plate":1,"magma":1,"coin":5850}],"pick":[{"metal":30,"wood":15,"coin":150},{"metal":1,"wood":1,"coin":19},{"metal":2,"wood":2,"coin":20},{"metal":4,"wood":3,"circuit":1,"coin":45},{"metal":4,"wood":3,"circuit":1,"coin":55},{"metal":5,"wood":4,"circuit":1,"coin":65,"heart":1},{"metal":6,"wood":5,"circuit":1,"coin":110},{"metal":7,"wood":6,"circuit":1,"steel":1,"coin":120},{"metal":9,"wood":7,"circuit":1,"steel":1,"coin":190},{"metal":10,"wood":8,"circuit":1,"steel":1,"coin":220},{"metal":12,"wood":9,"circuit":1,"steel":1,"plate":1,"coin":260,"heart":2},{"metal":14,"wood":11,"circuit":1,"steel":1,"plate":1,"coin":380},{"metal":17,"wood":13,"circuit":2,"steel":1,"plate":1,"coin":450},{"metal":20,"wood":15,"circuit":2,"steel":1,"plate":1,"magma":1,"coin":630},{"metal":25,"wood":18,"circuit":3,"steel":1,"plate":1,"magma":1,"coin":740},{"metal":30,"wood":20,"circuit":3,"steel":2,"plate":1,"magma":1,"coin":870,"heart":3},{"metal":35,"wood":25,"circuit":4,"steel":2,"plate":1,"magma":1,"coin":1200},{"metal":40,"wood":30,"circuit":5,"steel":3,"plate":1,"magma":1,"coin":1400},{"metal":50,"wood":35,"circuit":6,"steel":3,"plate":1,"magma":1,"coin":1900},{"metal":55,"wood":40,"circuit":7,"steel":4,"plate":1,"magma":1,"crystal":1,"coin":2200},{"metal":65,"wood":50,"circuit":8,"steel":4,"plate":1,"magma":1,"crystal":1,"coin":2600,"heart":4},{"metal":80,"wood":60,"circuit":11,"steel":6,"plate":1,"magma":1,"crystal":1,"coin":3450},{"metal":95,"wood":70,"circuit":13,"steel":7,"plate":1,"magma":1,"crystal":1,"coin":4050},{"metal":110,"wood":80,"circuit":17,"steel":9,"plate":1,"magma":1,"crystal":1,"coin":5300},{"metal":130,"wood":95,"circuit":20,"steel":10,"plate":1,"magma":1,"crystal":2,"coin":6250}],"blade":[{"metal":40,"steel":1,"serum":1,"coin":400},{"metal":1,"coin":25},{"metal":2,"coin":30},{"metal":4,"coin":60},{"metal":4,"serum":1,"coin":70},{"metal":5,"serum":1,"steel":1,"coin":80,"heart":1},{"metal":6,"serum":1,"steel":1,"coin":140},{"metal":7,"serum":1,"steel":1,"coin":160},{"metal":8,"serum":1,"steel":1,"coin":250},{"metal":10,"serum":1,"steel":1,"venom":1,"coin":290},{"metal":12,"serum":1,"steel":1,"venom":1,"coin":340,"heart":2},{"metal":14,"serum":1,"steel":1,"venom":1,"coin":500},{"metal":16,"serum":1,"steel":1,"venom":1,"shade":1,"coin":580},{"metal":20,"serum":1,"steel":2,"venom":1,"shade":1,"coin":820},{"metal":25,"serum":1,"steel":2,"venom":1,"shade":1,"coin":960},{"metal":25,"serum":2,"steel":2,"venom":1,"shade":1,"coin":1100,"heart":3},{"metal":35,"serum":2,"steel":3,"venom":1,"shade":1,"crystal":1,"coin":1550},{"metal":40,"serum":3,"steel":3,"venom":1,"shade":1,"crystal":1,"coin":1800},{"metal":45,"serum":3,"steel":4,"venom":1,"shade":1,"crystal":1,"coin":2450},{"metal":55,"serum":4,"steel":5,"venom":1,"shade":1,"crystal":1,"coin":2850},{"metal":65,"serum":5,"steel":6,"venom":1,"shade":1,"crystal":1,"coin":3350,"heart":4},{"metal":75,"serum":6,"steel":7,"venom":1,"shade":1,"crystal":1,"coin":4450},{"metal":90,"serum":7,"steel":9,"venom":1,"shade":1,"crystal":2,"coin":5250},{"metal":110,"serum":9,"steel":11,"venom":1,"shade":1,"crystal":2,"coin":6900},{"metal":130,"serum":10,"steel":13,"venom":1,"shade":1,"crystal":3,"coin":8050}]};
@@ -29907,7 +29962,7 @@ function abyCloneMake() { abyCloneDrop(); try {
 function abyCloneDrop() { if (!ACL.g) return; try { const g = ACL.g; burst(g.position.x, 1, g.position.z, 0x9a6aff, 12, 3); scene.remove(g); ACL.mat.dispose(); } catch (e) { } ACL.g = null; ACL.src = []; ACL.dst = []; }
 function abyCloneHit(z) { if (!ACL.g) return; ACL.hit = { x: z.pos.x, z: z.pos.z }; ACL.hitT = .28;
   try { const g = ACL.g; skSlash(z.pos.x, (player.pos.y || 0) + 1, z.pos.z, z.pos.x - g.position.x, z.pos.z - g.position.z, 1.4, 0xb08aff, .35, .3); } catch (e) { burst(z.pos.x, 1, z.pos.z, 0xb08aff, 8, 3); } }
-function abyCloneTick(dt) { const on = typeof abyOn === 'function' && abyOn() && ABY.fl && ABY.fl.cloneOn > ABY.t && aN('b_clone');
+function abyCloneTick(dt) { const on = typeof abyOn === 'function' && abyOn() && ABY.fl && ABY.fl.cloneOn > ABY.t && aN('b_clone') || (typeof tlCloneOn === 'function' && tlCloneOn());
   if (on && !ACL.g) abyCloneMake();
   if (!ACL.g) return; const g = ACL.g;
   ACL.a = Math.max(0, Math.min(1, ACL.a + (on ? dt * 4 : -dt * 3))); ACL.mat.opacity = .55 * ACL.a;
@@ -40862,8 +40917,9 @@ poseMelee = (o => function (R, k, bob, T) { if (T) return o.apply(this, argument
    - old saves: the old ranks are refunded in coins once (TREE_OLD_C × 1.6^rank), points are recounted by the new curve. */
 const TAL = { sel: 'root', vx: 0, vy: 0, k: .7, fit: 0, ptr: new Map(), pd: null, moved: 0, sc: 0, inS: 0, inM: 0, hunt: 0, huntT: 0, bl: 0, blT: -9, hits: [], ric: 0,
   ghosts: [], fire: [], fireT: 0, refund: 0 };
-const TAL_BC = ['#ff6a3a', '#4fc3a1', '#ffc94a', '#8fb7ff'], TAL_BN = ['战斗', '生存', '生活', '武器专精'];
-const talKind = n => n.id === 'root' ? '起点' : n.key ? '大天赋' : n.big ? '核心天赋' : '普通天赋';
+const TAL_BC = ['#ff6a3a', '#4fc3a1', '#ffc94a', '#b79bff', '#6fd8ff'], TAL_AC = { f: '#ff8a3a', t: '#9fb4ff', i: '#7fdcff', p: '#96dc5a' };
+const talBN = b => T2(TREE_ROUTE[b][0], TREE_ROUTE[b][1]), talCol = n => n.b < 0 ? '#ffffff' : n.b === 3 && TAL_AC[n.id[0]] || TAL_BC[n.b];
+const talKind = n => n.id === 'root' ? T2('起点', 'Start') : n.aw ? T2('觉醒', 'Awakening') : n.key ? T2('大天赋', 'Major star') : n.big ? T2('核心天赋', 'Core star') : T2('普通天赋', 'Star');
 // ---------- rules
 function talLit() { const s = new Set(['root']); TREE.forEach(n => { if (treeRank(n.id)) s.add(n.id); }); return s; }
 function talCanRemove(n) {
@@ -40875,12 +40931,13 @@ function talCanRemove(n) {
 const talUnCost = () => 80 * S.level;
 buyNode = function (id) {
   const n = TREE_BY[id]; if (!n) return; const blk = nodeBlock(n); if (blk) { feed(blk, '#ff9b8a'); return; }
-  const hp0 = maxHpNow(); S.coin -= n.c; S.tal[id] = 1; S.tp -= n.pt; recalcTree(); feed('点亮了「' + n.n + '」', TAL_BC[n.b] || '#fff');
+  const hp0 = maxHpNow(); S.coin -= nodeCoin(n); (S.talP || (S.talP = {}))[id] = 1; S.tal[id] = 1; S.tp -= n.pt; recalcTree(); feed(T2('点亮了「' + n.n + '」', 'Lit: ' + n.n), talCol(n));
   S.hp += Math.max(0, maxHpNow() - hp0); try { sfx.build(); } catch (e) { } refreshHud(); talPing(n); renderTalents(); saveGame();
 };
+function talMsg(t, c) { const d = TAL.el; if (!d) { feed(t, c); return; } const o = d.querySelector('.t2ms'); if (o) o.remove(); const m = document.createElement('div'); m.className = 't2ms'; m.style.color = c; m.textContent = t; d.appendChild(m); setTimeout(() => m.remove(), 2400); }
 function talUnlearn(id) {
   const n = TREE_BY[id]; if (!n || !talCanRemove(n)) return; const c = talUnCost(); if (S.coin < c) { feed('余烬币不足（需 ' + c + '）', '#ff9b8a'); return; }
-  S.coin -= c; delete S.tal[id]; S.tp += n.pt; recalcTree(); S.maxHp = maxHpNow(); S.hp = Math.min(S.hp, S.maxHp); feed('洗掉了「' + n.n + '」，返还 ' + n.pt + ' 天赋点', '#c28bff');
+  S.coin -= c; delete S.tal[id]; S.tp += n.pt; recalcTree(); S.maxHp = maxHpNow(); S.hp = Math.min(S.hp, S.maxHp); feed(T2('洗掉了「' + n.n + '」，返还 ' + n.pt + ' 天赋点', 'Removed ' + n.n + ', ' + n.pt + ' points back'), '#c28bff');
   refreshHud(); renderTalents(); saveGame();
 }
 resetTalents = function () {
@@ -40900,19 +40957,26 @@ function talCss() {
   '#tal2 .t2b{background:#ffffff18;border:1px solid #ffffff33;color:#fff;border-radius:10px;padding:6px 10px;font:inherit;font-weight:700}' +
   '#tal2 .t2i::after{content:"";position:absolute;inset:-6px}#tal2 .t2b.on{background:#b0303a;border-color:#ff8a8a}#tal2 .t2i{width:32px;height:32px;position:relative;border-radius:50%;padding:0;font-weight:900}' +
   '#tal2 svg.t2m{flex:1;width:100%;touch-action:none;cursor:grab;display:block}' +
+  '#tal2 .t2rt{display:flex;gap:6px;padding:0 8px 6px;position:relative;z-index:2;justify-content:center;flex-wrap:nowrap}#tal2 .t2rt button{flex:1 1 0;max-width:120px;background:#ffffff12;border:0;box-shadow:inset 0 0 0 1px #ffffff22;border-radius:10px;color:#e9e2f5;font:inherit;font-weight:800;padding:6px 2px 7px;min-height:42px;line-height:1.2}' +
+  '#tal2 .t2rt button.on{box-shadow:inset 0 0 0 2px var(--c)}#tal2 .t2rt i{display:block;font-style:normal;font-size:11px;font-weight:600;color:var(--c)}' +
+  '#tal2 .t2rs span{text-align:left;flex:1}#tal2 .t2ms{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 150px);transform:translateX(-50%);z-index:6;background:#0b0814f2;border-radius:12px;padding:9px 16px;font-weight:800;max-width:86%;box-shadow:inset 0 0 0 1px currentColor;pointer-events:none;animation:t2m 2.4s forwards}@keyframes t2m{0%{opacity:0}8%,80%{opacity:1}100%{opacity:0}}#tal2 .t2rs{display:flex;gap:8px;align-items:center;margin:4px 0;color:#a99fbb;font-size:12.5px;line-height:1.35}#tal2 .t2rs b{min-width:34px;text-align:center;border-radius:8px;background:#ffffff14;padding:2px 0;color:inherit}#tal2 .t2rs.on{color:#fff}#tal2 .t2rs.on b{background:var(--bc);color:#15101f}' +
+  '#tal2 .t2card{max-height:38vh;overflow:auto;overscroll-behavior:contain;touch-action:pan-y}#tal2 .t2bd{position:absolute;inset:0;z-index:5;background:#0b0814f4;overflow:auto;padding:calc(env(safe-area-inset-top) + 10px) 12px calc(env(safe-area-inset-bottom) + 14px);box-sizing:border-box}' +
+  '#tal2 .t2bd .hd{display:flex;align-items:center;gap:10px;margin:0 auto 8px;max-width:820px}#tal2 .t2bd .hd b{font-size:17px;color:#ffd27a;margin-right:auto}#tal2 .t2bd .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px;max-width:820px;margin:0 auto}' +
+  '#tal2 .t2bd .c{text-align:left;background:#1a1428;border-radius:12px;padding:10px 12px;border-left:4px solid var(--c)}#tal2 .t2bd .c b{color:var(--c);font-size:15px}#tal2 .t2bd .c p{margin:4px 0 8px;line-height:1.45;color:#d8cfe6}#tal2 .t2bd .c .t2go{padding:9px 16px}' +
   '#tal2 .t2card{position:relative;z-index:2;margin:0 auto calc(env(safe-area-inset-bottom) + 8px);width:min(560px,calc(100% - 16px));box-sizing:border-box;background:#150f22f2;border:1px solid var(--bc);border-radius:14px;padding:10px 12px;box-shadow:0 0 22px #0008}' +
   '#tal2 .t2card h4{margin:0 0 2px;font-size:16px;color:var(--bc)}#tal2 .t2card .t2k{font-size:11px;color:#b9aecb}#tal2 .t2card p{margin:6px 0;line-height:1.45}' +
   '#tal2 .t2card .t2w{color:#ff9b8a;font-size:12px}#tal2 .t2card .t2ok{color:#8fe08a;font-size:12px}#tal2 .t2row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}' +
   '#tal2 .t2go{background:linear-gradient(#ffb04a,#e0761f);border:0;color:#2a1200;font-weight:900;border-radius:10px;padding:8px 18px;font:inherit;font-weight:900}#tal2 .t2go:disabled{filter:grayscale(1);opacity:.5}' +
   '#tal2 .t2cost{margin-left:auto;font-size:12px;color:#d8cde8}' +
-  '#tal2 .lb{font-size:11px;fill:#d6cce6;text-anchor:middle;pointer-events:none;paint-order:stroke;stroke:#05040a;stroke-width:3px}#tal2 .lb.dim{fill:#7a7088}' +
+  '#tal2 .lb{font-size:var(--lf,11px);fill:#d6cce6;text-anchor:middle;dominant-baseline:hanging;pointer-events:none;paint-order:stroke;stroke:#05040a;stroke-width:3px}#tal2 .lb.dim{fill:#7a7088}' +
   '#tal2 .bt{font-size:26px;font-weight:900;letter-spacing:.3em;text-anchor:middle;opacity:.22;pointer-events:none}' +
   '#tal2 .nd{cursor:pointer}#tal2 .nd.av .ring{animation:t2p 1.4s ease-in-out infinite}@keyframes t2p{0%,100%{stroke-opacity:.35}50%{stroke-opacity:1}}' +
   '#tal2 .nd.sel .selr{display:block}#tal2 .selr{display:none}' +
-  '@media (orientation:landscape) and (max-height:500px){#tal2 .t2card{position:absolute;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);width:300px;margin:0}#tal2 .t2hd{padding-top:6px}}';
+  '@media (orientation:landscape) and (max-height:500px){#tal2 .t2card{position:absolute;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);width:300px;margin:0;max-height:calc(100vh - 66px)}#tal2 .t2hd{padding-top:6px}#tal2 .t2rt{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:54px;bottom:calc(env(safe-area-inset-bottom) + 8px);width:82px;flex-direction:column;padding:0}#tal2 .t2rt button{flex:0 1 58px;min-height:0;width:82px;background:#1b1530;font-size:12.5px}#tal2 .t2ms{top:60px}}';
   document.head.appendChild(st);
 }
 function talShape(n, r) {
+  if (n.aw) { let q = ''; for (let i = 0; i < 16; i++) { const a = Math.PI * i / 8, R = i % 2 ? r * .74 : r * 1.12; q += (R * Math.cos(a)).toFixed(1) + ',' + (R * Math.sin(a)).toFixed(1) + ' '; } return '<polygon points="' + q + '"'; }
   const sides = n.key ? 8 : n.big ? 6 : 0; if (!sides) return '<circle r="' + r + '"';
   let p = ''; for (let i = 0; i < sides; i++) { const a = Math.PI * 2 * i / sides + Math.PI / sides; p += (r * Math.cos(a)).toFixed(1) + ',' + (r * Math.sin(a)).toFixed(1) + ' '; }
   return '<polygon points="' + p + '"';
@@ -40923,54 +40987,63 @@ function talStars() { if (TAL.stars) return TAL.stars; let s = '', sd = 7; const
 function talMap() {
   const lit = talLit(); let L = '', N = '';
   TREE.forEach(n => { if (!n.par) return; const p = TREE_BY[n.par], on = lit.has(n.id) && lit.has(p.id), half = lit.has(p.id) && !nodeBlock(n);
-    L += '<line x1="' + p.x + '" y1="' + p.y + '" x2="' + n.x + '" y2="' + n.y + '" stroke="' + (on ? '#ffd27a' : half ? (TAL_BC[n.b]) : '#4a4058') + '" stroke-width="' + (on ? 4 : 2) + '" stroke-opacity="' + (on ? .95 : half ? .55 : .5) + '"' + (on ? ' filter="url(#t2g)"' : '') + '/>'; });
+    const ln = (c, w, o) => '<line x1="' + p.x + '" y1="' + p.y + '" x2="' + n.x + '" y2="' + n.y + '" stroke="' + c + '" stroke-width="' + w + '" stroke-opacity="' + o + '" stroke-linecap="round"/>';
+    L += on ? ln('#ffb84a', 13, .22) + ln('#ffd27a', 4, .95) : ln(half ? talCol(n) : '#4a4058', 2, half ? .55 : .5); });   /* no filter here: a straight vertical / horizontal line with one vanished */
   TREE.forEach(n => {
-    const r = n.id === 'root' ? 26 : n.key ? 27 : n.big ? 22 : 16, c = n.id === 'root' ? '#ffffff' : TAL_BC[n.b], on = lit.has(n.id), blk = nodeBlock(n), av = !on && !blk, lock = S.level < n.lv;
+    const r = n.id === 'root' ? 26 : n.aw ? 36 : n.key ? 27 : n.big ? 22 : 16, c = talCol(n), on = lit.has(n.id), blk = nodeBlock(n), av = !on && !blk, lock = S.level < n.lv;
     const sh = talShape(n, r);
     N += '<g class="nd' + (av ? ' av' : '') + (TAL.sel === n.id ? ' sel' : '') + '" data-id="' + n.id + '" transform="translate(' + n.x + ' ' + n.y + ')">' +
       talShape(n, r + 9) + ' class="selr" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="4 4"/>' +
       sh + ' fill="' + (on ? c : '#140f1e') + '" fill-opacity="' + (on ? .9 : 1) + '" stroke="' + (on ? '#fff3cf' : c) + '" stroke-width="' + (on ? 2.5 : 2) + '" class="ring"' + (on ? ' filter="url(#t2g)"' : '') + (lock ? ' stroke-opacity=".3"' : '') + '/>' +
       '<g transform="translate(' + (-r * .55) + ' ' + (-r * .55) + ') scale(' + (r * 1.1 / 24) + ')" color="' + (on ? '#1a0f00' : lock ? '#5a5068' : c) + '">' + treeGlyph(n).replace('<svg ', '<svg width="24" height="24" ') + '</g>' +
-      '<text class="lb' + (on || av ? '' : ' dim') + '" y="' + (r + 15) + '">' + (n.wid && !n.key ? n.n.replace('专攻', '').replace('熟手', ' II') : n.n.replace(/^.*专精 · /, '')) + (lock ? ' · Lv.' + n.lv : '') + '</text></g>';
+      '<text class="lb' + (on || av ? '' : ' dim') + '" y="' + (r + 5) + '">' + n.n.replace(/^(觉醒|Awakening) · /, '') + (lock ? ' · Lv.' + n.lv : '') + '</text></g>';
   });
-  const B = [['战斗', 0, -880], ['生存', 860, -40], ['生活', -860, -40], ['武器专精', 0, 700]].map((b, i) => '<text class="bt" x="' + b[1] + '" y="' + b[2] + '" fill="' + TAL_BC[i] + '">' + b[0] + '</text>').join('');
+  const B = [[0, 0, -1010], [1, 905, -40], [2, -640, -700], [3, 0, 935], [4, -850, 30]].map(b => '<text class="bt" x="' + b[1] + '" y="' + b[2] + '" fill="' + TAL_BC[b[0]] + '">' + talBN(b[0]) + '</text>').join('') +
+    [['f', -195, 800, '火', 'Fire'], ['t', 200, 800, '雷', 'Thunder'], ['i', 610, 700, '冰', 'Ice'], ['p', -625, 690, '毒', 'Poison']].map(q => '<text class="bt" x="' + q[1] + '" y="' + q[2] + '" fill="' + TAL_AC[q[0]] + '">' + T2(q[3], q[4]) + '</text>').join('');
   return '<defs><filter id="t2g" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
     '<g class="t2v">' + talStars() + B + L + N + '</g>';
 }
 function talView() { const g = TAL.svg && TAL.svg.querySelector('.t2v'); if (!g) return; const r = TAL.svg.getBoundingClientRect();
-  g.setAttribute('transform', 'translate(' + (r.width / 2 + TAL.vx) + ' ' + (r.height / 2 + TAL.vy) + ') scale(' + TAL.k + ')'); }
+  g.setAttribute('transform', 'translate(' + (r.width / 2 + TAL.vx) + ' ' + (r.height / 2 + TAL.vy) + ') scale(' + TAL.k + ')'); TAL.svg.style.setProperty('--lf', Math.max(11, Math.min(19, 9.5 / TAL.k)).toFixed(1) + 'px'); }
 function talClampK(k) { return Math.max(.3, Math.min(2.2, k)); }
 function talZoomAt(px, py, k2) { const r = TAL.svg.getBoundingClientRect(), cx = px - r.left - r.width / 2, cy = py - r.top - r.height / 2; k2 = talClampK(k2);
   TAL.vx = cx - (cx - TAL.vx) * k2 / TAL.k; TAL.vy = cy - (cy - TAL.vy) * k2 / TAL.k; TAL.k = k2; talView(); }
 function talCard() {
-  const n = TREE_BY[TAL.sel] || TREE_BY.root, on = n.id === 'root' || treeRank(n.id), blk = nodeBlock(n), c = n.id === 'root' ? '#ffffff' : TAL_BC[n.b];
-  let h = '<h4>' + n.n + '</h4><div class="t2k">' + talKind(n) + (n.b >= 0 ? ' · ' + TAL_BN[n.b] : '') + (n.id !== 'root' ? ' · 需要 Lv.' + n.lv : '') + '</div><p>' + n.d(1) + '</p>';
+  if (TAL.sel[0] === '@') { talRoute(+TAL.sel[1]); return; }
+  const n = TREE_BY[TAL.sel] || TREE_BY.root, on = n.id === 'root' || treeRank(n.id), blk = nodeBlock(n), c = talCol(n);
+  let h = '<h4>' + n.n + '</h4><div class="t2k">' + talKind(n) + (n.b >= 0 ? ' · ' + talBN(n.b) : '') + (n.id !== 'root' ? ' · 需要 Lv.' + n.lv : '') + '</div><p>' + n.d(1) + '</p>';
   if (n.id === 'root') h += '<p class="t2ok">从这里出发：只能点亮和已点亮的星相连的天赋。点不完全部，要好好选路线。</p>';
   else if (on) { const can = talCanRemove(n);
     h += '<div class="t2row"><span class="t2ok">已点亮</span><span class="t2cost">' + (can ? '洗掉：' + talUnCost() + ' 余烬币，返还 ' + n.pt + ' 点' : '外面还连着别的星，先洗掉外面的') + '</span>' + (can ? '<button class="t2b" data-a="un">洗掉</button>' : '') + '</div>'; }
-  else h += '<div class="t2row">' + (blk ? '<span class="t2w">' + blk + '</span>' : '') + '<span class="t2cost">' + n.pt + ' 天赋点 · ' + n.c + ' 余烬币</span><button class="t2go" data-a="buy"' + (blk ? ' disabled' : '') + '>点亮</button></div>';
+  else h += '<div class="t2row">' + (blk ? '<span class="t2w">' + blk + '</span>' : '') + '<span class="t2cost">' + n.pt + ' 天赋点 · ' + (nodeCoin(n) ? nodeCoin(n) + ' 余烬币' : T2('学过，不用再花币', 'learned before, no coins')) + '</span><button class="t2go" data-a="buy"' + (blk ? ' disabled' : '') + '>点亮</button></div>';
   const cd = TAL.el.querySelector('.t2card'); cd.style.setProperty('--bc', c); cd.innerHTML = h;
 }
 function talHead() {
   const hd = TAL.el.querySelector('.t2hd'), sp = treeSpent();
-  hd.innerHTML = '<button class="t2b" data-a="back">‹ 返回</button><b class="t2t">天赋星图</b><span class="t2c">天赋点 <b>' + S.tp + '</b></span><span class="t2c">余烬币 <b>' + S.coin + '</b></span>' +
-    '<span class="t2c">大天赋 <b>' + treeKeys() + '/' + TREE_KEY_MAX + '</b></span><button class="t2b' + (TAL.rq ? ' on' : '') + '" data-a="reset"' + (sp ? '' : ' disabled') + '>' + (TAL.rq ? '再点一次确认' : '全部重置' + (S.talFR ? '（1 终焉核心）' : '（第一次免费）')) + '</button>' +
+  hd.innerHTML = '<button class="t2b" data-a="back">‹ ' + T2('返回', 'Back') + '</button><span class="t2c">' + T2('天赋点', 'Points') + ' <b>' + S.tp + '</b></span><span class="t2c">' + T2('余烬币', 'Coins') + ' <b>' + S.coin + '</b></span><span class="t2c">' + T2('大天赋', 'Major') + ' <b>' + treeKeys() + '/' + TREE_KEY_MAX + '</b></span><span style="flex:1"></span>' +
+    '<button class="t2b" data-a="swap">' + T2('方案', 'Set') + ' ' + ((S.talI | 0) + 1) + ' ⇄</button><button class="t2b" data-a="build">' + T2('推荐加点', 'Builds') + '</button><button class="t2b' + (TAL.rq ? ' on' : '') + '" data-a="reset"' + (sp ? '' : ' disabled') + '>' + (TAL.rq ? T2('再点一次确认', 'Tap again') : T2('重置', 'Reset') + (S.talFR ? T2('（1 终焉核心）', ' (1 End Core)') : T2('（免费）', ' (free)'))) + '</button>' +
     '<button class="t2b t2i" data-a="help">!</button><button class="t2b t2i" data-a="close">✕</button>';
+  TAL.el.querySelector('.t2rt').innerHTML = [0, 3, 4, 1, 2].map(b => { const p = branchSpent(b), nx = TREE_RES[b].find(q => p < q[0]); return '<button data-a="rt" data-b="' + b + '" style="--c:' + TAL_BC[b] + '"' + (TAL.sel === '@' + b ? ' class="on"' : '') + '>' + talBN(b) + '<i>' + p + (nx ? ' / ' + nx[0] : ' ✓') + '</i></button>'; }).join('');
 }
 function talHelp() {
-  oddsPop('天赋星图怎么玩', '<p>· 每颗星只能点亮一次：普通 1 点，<b>核心</b>（六边形）2 点，<b>大天赋</b>（八边形）3 点，还要花余烬币。</p>' +
-    '<p>· 只能点亮和已点亮的星<b>相连</b>的星，从中间的「起点」出发。</p><p>· 天赋点：Lv.2 开始，大约每升 1.7 级得 1 点，Lv.99 一共 ' + pointsEarned(99) + ' 点；整张图要 ' + treeMaxTotal() + ' 点，最多点亮一半左右，要选路线。</p>' +
-    '<p>· 大天赋同时最多 ' + TREE_KEY_MAX + ' 个；七种<b>武器专精</b>只能选一种。「专攻 / 熟手」只在拿那把武器时有效。</p>' +
-    '<p>· 洗掉一颗星：只能洗最外面的（其他星还要连着起点），花 80 × 等级 余烬币，返还天赋点，不返还学的时候花的币。</p><p>· 全部重置：第一次免费，以后每次 1 个终焉核心（商城的洗点药剂也可以）。</p>');
+  const P = (z, e) => '<p>· ' + T2(z, e) + '</p>';
+  oddsPop(T2('天赋星图怎么玩', 'How the star map works'),
+    P('从中间的「起点」出发，只能点亮和已点亮的星<b>相连</b>的星。', 'Start in the middle: a star must touch one you already lit.') +
+    P('普通 1 点，<b>核心</b>（六边形）2 点，<b>大天赋</b>（八边形）3 点，最多 ' + TREE_KEY_MAX + ' 个。<b>觉醒</b>（最外面的大星）5 点，Lv.60 才能点，全部只能选一个。', 'Normal 1 point, <b>core</b> (hexagon) 2, <b>major</b> (octagon) 3, at most ' + TREE_KEY_MAX + '. <b>Awakening</b> (the big outer star) 5 points, from Lv.60, only one of them all.') +
+    P('<b>共鸣</b>：同一条路线花够点数，就多送一个效果。点上面的路线名字可以看。', '<b>Resonance</b>: spend enough points in one route for an extra. Tap a route name above to see it.') +
+    P('<b>元素反应</b>：两种元素的核心星（火「爆燃」、雷「感电」、冰「碎冰」、毒「传染」）都点亮，它们碰在一起就会起反应。', '<b>Reactions</b>: light the core star of two elements (Combustion, Shocked, Shatter, Contagion) and they react with each other.') +
+    P('天赋点：Lv.2 开始，大约每升 1.4 级得 1 点，Lv.99 一共 ' + pointsEarned(99) + ' 点；整张图要 ' + treeMaxTotal() + ' 点。', 'Points come from Lv.2 on, ' + pointsEarned(99) + ' by Lv.99; the whole map would take ' + treeMaxTotal() + '.') +
+    P('<b>两套方案</b>：可以各点各的，随时免费换。学过的星在另一套里不用再花余烬币。', '<b>Two sets</b>: switch for free at any time. A star you once paid for costs no coins in the other set.') +
+    P('洗掉一颗星只能洗最外面的，花 80 × 等级 余烬币。重置：第一次免费，以后每次 1 个终焉核心（商城的洗点药剂也可以）。', 'Only an outer star can be removed, for 80 × level coins. Reset: free once, then 1 End Core (or the potion from the shop).'));
 }
 function talPing(n) { try { const g = TAL.svg.querySelector('[data-id="' + n.id + '"]'); if (g) g.animate([{ opacity: .2 }, { opacity: 1 }], { duration: 500 }); } catch (e) { } }
 function talBuild() {
   talCss(); if (TAL.el) return; const d = document.createElement('div'); d.id = 'tal2';
-  d.innerHTML = '<div class="t2hd"></div><svg class="t2m" xmlns="http://www.w3.org/2000/svg"></svg><div class="t2card"></div>'; talEl.appendChild(d); TAL.el = d; TAL.svg = d.querySelector('svg');
+  d.innerHTML = '<div class="t2hd"></div><div class="t2rt"></div><svg class="t2m" xmlns="http://www.w3.org/2000/svg"></svg><div class="t2card"></div>'; talEl.appendChild(d); TAL.el = d; TAL.svg = d.querySelector('svg');
   d.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const a = b.dataset.a;
     if (a === 'back') { talEl.classList.remove('tree'); renderTalents(); talEl.scrollTop = 0; }
     else if (a === 'close') closeTalents(); else if (a === 'help') talHelp(); else if (a === 'reset') resetTalents();
-    else if (a === 'buy') buyNode(TAL.sel); else if (a === 'un') talUnlearn(TAL.sel); });
+    else if (a === 'buy') buyNode(TAL.sel); else if (a === 'un') talUnlearn(TAL.sel); else if (a === 'rt') talFly(+b.dataset.b); else if (a === 'swap') talSwap(); else if (a === 'build') talBuilds(); else if (a === 'bx') { const m = d.querySelector('.t2bd'); if (m) m.remove(); } else if (a === 'bgo') talApply(b.dataset.k); });
   const sv = TAL.svg;
   sv.addEventListener('pointerdown', e => { sv.setPointerCapture && sv.setPointerCapture(e.pointerId); TAL.ptr.set(e.pointerId, [e.clientX, e.clientY]); TAL.moved = 0;
     const g = e.target.closest && e.target.closest('.nd'); TAL.pd = TAL.ptr.size === 1 && g ? g.dataset.id : null; TAL.pinch = null; });
@@ -40987,22 +41060,25 @@ renderTalents = (o => function () {
   const r = o.apply(this, arguments);
   try { if (!talEl.classList.contains('tree')) { TAL.fit = 0; return r; }
     talBuild(); talHead(); TAL.svg.innerHTML = talMap(); talCard();
-    if (!TAL.fit) { const R = TAL.svg.getBoundingClientRect(); if (R.width > 0) { TAL.fit = 1; if (!treeSpent() && TAL.sel === 'root') TAL.sel = 'c1'; TAL.k = talClampK(Math.min(R.width, R.height) / 420); TAL.vx = 0; TAL.vy = Math.min(R.width, R.height) * -.08; } else requestAnimationFrame(() => { if (talEl.classList.contains('show') && talEl.classList.contains('tree')) renderTalents(); }); }
+    if (!TAL.fit) { const R = TAL.svg.getBoundingClientRect(); if (R.width > 0) { TAL.fit = 1; if (!treeSpent() && TAL.sel === 'root') TAL.sel = 'c1'; TAL.k = talClampK(Math.min(R.width, R.height) / 460); TAL.vx = 0; TAL.vy = 0; } else requestAnimationFrame(() => { if (talEl.classList.contains('show') && talEl.classList.contains('tree')) renderTalents(); }); }
     talView();
   } catch (e) { console.warn('tal2', e); }
   return r;
 })(renderTalents);
 // ---------- old saves: refund once in coins
 applySave = (o => function (d) {
-  let old = 0; try { if (d && d.tal && !d.tv2) for (const id in d.tal) { const c = TREE_OLD_C[id], r = Math.max(0, Math.min(20, (d.tal[id] | 0))); if (c) for (let k = 0; k < r; k++) old += Math.round(c * Math.pow(1.6, k)); } } catch (e) { }
+  let old = 0, v2 = 0; try { if (d && d.tal && d.tv2 && !d.tv3) for (const id in d.tal) if (d.tal[id] && id !== 'root') { const w = /^w_\w+([123])$/.exec(id); v2 = 1; old += w ? [80, 140, 800][w[1] - 1] : TREE_V2_C[id] || 0; } } catch (e) { } try { if (d && d.tal && !d.tv2 && !d.tv3) for (const id in d.tal) { const c = TREE_OLD_C[id], r = Math.max(0, Math.min(20, (d.tal[id] | 0))); if (c) for (let k = 0; k < r; k++) old += Math.round(c * Math.pow(1.6, k)); } } catch (e) { }
   const r = o.apply(this, arguments);
   try { S.talFR = d && d.talFR ? 1 : 0;
-    if (old > 0) { S.tal = {}; S.tp = pointsEarned(S.level); recalcTree(); S.coin += old; TAL.refund = old; S.refunded = false;
-      setTimeout(() => banner('天赋改成了星图', '旧天赋花的 ' + old + ' 余烬币已全部退回 · 天赋点 ' + S.tp, 5), 2600); } } catch (e) { }
+    const ok = t => { const q = {}; if (t && typeof t === 'object') TREE.forEach(n => { if (t[n.id] && n.id !== 'root') q[n.id] = 1; }); return q; }; S.talP = d && d.tv3 ? ok(d.talP) : {}; S.talB = d && d.tv3 ? ok(d.talB) : {}; S.talI = d && d.talI ? 1 : 0; for (const id in S.tal) S.talP[id] = 1;
+    if (v2) { S.talFR = 0; S.talP = {}; }
+    if (old > 0 || v2) { S.tal = {}; S.talP = {}; S.tp = pointsEarned(S.level); recalcTree(); S.coin += old; TAL.refund = old; S.refunded = false;
+      setTimeout(() => banner(T2('天赋全新改版', 'New talents'), T2('花过的 ' + old + ' 余烬币已退回 · 天赋点 ' + S.tp + '，去重新点亮吧', old + ' coins given back · ' + S.tp + ' points to spend'), 5), 2600); } } catch (e) { }
   return r;
 })(applySave);
-serialize = (o => function () { const d = o.apply(this, arguments); try { d.tv2 = 1; d.talFR = S.talFR ? 1 : 0; } catch (e) { } return d; })(serialize);
+serialize = (o => function () { const d = o.apply(this, arguments); try { d.tv2 = 1; d.tv3 = 1; d.talP = S.talP; d.talB = S.talB; d.talI = S.talI | 0; d.talFR = S.talFR ? 1 : 0; } catch (e) { } return d; })(serialize);
 // ---------- effects
+const talRecalc0 = recalcTree;   // z_tal3.js wraps this one (one rate getter only)
 recalcTree = (o => function () {
   const r = o.apply(this, arguments); const base = TS.rate || 0;
   Object.defineProperty(TS, 'rate', { get: () => base + (TS['wr_' + S.wp] || 0), enumerable: true, configurable: true }); return r;
@@ -41061,29 +41137,31 @@ killZombie = (o => function (z) {
   const was = z && z.dead, r = o.apply(this, arguments);
   try { if (z && !was && z.dead && !z.mirror && !z.animal) {
     if (talWk('sniper') && !TAL.inG) { TAL.hunt = 1; TAL.huntT = S.t + 3; }
-    if (ts('ghost') && TAL.ghosts.length < 3 && Math.random() < .12) talGhost(z.pos.x, z.pos.z);
+    if (ts('ghost') && TAL.ghosts.length < 3 + ts('ghCap') && Math.random() < .12 + ts('ghCh')) talGhost(z.pos.x, z.pos.z);
   } } catch (e) { }
   return r;
 })(killZombie);
 skSt = (o => function (k) { const v = o(k); return k === 'spd' && TAL.huntT > S.t && S.wp === 'sniper' ? v + .15 : v; })(skSt);
 function talGhost(x, z) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(.28, 10, 8), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false }));
-  m.position.set(x, 1.6, z); scene.add(m); TAL.ghosts.push({ m, t: S.t + 8, nx: S.t + .6, a: Math.random() * 6 }); burst(x, 1.4, z, 0x9fe8ff, 10, 3); feed('亡魂随从出现了', '#9fe8ff');
+  const m = new THREE.Group(); try { if (!TAL.gg) { TAL.gg = new THREE.LatheGeometry([[0, .5], [.13, .47], [.22, .36], [.25, .2], [.24, .02], [.27, -.16], [.2, -.24], [.13, -.42], [.03, -.72], [0, -.74]].map(q => new THREE.Vector2(q[0], q[1])).reverse(), 10); const a = TAL.gg.attributes.position, c = []; for (let k = 0; k < a.count; k++) { const q = Math.max(0, Math.min(1, (a.getY(k) + .74) / 1.1)); c.push(.25 + .5 * q, .62 + .36 * q, .78 + .22 * q); a.setZ(k, a.getZ(k) - Math.pow(1 - q, 2) * .45); } TAL.gg.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); TAL.gg.computeVertexNormals(); TAL.gg.userData.keep = true;
+      TAL.ge = new THREE.SphereGeometry(.05, 6, 5); TAL.ge.userData.keep = true; TAL.gm = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .82, depthWrite: false }); TAL.gk = new THREE.MeshBasicMaterial({ color: 0x0c2230 }); }
+    m.add(new THREE.Mesh(TAL.gg, TAL.gm)); for (const s of [-1, 1]) { const e = new THREE.Mesh(TAL.ge, TAL.gk); e.position.set(.09 * s, .22, .225); e.scale.set(1, 1.7, .6); m.add(e); } } catch (e) { }
+  m.position.set(x, 1.6, z); scene.add(m); TAL.ghosts.push({ m, t: S.t + 8, nx: S.t + .6, a: Math.random() * 6 }); burst(x, 1.4, z, 0x9fe8ff, 6, 3); if (S.t > (TAL.gf || 0)) { TAL.gf = S.t + 20; feed(T2('亡魂随从出现了', 'A ghost servant rises'), '#9fe8ff'); }
 }
 function talTick(dt) {
   if (!S.started) return;
   // ghosts
   for (let i = TAL.ghosts.length - 1; i >= 0; i--) { const G = TAL.ghosts[i]; G.a += dt * 2.2;
     const tx = player.pos.x + Math.cos(G.a + i * 2) * 1.6, tz = player.pos.z + Math.sin(G.a + i * 2) * 1.6; G.m.position.x += (tx - G.m.position.x) * Math.min(1, dt * 4); G.m.position.z += (tz - G.m.position.z) * Math.min(1, dt * 4);
-    G.m.position.y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.8 + Math.sin(S.t * 3 + i) * .15; G.m.material.opacity = .55 + Math.sin(S.t * 8) * .25;
-    if (S.t >= G.nx && !S.dead) { G.nx = S.t + 1; let best = null, bd = 8; for (const z of zombies) { if (z.dead || z.mirror) continue; const d = Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z); if (d < bd) { bd = d; best = z; } }
-      if (best) { tracer(G.m.position.x, G.m.position.y, G.m.position.z, best.pos.x, 1.2 * best.sc, best.pos.z, 0x9fe8ff); TAL.inG = 1; try { hurtZombie(best, weaponDmg() * .3, 0, 0); } finally { TAL.inG = 0; } } }
-    if (S.t >= G.t || S.dead) { scene.remove(G.m); G.m.geometry.dispose(); G.m.material.dispose(); TAL.ghosts.splice(i, 1); } }
+    G.m.position.y = (typeof fxPY === 'function' ? fxPY() : 0) + 1.8 + Math.sin(S.t * 3 + i) * .15; G.m.rotation.y = G.fc = G.hx != null && S.t < G.ht ? Math.atan2(G.hx - G.m.position.x, G.hz - G.m.position.z) : player.face; G.m.rotation.z = Math.sin(S.t * 2.4 + i) * .12; if (S.t < G.ht) { const q = 1 - Math.abs((G.ht - S.t) / .36 * 2 - 1); G.m.position.x += (G.hx - G.m.position.x) * q * .5; G.m.position.z += (G.hz - G.m.position.z) * q * .5; }
+    if (S.t >= G.nx && !S.dead) { G.nx = S.t + 1 / (1 + ts('ghR')); let best = null, bd = 8; for (const z of zombies) { if (z.dead || z.mirror) continue; const d = Math.hypot(z.pos.x - player.pos.x, z.pos.z - player.pos.z); if (d < bd) { bd = d; best = z; } }
+      if (best) { G.hx = best.pos.x; G.hz = best.pos.z; G.ht = S.t + .36; try { mfBits('ghost' in MF_BI ? 'ghost' : 'star', TLC.g, best.pos.x, tlY() + 1.2 * (best.sc || 1), best.pos.z, 4, { sp: 1.4, up: 1, s: .3, life: .4 }); } catch (e) { } TAL.inG = 1; try { tlHurt(best, .11 * (1 + ts('ghD')), 'g'); } finally { TAL.inG = 0; } } }
+    if (S.t >= G.t || S.dead) { scene.remove(G.m); TAL.ghosts.splice(i, 1); } }
   // fire roll
   if (ts('fireRoll') && typeof ROLL !== 'undefined' && ROLL.t > 0 && S.t >= TAL.fireT) { TAL.fireT = S.t + .09; TAL.fire.push({ x: player.pos.x, z: player.pos.z, t: S.t + 3, b: 0 }); }
   for (let i = TAL.fire.length - 1; i >= 0; i--) { const F = TAL.fire[i]; if (S.t >= F.t) { TAL.fire.splice(i, 1); continue; }
     if (S.t >= F.b) { F.b = S.t + .3; burst(F.x, .3, F.z, Math.random() < .5 ? 0xff7a2a : 0xffc04a, 2, 1.5);
-      for (const z of zombies) if (!z.dead && !z.mirror && Math.hypot(z.pos.x - F.x, z.pos.z - F.z) < 1.3) { z.burnD = Math.max(z.burnT > 0 ? z.burnD || 0 : 0, weaponDmg() * .15); z.burnT = Math.max(z.burnT || 0, 2); } } }
+      for (const z of zombies) if (!z.dead && !z.mirror && Math.hypot(z.pos.x - F.x, z.pos.z - F.z) < 1.3) { z.burnD = Math.max(z.burnT > 0 ? z.burnD || 0 : 0, tlE() * .2); z.burnT = Math.max(z.burnT || 0, 2); } } }
 }
 petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { talTick(dt); } catch (e) { } return r; })(petsTick);
 // life skills
@@ -41131,6 +41209,197 @@ combatPower.self = cpOwn;
 renderTalents = (o => function () { const r = o.apply(this, arguments);
   try { const h = $('talHead'), f = Math.round(cpFollowers()); if (h && f > 0) { const b = [...h.querySelectorAll('span')].find(s => s.textContent.indexOf('战力') === 0); if (b) b.innerHTML = '战力 <b>' + combatPower() + '</b> <small style="opacity:.7">（自己 ' + combatPower.self() + ' + 跟随 ' + f + '）</small>'; } } catch (e) { }
   return r; })(renderTalents);
+/* ============ 天赋 3.0: what the stars DO (owner 1 Jan 2027: 更完美、多样性、多伤害) ============
+   Data = world/a4_tree.js, page = z_talent2.js + z_tal3ui.js. Here:
+   - TL.E = what the weapon in your hand does per second (weaponDps, looked up twice a second): every element, explosion and ghost is measured
+     in it, so a slow hammer and a fast smg get the same out of a star. Talent damage goes through `tlHurt` (no knock-back, no poise, no stagger).
+   - a hit of YOURS = dmgRoll followed by hurtZombie on the same monster; `tlHit(z, d, crit)` lays on fire / lightning / chill / poison.
+   - chill z.tlC (1 = frozen: `z.tlF` until when; the monster stands still like a statue), poison z.tlP layers / z.tlPt, shock z.tlS, 超导 z.tlV.
+   - reactions `tlReact`, awakenings in tlTick. Nothing of this works in 灰潮孤岛 (ts answers for the run's own talents there) or against players.
+   A NEW effect: star in a4_tree.js + its key read here; damage only through tlHurt / tlArea. */
+const TL = { E: 50, eT: 0, pz: null, pc: 0, in: 0, fight: -99, fT: 0, chain: 0, chT: 0, met: 0, vol: 0, nova: 8, thT: 10, aura: 0, pT: 0, war: 0, warT: 0, wallT: 0, wallCd: 0, cloneT: 0, bar: 0, barT: -9, wv: 0, ghT: 5, feast: 0, ice: [], lab: {}, labT: 0, tx: {} };
+const TLC = { f: [0x8a1c04, 0xff7a1e, 0xffe08a, 0xff4a10], t: [0x2a2a88, 0x8fb4ff, 0xf4f8ff, 0xb48aff], i: [0x1e5c9a, 0x9fe0ff, 0xf4fdff, 0x5ab4f0], p: [0x274e0e, 0x86d048, 0xdcff9a, 0x4f9a1c], g: [0x1c5a78, 0x8fe4ff, 0xf0feff, 0x5ab8e0], w: [0x7a0c0c, 0xff4a30, 0xffd08a, 0xff8a3a] };
+const TL_EL = { f: 'fire', t: 'thun', i: 'water', p: 'pois' };
+elMul = (o => function (el) { return o.apply(this, arguments) + (ts('elA') || 0); })(elMul);
+const tlE = () => TL.E, tlOff = () => HCIN || (typeof pvpIn === 'function' && pvpIn());
+const tlOk = z => z && !z.dead && !z.mirror && !z.animal && !z.pvp && z.slp !== 1;
+const tlQ = () => { try { return QUALITY[gq].fx || 1; } catch (e) { return .6; } };
+const tlD = (x, z) => Math.hypot(x - player.pos.x, z - player.pos.z), tlY = () => typeof fxPY === 'function' ? fxPY() : 0;
+Object.assign(NUM_LANE, { e1f: 1, e1t: 1, e1i: 1, e1p: 1, e1g: 1 });
+try { const st = document.createElement('style'); st.textContent = '.dn.e0f{color:#ff9a4a;font-size:12px}.dn.e0t{color:#a9c4ff;font-size:12px}.dn.e0i{color:#aee8ff;font-size:12px}.dn.e0p{color:#9fe05a;font-size:12px}.dn.e0g{color:#9fe8ff;font-size:12px}' +
+  '.dn.e1f{color:#ff8a2a;font-size:20px}.dn.e1t{color:#b4c8ff;font-size:20px}.dn.e1i{color:#9fe6ff;font-size:20px}.dn.e1p{color:#a4ea4e;font-size:20px}.dn.e1g{color:#aef0ff;font-size:18px}'; document.head.appendChild(st); } catch (e) { }
+/* ---- damage that comes from a talent ---- */
+function tlHurt(z, k, el, big) {
+  if (!tlOk(z)) return; const d = k * TL.E * (TL_EL[el] ? elMul(TL_EL[el]) : 1) * lvGapMul(z); if (!(d > 0)) return;
+  const sg = z.stagger, pz = z.pz, src = NUM.src; TL.in++; NUM.src = (big ? 'e1' : 'e0') + el;
+  try { hurtZombie(z, d, 0, 0); } finally { NUM.src = src; TL.in--; if (!z.dead) { z.stagger = sg; if (!(z.stg > 0)) z.pz = pz; } }
+}
+function tlArea(x, z, R, k, el, big, f, not) { let n = 0; for (const q of [...zombies]) { if (q === not || !tlOk(q) || Math.hypot(q.pos.x - x, q.pos.z - z) > R + (q.r || .4)) continue; tlHurt(q, k, el, big); if (f && !q.dead) f(q); if (++n > 16) break; } return n; }
+function tlNear(x, z, R, not) { const L = []; for (const q of zombies) { if (!tlOk(q) || (not && not.has(q))) continue; const d = Math.hypot(q.pos.x - x, q.pos.z - z); if (d < R + (q.r || .4)) L.push([d, q]); } return L.sort((a, b) => a[0] - b[0]).map(a => a[1]); }
+/* ---- pictures ---- */
+function tlTry(f) { try { f(); } catch (e) { if (!TL.er) { TL.er = 1; console.warn('tl fx', e); } } }
+const tlGo = (k, ms) => { const n = mtNow(); if (n - (TL.lab['_' + k] || 0) < ms) return false; TL.lab['_' + k] = n; return true; };
+function tlSay(k, zh, en, x, y, z, c) { const now = mtNow(); if (now - (TL.lab[k] || 0) < 2200 || now - TL.labT < 350) return; TL.lab[k] = now; TL.labT = now; tlTry(() => { const t = T2(zh, en), id = t + c; let tx = TL.tx[id];
+  if (!tx) { const cv = document.createElement('canvas'); cv.width = 320; cv.height = 64; const g = cv.getContext('2d'); if (!g || !g.fillText) return; g.font = 'bold 38px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 7; g.strokeStyle = 'rgba(8,8,16,.9)'; g.strokeText(t, 160, 34, 310); g.fillStyle = '#' + c.toString(16).padStart(6, '0'); g.fillText(t, 160, 34, 310); tx = TL.tx[id] = new THREE.CanvasTexture(cv); }
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, transparent: true, depthWrite: false, depthTest: false })); sp.renderOrder = 12; sp.position.set(x, y, z); scene.add(sp); const t0 = now;
+  const tick = () => { const q = (mtNow() - t0) / 1000; if (q >= 1) { scene.remove(sp); sp.material.dispose(); return; } const s = q < .12 ? .6 + q * 3.3 : 1; sp.scale.set(2 * s, .4 * s, 1); sp.position.y = y + q * .8; sp.material.opacity = q < .7 ? 1 : (1 - q) / .3; requestAnimationFrame(tick); }; tick(); }); }
+function tlBoom(el, x, z, R, big) { tlTry(() => { const P = TLC[el], y = tlY(), q = tlQ();
+  if (el === 'f') { mfDisc('fire', P, x, y + .1, z, R, .6); mfDisc('fire', P, x, y + 1, z, R * .7, .45, { cam: 1 }); mfBits('flame', P, x, y + .5, z, Math.round((big ? 22 : 11) * q), { sp: R * 1.1, up: 3, g: 3, s: .5, life: .8 }); }
+  else if (el === 't') { mfDisc('shock', P, x, y + .1, z, R, .4); mfBits('star', P, x, y + .6, z, Math.round((big ? 16 : 8) * q), { sp: R * 1.3, up: 2, g: 2, s: .35, life: .5 }); }
+  else if (el === 'i') { mfDisc('gem', P, x, y + .1, z, R, .7); mfBits('shard', P, x, y + .4, z, Math.round((big ? 24 : 12) * q), { sp: R * 1.2, up: 3.2, g: 6, s: .4, life: .8 }); }
+  else if (el === 'p') { mfDisc('splash', P, x, y + .1, z, R, .8); mfBits('bubble', P, x, y + .4, z, Math.round((big ? 18 : 9) * q), { sp: R * .9, up: 2.4, g: 1.5, s: .36, life: 1 }); }
+  else mfDisc('shock', P, x, y + .1, z, R, .5); }); }
+function tlArc(a, b, el) { tlTry(() => { const y = tlY(); mfRay('bolt', TLC[el || 't'], a.pos.x, y + 1.2 * (a.sc || 1), a.pos.z, b.pos.x, y + 1.1 * (b.sc || 1), b.pos.z, .75, .26); }); }
+function tlStrike(z, R) { tlTry(() => { const y = tlY(), x = z.pos.x, q = z.pos.z; mfRay('bolt', TLC.t, x + (Math.random() - .5) * 2, y + 9, q - 1, x, y + .1, q, 1.7, .34); }); tlBoom('t', z.pos.x, z.pos.z, R || 2.3, R ? 0 : 1); }
+function tlSnd(k) { if (!tlGo('s' + k, 140)) return; tlTry(() => { if (!AC) return; if (k === 't') { sfxNoise(.22, .1, 2600, { f1: 500 }); sfxTone(1400, 160, .16, .05, 'sawtooth'); } else if (k === 'f') sfxNoise(.4, .13, 700, { f1: 160 }); else if (k === 'i') { sfxNoise(.2, .06, 5200); sfxTone(2100, 900, .22, .05, 'triangle'); } else if (k === 'p') sfxNoise(.3, .07, 420, { f1: 900 }); else sfxTone(180, 620, .5, .08, 'triangle'); }); }
+/* a frozen monster stands in a few clear shards (one shared shape) */
+function tlIceGeo() { if (TL.ig) return TL.ig; const P = [], rnd = (a => () => (a = (a * 9301 + 49297) % 233280) / 233280)(11);
+  for (let i = 0; i < 9; i++) { const a = i / 9 * 6.283 + rnd() * .4, r = .42 + rnd() * .2, h = .7 + rnd() * 1.3, w = .17 + rnd() * .1, cx = Math.cos(a) * r, cz = Math.sin(a) * r, tx = cx * 1.35, tz = cz * 1.35, C = []; for (let k = 0; k < 4; k++) C.push([cx + Math.cos(a + k * 1.571) * w, 0, cz + Math.sin(a + k * 1.571) * w]); for (let k = 0; k < 4; k++) P.push(...C[(k + 1) % 4], ...C[k], tx, h, tz); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); (g.userData || (g.userData = {})).keep = true; TL.im = new THREE.MeshLambertMaterial({ color: 0x9fdcff, emissive: 0x2a6a9a, transparent: true, opacity: .72, side: THREE.DoubleSide, depthWrite: false }); return TL.ig = g; }
+function tlIceOn(z) { if (TL.ice.length > 24) return; tlTry(() => { const m = new THREE.Mesh(tlIceGeo(), TL.im); m.castShadow = false; const s = (z.sc || 1) * (z.boss ? 1.5 : 1); m.scale.setScalar(s); m.position.copy(z.pos); m.position.y = z.g ? z.g.position.y : tlY(); m.rotation.y = Math.random() * 6; m.renderOrder = 4; scene.add(m); TL.ice.push({ m, z }); }); }
+/* ---- laying the elements on ---- */
+function tlFire(z, k) { if (!tlOk(z)) return; const d = (k || .11) * (1 + ts('fHot')) * TL.E * lvGapMul(z); z.burnD = Math.max(z.burnT > 0 ? z.burnD || 0 : 0, d); z.burnT = Math.max(z.burnT || 0, ts('fHot') ? 5 : 3); tlReact(z, 'f'); }
+const tlPCap = () => 10 + ts('pCap');
+function tlPois(z, n) { if (!tlOk(z)) return; const cap = tlPCap(); z.tlP = Math.min(cap, (z.tlPt > S.t ? z.tlP || 0 : 0) + n); z.tlPt = S.t + 5; tlReact(z, 'p');
+  if (ts('pBoom') && z.tlP >= cap - .01 && !(z.tlPb > S.t)) { z.tlPb = S.t + 6; tlHurt(z, 1.3, 'p', 1); tlBoom('p', z.pos.x, z.pos.z, 2, 1); tlSnd('p'); tlSay('pb', '毒爆', 'Toxic burst', z.pos.x, 2.6 * (z.sc || 1) + tlY(), z.pos.z, 0xa4ea4e); } }
+function tlCold(z, v) { if (!tlOk(z)) return; z.slowT = Math.max(z.slowT || 0, z.boss ? .7 : 1.5); tlReact(z, 'i'); if (z.tlF > S.t || z.tlFi > S.t) return;
+  z.tlC = (z.tlCt > S.t ? z.tlC || 0 : 0) + v * (1 + ts('iDeep')); z.tlCt = S.t + 3; if (z.tlC < (z.boss ? 2.4 : z.elite ? 1.7 : 1.15)) return; z.tlC = 0;
+  if (z.boss) { z.tlVi = S.t + 3; if (ts('awIce') && !(z.stg > 0)) { z.stg = z.stg0 = 1.2; z.tlFi = S.t + 12; tlIceOn(z); z.tlF = 0; z.tlFb = S.t + 1.2; } else z.tlFi = S.t + 6; }
+  else { z.tlF = S.t + 1.6; z.tlFi = S.t + (z.elite ? 8 : 5.5); z.stagger = Math.max(z.stagger || 0, 1.6); z.atkT = 0; tlIceOn(z); }
+  tlBoom('i', z.pos.x, z.pos.z, 1.5); tlSnd('i'); tlSay('fz', '冻结', 'Frozen', z.pos.x, 2.6 * (z.sc || 1) + tlY(), z.pos.z, 0xaee8ff); }
+function tlBolt(z, k) { const hit = new Set([z]); let a = z; tlHurt(z, k, 't'); tlShock(z); let n = 1 + ts('tJump');
+  while (n-- > 0) { const b = tlNear(a.pos.x, a.pos.z, 6, hit)[0]; if (!b) break; hit.add(b); tlArc(a, b); tlHurt(b, k * 1.5, 't'); tlShock(b); a = b; } tlSnd('t'); if (hit.size === 1) tlBoom('t', z.pos.x, z.pos.z, 1); }
+function tlShock(z) { if (!tlOk(z)) return; if (ts('tShock')) z.tlS = S.t + 4; tlReact(z, 't'); }
+/* ---- reactions: el has just been laid on z ---- */
+function tlReact(z, el) {
+  if (TL.rx || z.tlR > S.t || !tlOk(z)) return; const has = { f: z.burnT > 0, t: el === 't', i: z.tlCt > S.t || z.tlF > S.t, p: z.tlPt > S.t && z.tlP >= 2 };
+  let K = null; for (const k of ['ft', 'fi', 'fp', 'ti', 'tp', 'ip']) if (k.indexOf(el) >= 0 && has[k[0]] && has[k[1]] && treeReact(k)) { K = k; break; } if (!K) return;
+  z.tlR = S.t + 5; const M = 1 + ts('react'), x = z.pos.x, y = z.pos.z, rx = TREE_RX.find(q => q.k === K); TL.rx = 1;
+  try { const lb = c => tlSay(K, rx.t[0], rx.t[1], x, 2.7 * (z.sc || 1) + tlY(), y, c);
+    if (K === 'ft') { tlArea(x, y, 3, .55 * M, 'f', 1); tlBoom('f', x, y, 3, 1); tlSnd('f'); lb(0xffa04a); }
+    else if (K === 'fi') { z.tlC = 0; tlHurt(z, .9 * M, 'f', 1); tlBoom('i', x, y, 1.6); tlBoom('f', x, y, 1.4); tlSnd('i'); lb(0xffc8a0); }
+    else if (K === 'fp') { const n = (z.tlP || 0) * .5; tlArea(x, y, 3.5, .45 * M, 'p', 1, q => { tlPois(q, n); tlFire(q); }); tlBoom('p', x, y, 3.5, 1); tlBoom('f', x, y, 2.4); tlSnd('f'); lb(0xc4ea4e); }
+    else if (K === 'ti') { for (const q of tlNear(x, y, 3)) q.tlV = S.t + 4; tlTry(() => mfDisc('web', TLC.t, x, tlY() + .1, y, 3, .8)); tlBoom('i', x, y, 2); tlSnd('t'); lb(0xc4d4ff); }
+    else if (K === 'tp') { const n = (z.tlP || 0) * .6; for (const q of tlNear(x, y, 6, new Set([z])).slice(0, 3)) { tlArc(z, q, 'p'); tlHurt(q, .3 * M, 't', 1); tlPois(q, n); } tlSnd('t'); lb(0xbfe08a); }
+    else { z.tlPk = S.t + 6; z.tlPt = S.t + 7; tlBoom('p', x, y, 1.5); tlBoom('i', x, y, 1.3); tlSnd('i'); lb(0xa0f0c8); }
+  } finally { TL.rx = 0; } }
+/* ---- your own hits ---- */
+function tlHit(z, d, crit) {
+  const v = Math.min(1, d / TL.E); TL.fight = S.t;
+  if (ts('elF')) tlFire(z); if (ts('elP')) tlPois(z, .4 + 5 * v); if (ts('elI')) tlCold(z, .02 + .75 * v);
+  if (ts('elT') && S.t >= (TL.tT || 0) && (crit || Math.random() < .12)) { TL.tT = S.t + .5; tlBolt(z, .22); }
+  if (ts('bolt') && (TL.vol += v) > 2.5) { TL.vol = 0; tlStrike(z); tlSnd('t'); tlArea(z.pos.x, z.pos.z, 2.5, .9, 't', 1, tlShock); }
+  if (ts('clone') && S.t < TL.cloneT && TL.cn !== z) { TL.cn = z; } if (ts('clone') && S.t < TL.cloneT) { tlTry(() => { if (ACL.g && ACL.hitT <= 0) abyCloneHit(z); }); TL.cq = (TL.cq || 0) + d * .3; if (S.t >= (TL.cqT || 0)) { TL.cqT = S.t + .3; const q = TL.cq / TL.E; TL.cq = 0; tlHurt(z, q, 'g'); } }
+  if (ts('reap') && !z.dead && !z.boss && z.hp < z.max * (z.elite ? .06 : .12) && (z.lv || 1) <= S.level + 3) { tlSay('reap', '斩杀', 'Reaped', z.pos.x, 2.5 * (z.sc || 1) + tlY(), z.pos.z, 0xff8a6a); tlTry(() => mfCut('light', TLC.w, z.pos.x, tlY() + 1.1, z.pos.z, Math.sin(player.face), Math.cos(player.face), { R: 1.5, dur: .35 })); TL.in++; try { hurtZombie(z, z.hp * 4 + 9, 0, 0); } finally { TL.in--; } }
+}
+dmgRoll = (o => function (z, base) { const r = o.apply(this, arguments);
+  try { if (tlOff() || !z) return r; let m = 1; const hk = z.hp / (z.max || 1);
+    if (z.boss || z.elite) m += ts('elite'); if (hk >= .98) m += ts('first'); if (S.hp > S.maxHp * .7) m += ts('healthy'); if (z.burnT > 0) m += ts('fVul'); if (TL.feast) m += .12;
+    if (z.tlF > S.t || z.tlFb > S.t) m += ts('iShat'); if (ts('awIce') && z.slowT > 0) m += .12; if (S.t < TL.warT) m *= 1.35;
+    r.d *= m; TL.pz = z; TL.pc = r.crit; TL.pt = S.t; } catch (e) { }
+  return r; })(dmgRoll);
+hurtZombie = (o => function (z, dmg, dx, dz) {
+  if (!z || z.dead || z.mirror || z.pvp || tlOff()) return o.apply(this, arguments); const mine = !TL.in && TL.pz === z && TL.pt === S.t; if (mine) TL.pz = null;
+  let m = 1; if (z.tlS > S.t) m += ts('tShock'); if (z.tlV > S.t) m += .12; if (z.tlVi > S.t) m += .1; if (z.tlPt > S.t) m += Math.min(.12, ts('pVul') * (z.tlP || 0));
+  const A = m === 1 ? arguments : [z, dmg * m, dx, dz], r = o.apply(this, A); if (mine && !z.dead) try { tlHit(z, dmg * m, TL.pc); } catch (e) { if (!TL.eh) { TL.eh = 1; console.warn('tl hit', e); } } else if (mine) TL.fight = S.t;
+  return r; })(hurtZombie);
+killZombie = (o => function (z) { const was = !z || z.dead, r = o.apply(this, arguments);
+  try { if (!was && z.dead && !z.mirror && !z.animal && !tlOff()) tlDied(z); } catch (e) { if (!TL.ek) { TL.ek = 1; console.warn('tl kill', e); } } return r; })(killZombie);
+function tlDied(z) { const x = z.pos.x, y = z.pos.z; if (tlD(x, y) > 45) return;
+  if (ts('meteor')) TL.met += z.elite ? 3 : 1; if (ts('awWar') && S.t >= TL.warT) TL.war += z.boss ? 12 : z.elite ? 4 : 1;
+  if (S.t - TL.chT > .25) { TL.chT = S.t; TL.chain = 0; } if (TL.chain >= 6) return;
+  const mk = isMelee() ? 1.7 : 1;   /* TL.E is one enemy's share of a sweeping blade: bursts need more there */
+  if (z.burnT > 0 && ts('fBoom')) { TL.chain++; tlArea(x, y, 3.5, mk, 'f', 1, q => tlFire(q), z); tlBoom('f', x, y, 3.2); tlSnd('f'); }
+  if (z.tlPt > S.t && z.tlP > 1 && ts('pSpread')) { TL.chain++; const n = z.tlP * .5; for (const q of tlNear(x, y, 4).slice(0, 8)) { tlHurt(q, .55 * mk, 'p', 1); tlPois(q, n); } tlBoom('p', x, y, 2.6); tlSnd('p'); }
+  if (z.tlF > S.t && ts('iShat')) { TL.chain++; tlArea(x, y, 3, mk, 'i', 1, q => tlCold(q, .4), z); tlBoom('i', x, y, 3, 1); tlSnd('i'); } }
+/* ---- what you take ---- */
+takeDamage = (o => function (n, src) {
+  if (tlOff() || !(n > 0)) return o.apply(this, arguments); const h0 = S.hp; let m = 1; const z = src && src.pos && src !== player ? src : null;
+  try { if (TL.fol) m *= 1 - ts('guard'); if (TL.feast) m *= .92; if (S.t < TL.wallT) m *= .5; if (z) { if (z.slowT > 0) m *= 1 - ts('iArm'); if (ts('awPois') && z.tlPt > S.t) m *= .9; } } catch (e) { }
+  const A = [...arguments]; A[0] = n * m; const r = o.apply(this, A);
+  try { if (S.hp < h0) { TL.fight = S.t; if (z && ts('thorn') && tlOk(z) && tlD(z.pos.x, z.pos.z) < 3 + (z.r || 0) && !TL.in) { tlHurt(z, ts('thorn'), 'g'); burst(z.pos.x, 1.2, z.pos.z, 0xd8c890, 4, 3); }
+    if (ts('awWall') && !S.dead && S.hp < S.maxHp * .35 && S.t >= TL.wallCd) tlWall(); } } catch (e) { } return r; })(takeDamage);
+function tlWall() { TL.wallCd = S.t + 60; TL.wallT = S.t + 6; const g = S.maxHp * .3, h0 = S.hp; S.hp = Math.min(S.maxHp, S.hp + g); if (typeof HEAL !== 'undefined') HEAL.ex += S.hp - h0;
+  tlArea(player.pos.x, player.pos.z, 5, 1.6, 'g', 1, q => { if (q.boss) return; const dx = q.pos.x - player.pos.x, dz = q.pos.z - player.pos.z, d = Math.hypot(dx, dz) || 1; q.knx = dx / d * 12; q.knz = dz / d * 12; q.stagger = Math.max(q.stagger || 0, .8); });
+  tlTry(() => { mfDisc('halo', [0x6a4a08, 0xffc94a, 0xfff4cf, 0xff9a3a], player.pos.x, tlY() + .12, player.pos.z, 5, 1); mfDisc('shock', TLC.g, player.pos.x, tlY() + .1, player.pos.z, 5, .5); }); tlSnd('g'); S.shake = Math.max(S.shake, .35); banner(T2('觉醒 · 不灭', 'Awakening · Unbroken'), T2('6 秒内伤害减半', 'Half damage for 6 s'), 1.6); refreshHud(); }
+/* ---- skill cast ---- */
+wsCast = (o => function () { const id = S.wp, b = S.wsCd && S.wsCd[id], r = o.apply(this, arguments);
+  try { if (!tlOff() && S.wsCd && S.wsCd[id] !== b && S.wsCd[id] > S.t) { if (ts('clone')) { TL.cloneT = S.t + 10; feed(T2('影分身出现了', 'Your shadow steps out'), '#b79bff'); } if (ts('awThun')) tlStorm(); } } catch (e) { } return r; })(wsCast);
+function tlStorm() { TL.thT = S.t + 10; const L = tlNear(player.pos.x, player.pos.z, 14).slice(0, 8); if (!L.length) return; L.forEach((z, i) => setTimeout(() => { if (!tlOk(z)) return; tlStrike(z, 1.3); tlHurt(z, 1.0, 't', 1); tlShock(z); }, i * 55)); tlSnd('t'); S.shake = Math.max(S.shake, .22); tlSay('aw', '雷神', 'Thunder God', player.pos.x, 3 + tlY(), player.pos.z, 0xc4d4ff); }
+/* ---- 弹幕 and 剑气 ---- */
+function tlBarrage() { if (S.t - TL.barT > Math.max(.7, fireInterval() + .45)) TL.bar = 0; else TL.bar += S.t - TL.barT; TL.barT = S.t; const n = TL.bar > 3 ? 2 : TL.bar > 1.5 ? 1 : 0; if (!n) return;
+  const a = player.face, L = tlNear(player.pos.x, player.pos.z, curW().rng || 20).filter(z => { const dx = z.pos.x - player.pos.x, dz = z.pos.z - player.pos.z, d = Math.hypot(dx, dz) || 1; return (dx * Math.sin(a) + dz * Math.cos(a)) / d > .55; }).slice(0, n);
+  const fm = (typeof tpMuzzle === 'function' && tpMuzzle()) || null, y = tlY(); L.forEach((z, i) => { const s = i ? -1 : 1; tlTry(() => mfRay('light', TLC.f, (fm ? fm.x : player.pos.x) + Math.cos(a) * .3 * s, (fm ? fm.y : 1.5 + y), (fm ? fm.z : player.pos.z) - Math.sin(a) * .3 * s, z.pos.x, y + 1.2 * (z.sc || 1), z.pos.z, .26, .16)); tlHurt(z, .25 * weaponDmg() * (curW().pel || 1) * (1 + critChance() * (critMul() - 1)) / TL.E, 'g'); }); }
+function tlWave() { const a = player.face, dx = Math.sin(a), dz = Math.cos(a), x = player.pos.x, y = player.pos.z; tlTry(() => mfCut('light', TLC.g, x + dx * .8, tlY() + 1, y + dz * .8, dx, dz, { R: 1.7, w: .45, go: 8.5, dur: .42 })); tlTry(() => sfxNoise(.25, .08, 1800, { f1: 500 }));
+  for (const z of tlNear(x, y, 9)) { const ex = z.pos.x - x, ez = z.pos.z - y, f = ex * dx + ez * dz; if (f < 0 || Math.abs(ex * dz - ez * dx) > 1.5 + (z.r || .4)) continue; setTimeout(() => { if (tlOk(z)) tlHurt(z, weaponDmg() * (1 + critChance() * (critMul() - 1)) / TL.E, 'g', 1); }, Math.min(400, f * 42)); } }
+shoot = (o => function () { const cd = S.fireCd, r = o.apply(this, arguments);
+  try { if (S.fireCd > cd && !tlOff()) { if (!isMelee()) { if (ts('barrage')) tlBarrage(); } else if (ts('wave') && ++TL.wv >= 3) { TL.wv = 0; const w = S.wp; setTimeout(() => { if (!S.dead && !S.paused && S.wp === w) tlWave(); }, (RIG[w] && RIG[w].hit ? RIG[w].hit * Math.min(RIG[w].dur, S.fireCd) : .15) * 1000); } } } catch (e) { } return r; })(shoot);
+/* ---- the shadow double borrows the abyss clone's figure ---- */
+const tlCloneOn = () => S.t < TL.cloneT && !S.dead && !tlOff() && ts('clone') > 0;
+compDmg2 = (o => function () { return o.apply(this, arguments) * (1 + ts('mate')); })(compDmg2);
+/* ---- frozen = a statue ---- */
+updateZombie = (o => function (z, dt) { if (!(z.tlF > S.t) || z.dead) return o.apply(this, arguments); z.stagger = Math.max(z.stagger || 0, .3); z.atkT = 0; z.knx = z.knz = 0; if (z.burnT > 0) z.burnT -= dt; })(updateZombie);
+/* ---- rate: 战神 (and weapon practice) ---- */
+recalcTree = (o => function () { const r = o.apply(this, arguments), b = TS.rate || 0; Object.defineProperty(TS, 'rate', { get: () => b + (TS['wr_' + S.wp] || 0) + (S.t < TL.warT ? .25 : 0), enumerable: true, configurable: true }); return r; })(talRecalc0);
+recalcTree();
+function tlTick(dt) {
+  if (!S.started) return; if ((TL.eT -= dt) <= 0) { TL.eT = .5; try { const W = curW(); TL.E = Math.max(8, weaponDps(S.wp) / Math.max(1, (W.cls === 'melee' ? Math.min(W.hits || 1, 2.5) * .85 : W.pierce ? 1.5 : 1) / 1.25));   /* weaponDps counts several monsters per swing, TL.E is for one */ } catch (e) { } TL.fol = (S.pets || []).some(p => p.mode === 'follow') || (S.comps || []).some(c => c.mode === 'follow'); TL.feast = ts('feast') && S.fbuf && Object.keys(S.fbuf).some(k => S.fbuf[k].t > 0) ? 1 : 0; }
+  for (let i = TL.ice.length - 1; i >= 0; i--) { const q = TL.ice[i], on = !q.z.dead && (q.z.tlF > S.t || q.z.tlFb > S.t); if (on) { q.m.position.x = q.z.pos.x; q.m.position.z = q.z.pos.z; } else { scene.remove(q.m); TL.ice.splice(i, 1); } }
+  if (tlOff()) return; const fight = S.t - TL.fight < 4, px = player.pos.x, pz = player.pos.z;
+  /* poison ticks */
+  if ((TL.pT += dt) >= .5) { const t = TL.pT; TL.pT = 0; if (ts('elP')) { let n = 0; for (const z of [...zombies]) { if (!(z.tlPt > S.t) || !(z.tlP > 0) || !tlOk(z)) continue; tlHurt(z, .018 * z.tlP * t * (z.tlPk > S.t ? 1.5 : 1) * (z.boss && ts('awPois') ? 1.4 : 1), 'p'); if (!z.dead && n++ < 5 && Math.random() < .6) tlTry(() => mfBits('bubble', TLC.p, z.pos.x, tlY() + 1 * (z.sc || 1), z.pos.z, 2, { sp: .5, up: 1.4, g: -.5, s: .2, life: .7 })); } }
+    if (ts('awIce')) for (const z of tlNear(px, pz, 8)) tlCold(z, .16 * t); }
+  if (!fight || S.dead) { if (S.t - TL.fight > 20) { TL.war = 0; TL.met = Math.min(TL.met, 6); } return; }
+  const big = boss && !boss.dead;
+  if (ts('meteor') && (TL.met += dt * .7) >= 12) { const L = tlNear(px, pz, 16); if (L.length) { TL.met = 0; let B = L[0], bn = -1; for (const z of L.slice(0, 14)) { const n = L.filter(q => Math.hypot(q.pos.x - z.pos.x, q.pos.z - z.pos.z) < 4).length + (z.boss ? 3 : 0); if (n > bn) { bn = n; B = z; } } tlMeteor(B.pos.x, B.pos.z); } else TL.met = 11; }
+  if (ts('nova') && (TL.nova -= dt) <= 0 && tlNear(px, pz, 5).length) { TL.nova = 8; tlArea(px, pz, 5, .8, 'i', 1, q => tlCold(q, .6)); tlBoom('i', px, pz, 5, 1); tlSnd('i'); }
+  if (ts('awThun') && S.t > TL.thT) tlStorm();
+  if (ts('awFire') && (TL.aura -= dt) <= 0 && tlNear(px, pz, 7).length) { TL.aura = 1; tlArea(px, pz, 5.5, .18, 'f', 0, q => tlFire(q)); tlTry(() => { mfDisc('fire', TLC.f, px, tlY() + .09, pz, 5.6, 1.15, { spin: .6 }); mfBits('flame', TLC.f, px, tlY() + .2, pz, Math.round(12 * tlQ()), { ring: 1, r0: 4.6, sp: .4, up: 2, g: 0, s: .5, life: .9 }); }); }
+  if (ts('awWar')) { if (S.t < TL.warT) { if (tlGo('war', 420)) tlTry(() => mfBits('flame', TLC.w, px, tlY() + .2, pz, Math.round(8 * tlQ()), { ring: 1, r0: .7, sp: .3, up: 2.6, g: -1, s: .42, life: .7 })); } else { if (big) TL.war += dt * .6; if (TL.war >= 12) { TL.war = 0; TL.warT = S.t + 8; tlTry(() => mfDisc('shock', TLC.w, px, tlY() + .1, pz, 4, .5)); tlSnd('g'); S.shake = Math.max(S.shake, .25); banner(T2('觉醒 · 战神', 'Awakening · War God'), T2('8 秒：伤害 +35%，攻速 +25%', '8 s: +35% damage, +25% attack speed'), 1.6); } } }
+  if (ts('awLeg') && big && (TL.ghT -= dt) <= 0) { TL.ghT = 5; if (TAL.ghosts.length < 3 + ts('ghCap')) talGhost(px + Math.random() * 2 - 1, pz + Math.random() * 2 - 1); }
+}
+function tlMeteor(x, z) { const y = tlY(), P = TLC.f; tlTry(() => { mfDisc('halo', P, x, y + .08, z, 3.6, .7); const g = new THREE.Group(), m = new THREE.Mesh(TL.mg || (TL.mg = (() => { const q = new THREE.IcosahedronGeometry(1, 1), a = q.attributes.position; if (a && a.getX) for (let i = 0; i < a.count; i++) { const k = .8 + .3 * Math.abs(Math.sin(a.getX(i) * 7 + a.getY(i) * 5 + a.getZ(i) * 9)); a.setXYZ(i, a.getX(i) * k, a.getY(i) * k, a.getZ(i) * k); } q.computeVertexNormals(); (q.userData || (q.userData = {})).keep = true; return q; })()), TL.mm || (TL.mm = new THREE.MeshLambertMaterial({ color: 0x3a2a24, emissive: 0xb03a08 }))); g.add(m); let lt = 0;
+    x9Run(g, .62, k => { const e = k * k; g.position.set(x + 7 * (1 - e), y + .5 + 15 * (1 - e), z - 5 * (1 - e)); m.rotation.set(k * 9, k * 7, 0); if (mtNow() - lt > 45) { lt = mtNow(); mfBits('flame', P, g.position.x, g.position.y, g.position.z, 3, { sp: .6, up: .8, g: 0, s: .8, life: .5 }); } }); });
+  tlSay('met', '陨石', 'Meteor', x, 3.4 + y, z, 0xffa04a);
+  setTimeout(() => { if (!S.started) return; tlArea(x, z, 4, 2.4, 'f', 1, q => tlFire(q, .2)); tlBoom('f', x, z, 4, 1); tlTry(() => { mfDisc('crack', P, x, tlY() + .07, z, 3.8, 1.4); sfx.boom(); }); S.shake = Math.max(S.shake, .35); }, 600); }
+petsTick = (o => function (dt) { const r = o.apply(this, arguments); try { tlTick(dt); } catch (e) { if (!TL.et) { TL.et = 1; console.warn('tl tick', e); } } return r; })(petsTick);
+/* your own 战力 knows what the new stars are worth (rough shares measured with tests/talbot.js) */
+const TL_CP = { c8: .12, ca5: .15, cb4: .12, cb5: .08, c5: .05, f1: .1, f2: .05, f3: .08, f4: .08, f5: .14, f6: .14, t1: .12, t2: .06, t3: .08, t5: .25, t6: .1, i3: .06, i5: .08, i6: .1, p1: .12, p2: .06, p3: .05, p4: .08, p5: .2, p6: .12, m3: .08, m4: .06, m5: .14, m6: .2, l5: .08 };
+combatPower = (o => { const f = (g => function () { const r = g.apply(this, arguments); if (HCIN) return r; let k = 0; for (const id in TL_CP) if (treeRank(id)) k += TL_CP[id]; return k ? Math.round(r + weaponDps(S.wp) * 2.2 * k) : r; }), N = f(o); N.self = f(o.self || o); return N; })(combatPower);
+/* ============ 天赋 3.0, the page's new parts: routes + 共鸣, 推荐加点, two sets (read world/a4_tree.js and z_talent2.js first) ============ */
+/* a route's card: its resonance steps; the elements also list the reactions. TAL.sel = '@' + route */
+function talRoute(b) { const p = branchSpent(b), c = TAL_BC[b]; let h = '<h4>' + talBN(b) + '</h4><div class="t2k">' + T2('这条路线花了 ' + p + ' 点 · 共鸣', p + ' points in this route · resonance') + '</div>';
+  TREE_RES[b].forEach(q => { h += '<div class="t2rs' + (p >= q[0] ? ' on' : '') + '"><b>' + q[0] + '</b><span>' + T2(q[2], q[3]) + '</span></div>'; });
+  if (b === 3) { h += '<div class="t2k" style="margin-top:8px">' + T2('元素反应 · 两边的核心星都点亮就有', 'Reactions · light the core star of both') + '</div>'; TREE_RX.forEach(r => { h += '<div class="t2rs' + (treeReact(r.k) ? ' on' : '') + '"><b style="flex:0 0 82px;font-size:12px">' + T2(r.t[0], r.t[1]) + '</b><span>' + T2({ f: '火', t: '雷', i: '冰', p: '毒' }[r.k[0]] + ' + ' + { f: '火', t: '雷', i: '冰', p: '毒' }[r.k[1]] + '：', '') + T2(r.t[2], r.t[3]) + '</span></div>'; }); }
+  const cd = TAL.el.querySelector('.t2card'); cd.style.setProperty('--bc', c); cd.innerHTML = h; cd.scrollTop = 0; }
+/* the map glides to a route */
+function talFly(b) { TAL.sel = '@' + b; renderTalents(); const R = TAL.svg.getBoundingClientRect(), L = TREE.filter(n => n.b === b), x0 = Math.min(...L.map(n => n.x)) - 60, x1 = Math.max(...L.map(n => n.x)) + 60, y0 = Math.min(...L.map(n => n.y)) - 60, y1 = Math.max(...L.map(n => n.y)) + 60;
+  const ls = matchMedia('(orientation:landscape) and (max-height:500px)').matches, side = ls ? 220 : 0, W = R.width - (ls ? 410 : 0), k = talClampK(Math.max(.46, Math.min(W / (x1 - x0), R.height / (y1 - y0)))), vx = -(x0 + x1) / 2 * k - side / 2, vy = -(y0 + y1) / 2 * k, a = [TAL.vx, TAL.vy, TAL.k], t0 = performance.now(), id = TAL.fl = (TAL.fl || 0) + 1;
+  const go = () => { if (id !== TAL.fl || TAL.ptr.size) return; const q = Math.min(1, (performance.now() - t0) / 320), e = 1 - (1 - q) * (1 - q); TAL.vx = a[0] + (vx - a[0]) * e; TAL.vy = a[1] + (vy - a[1]) * e; TAL.k = a[2] + (k - a[2]) * e; talView(); if (q < 1) requestAnimationFrame(go); }; go(); }
+/* two sets */
+function talSwap() { const t = S.tal; S.tal = S.talB || {}; S.talB = t; S.talI = S.talI ? 0 : 1; S.tp = pointsEarned(S.level) - treeSpent(); recalcTree(); S.maxHp = maxHpNow(); S.hp = Math.min(S.hp, S.maxHp); TL.cloneT = 0; talMsg(T2('换成天赋方案 ' + (S.talI + 1), 'Talent set ' + (S.talI + 1)), '#c28bff'); try { sfx.build(); } catch (e) { } refreshHud(); renderTalents(); saveGame(); }
+/* 推荐加点: goals in order, the way there is filled in by itself */
+const TAL_BD = {
+  fire: ['#ff8a3a', '烈焰 · 连环爆炸', 'Blaze · chain explosions', '点着一群丧尸，死一只炸一片，再用陨石收尾。适合清怪，任何武器都行。', 'Set a crowd on fire: one dies, the rest explode, then the meteor falls. Clears crowds with any weapon.', 'f1 c1 f3 c2 s1 f5 c3 t3 f6 c4 c6 w2 c7 f2 i3 w3 c5 s4 p3 cc1 cd1 cc2 cb3 ca3 s3'],
+  thun: ['#9fb4ff', '雷霆 · 暴击闪电', 'Thunder · critical lightning', '暴击越多，闪电越多。适合射速快的枪和武士刀。', 'The more you crit, the more lightning. For fast guns and the katana.', 't1 c1 c3 t3 c4 s1 t5 w2 i3 t6 cc2 c7 w3 c5 f3 cc1 cd1 s4 p3 cb3 ca3'],
+  ice: ['#7fdcff', '寒冰 · 冻住再打碎', 'Ice · freeze and shatter', '怪物走不到你身边就冻住了，最安全的打法。', 'Monsters freeze before they reach you: the safest way to fight.', 'i1 s1 i3 c1 i5 s4 c3 t3 i6 c4 s6 w2 c5 c6 w3 f3 cc1 p3 cc2 s5 cb3'],
+  pois: ['#96dc5a', '剧毒 · 首领克星', 'Venom · boss killer', '毒一直叠，越打越痛。适合打首领和精英。', 'The poison piles up and hurts more and more. For bosses and elites.', 'p1 c1 p3 s1 p5 c5 i3 p6 c6 w2 s4 w3 f3 t3 cc1 cd1 cc2 cb3 ca3'],
+  gun: ['#ffd27a', '枪神 · 弹幕', 'Gunslinger · barrage', '按住不放，子弹越来越多，专给枪用。', 'Hold the trigger and the bullets multiply. For guns.', 'c1 w2 ca3 c4 ca5 w3 s1 c7 ca4 s4 c8 cc2 t3 cc1 f3 i3 cb3 s3 p1'],
+  melee: ['#ff6a3a', '近战 · 剑气斩杀', 'Melee · blade waves', '挥刀带剑气，残血直接斩杀，越打越能扛。', 'Every third swing sends a wave, weakened zombies fall at once, and you last longer.', 'cb2 s1 sa2 cb4 w2 s4 c4 w3 sc2 c7 s5 c6 cc1 cc2 sb2 t3 f3 cb3 m2'],
+  army: ['#6fd8ff', '召唤 · 亡灵军团', 'Summoner · the legion', '宠物、伙伴、亡魂、影分身一起打，你在后面就好。', 'Pet, companions, ghosts and your own shadow fight for you.', 'm3 c1 m4 mb2 s1 m5 c2 s4 m6 c4 c7 w2 ma2 c5 t3 f3 cc1 cc2 sb2 cb3'],
+  tank: ['#4fc3a1', '不灭 · 怎么打都不倒', 'Unbroken · hard to kill', '血厚、挡伤害、死不了，适合新手和难的副本。', 'Much life, a shield and no dying. For beginners and hard dungeons.', 's4 c1 sb2 s6 i3 sc2 sb3 c4 s7 i4 c6 sc3 w2 t3 f3 sa2 c5 cc1 cc2 m2']
+};
+const TAL_TAIL = ' t3 f3 i3 p3 s5 cc2 cc1 ca3 cb3 sb2 sa2 sc1 f4 t4 p4 i4 m2 l4 mb1 ma2';   // what is left over goes here
+const talPlan = k => { const L = []; (TAL_BD[k][5] + TAL_TAIL).split(' ').forEach(id => talPath(id).forEach(x => { if (!L.includes(x)) L.push(x); })); return L; };
+function talPath(id) { const L = []; for (let n = TREE_BY[id]; n && n.id !== 'root'; n = TREE_BY[n.par]) L.unshift(n.id); return L; }
+function talBuilds() { const d = TAL.el, o = d.querySelector('.t2bd'); if (o) o.remove(); const m = document.createElement('div'); m.className = 't2bd';
+  m.innerHTML = '<div class="hd"><b>' + T2('推荐加点', 'Suggested builds') + '</b><span class="t2c">' + T2('天赋点', 'Points') + ' <b>' + S.tp + '</b></span><button class="t2b t2i" data-a="bx">✕</button></div>' + (treeSpent() ? '<p style="max-width:820px;margin:0 auto 8px;color:#b9aecb">' + T2('会接着你现在点亮的星继续点。想整套换掉，先按「重置」。', 'It goes on from the stars you already lit. To change everything, reset first.') + '</p>' : '') + '<div class="g">' + Object.keys(TAL_BD).map(k => { const q = TAL_BD[k]; return '<div class="c" style="--c:' + q[0] + '"><b>' + T2(q[1], q[2]) + '</b><p>' + T2(q[3], q[4]) + '</p><button class="t2go" data-a="bgo" data-k="' + k + '">' + T2('一键点亮', 'Light it for me') + '</button></div>'; }).join('') + '</div>';
+  d.appendChild(m); }
+function talApply(k) { const Q = TAL_BD[k]; if (!Q) return; const L = talPlan(k); let n = 0, coin = 0, lock = 0;
+  for (const id of L) { const t = TREE_BY[id]; if (!t || treeRank(id)) continue; const b = nodeBlock(t); if (b) { if (S.tp < t.pt) break; if (S.coin < nodeCoin(t) && S.level >= t.lv) { coin = 1; break; } if (S.level < t.lv) lock = 1; continue; }
+    S.coin -= nodeCoin(t); (S.talP || (S.talP = {}))[id] = 1; S.tal[id] = 1; S.tp -= t.pt; n++; TAL.sel = id; recalcTree(); }
+  const m = TAL.el.querySelector('.t2bd'); if (m) m.remove(); if (n) { refreshHud(); try { sfx.build(); } catch (e) { } saveGame(); }
+  talMsg(n ? T2('点亮了 ' + n + ' 颗星', n + ' stars lit') + (coin ? T2('，余烬币不够点下一颗', ', not enough coins for the next') : '') : coin ? T2('余烬币不够', 'Not enough coins') : S.tp < 1 ? T2('没有天赋点了，升级或先重置', 'No points left: level up or reset first') : lock ? T2('剩下的星等级还不够', 'The remaining stars need a higher level') : T2('这套已经点完了', 'This build is complete'), n ? '#8fe08a' : '#ff9b8a'); if (n) talFly(TREE_BY[Q[5].split(' ')[0]].b); else renderTalents(); }
 /* ============ 丧尸发现你 (owner 6 Dec item 15: 「空地上就是不过来也不攻击你，一直跑来跑去」) ============
    Measured in open ground (灰港, 12 zombies 10-28 m round a standing player, 30 s): only the ones that happened to FACE you
    ever came — the rest wandered back and forth for good, some just 10 m away. Cause: updateZombie notices you only inside a
@@ -70837,4 +71106,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798795553').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798798459').catch(()=>{});</script></body></html>
