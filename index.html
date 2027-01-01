@@ -1117,7 +1117,7 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798782032";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798782519";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
@@ -68013,6 +68013,21 @@ try { renderer.render = (o => function (sc, cam) { const P = sc === scene && cam
 /* the rider sits some metres behind the head: shots leave HIS gun, and he gets off where he sat */
 tpMuzzle = (o => function () { const v = o.apply(this, arguments); if (v && !DRF.inR && drfP()) { v.x += DRF.rs[0]; v.y += DRF.rs[1]; v.z += DRF.rs[2]; } return v; })(tpMuzzle);
 ptRideOff = (o => function () { const P = drfP(), w = P && !S.dead && !S.dun && !S.boat && SKH.L < 3 && P.h.dw && P.h.dw.R[6].b.userData.wp; if (w && Math.hypot(w[0] - player.pos.x, w[2] - player.pos.z) < 12) { camPos.x += DRF.cx; camPos.z += DRF.cz; player.pos.x = w[0]; player.pos.z = w[2]; try { collide(player.pos, .45); } catch (e) { } } return o.apply(this, arguments); })(ptRideOff);
+/* ============ 体力回来就自己继续跑 (owner 1 Jan: 体力用完变成走路，满了还是走路，要停下来再跑) ============
+   Holding the stick at its edge (_stEdge, core/d_main.js) = you WANT to run; PC: Shift was on when you got tired (RRN.w). The run starts by itself whenever it can, also with a finger that
+   does not move: at once after a window, a swim…, after being worn out when RRN.K of the stamina is back (starting at 25% would be a stutter of tiny runs). The same for the mount's own stamina. */
+const RRN = { w: false, tired: false, K: .6 };
+sprintTick = (o => function (dt, moving) { const was = S.sprint, r = o.apply(this, arguments);
+  try { if (drfAir()) { RRN.w = RRN.tired = false; return r; }
+    const ride = rstaOn(), ex = ride ? RSTA.ex : S.exhausted, sta = ride ? RSTA.sta : S.sta, max = ride ? RSTA.max : S.maxSta || 100, stick = stickId !== null;
+    if (ex) { RRN.tired = true; if (was && !S.sprint && moving && !stick) RRN.w = true; }
+    if (!moving || stick) RRN.w = false;
+    if (sta >= max * RRN.K) RRN.tired = false;
+    if (_stRun && !S.sprint) _stRun = false;
+    if (!S.sprint && moving && ((stick && _stEdge) || RRN.w) && !RRN.tired && !ex && sta >= 15 && !S.dead && !S.boat && !SW.b && !SWN.on) { S.sprint = true; S.idleT = 0; _stRun = stick; RRN.w = false; spBtnSync(); }
+    sKnob.classList.toggle('run', _stRun && S.sprint); } catch (e) { if (!RRN.er) { RRN.er = 1; console.warn('rerun', e); } }
+  return r; })(sprintTick);
+toggleSprint = (o => function () { if (RRN.w) { RRN.w = false; return; } return o.apply(this, arguments); })(toggleSprint);   /* Shift while waiting = no, walk */
 /* ============ THE WAY OF THE DRAGON (owner 27 Dec 01:57: 龙像一个水管那样，头去过的地方身体会经过，尾巴也会经过，而龙头是去追龙珠的) ============
    Replaces every older way 青龙 moved. There is ONE line in the world, and nothing of the body is ever anywhere else:
      1. Ridden, in the air AND on the ground, THE PLAYER IS THE HEAD (dgwSteer; owner 27 Dec 18:13: 为什么在地上跑还是控制球); else a PEARL flies ahead, straight and level (dgwPearl).
@@ -70608,7 +70623,7 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Space') input.fire = false; });
 const zone = $('stickzone'), sBase = $('stickbase'), sKnob = $('stickknob'), sIdle = $('stickidle');
-let stickId = null, sOx = 0, sOy = 0, _stRun = false;
+let stickId = null, sOx = 0, sOy = 0, _stRun = false, _stEdge = false;
 function stRunOff() { if (_stRun) { _stRun = false; S.sprint = false; sKnob.classList.remove('run'); } }
 const SR = 56;
 zone.addEventListener('pointerdown', e => {
@@ -70627,13 +70642,12 @@ zone.addEventListener('pointermove', e => {
   sKnob.style.left = (sOx + dx) + 'px'; sKnob.style.top = (sOy + dy) + 'px';
   const m = Math.hypot(dx, dy) / SR; input.mx = m < .12 ? 0 : dx / SR; input.mz = m < .12 ? 0 : dy / SR;
   /* RUN 2 (owner 11 Dec): push the stick to its edge = run; ease off = walk (hysteresis .92 on / .78 off) */
-  if (!_stRun && m >= .92 && !S.sprint && !S.dead && !S.paused && !S.exhausted && S.sta >= 15 && !S.boat && !(typeof SW !== 'undefined' && SW.b)) { S.sprint = true; S.idleT = 0; _stRun = true; sKnob.classList.add('run'); }
-  else if (_stRun && m < .78) stRunOff();
+  _stEdge = m >= (_stEdge ? .78 : .92); if (!_stEdge) stRunOff();   /* the run itself starts in life/z_rerun.js */
 });
 function stickEnd(e) {
   if (e.pointerId !== stickId) return; stickId = null;
   sBase.style.display = 'none'; sKnob.style.display = 'none'; sIdle.style.display = 'block';
-  input.mx = input.mz = 0; stRunOff();
+  input.mx = input.mz = 0; _stEdge = false; stRunOff();
 }
 zone.addEventListener('pointerup', stickEnd); zone.addEventListener('pointercancel', stickEnd); zone.addEventListener('lostpointercapture', stickEnd);
 window.addEventListener('pointerup', stickEnd, true); window.addEventListener('pointercancel', stickEnd, true);
@@ -70796,4 +70810,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798782032').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798782519').catch(()=>{});</script></body></html>
