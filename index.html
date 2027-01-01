@@ -1117,12 +1117,39 @@ body.chatOn #chatFeed{display:none}#chatFull{display:flex;align-items:center}
   <p id="deadTxt">回到家园篝火旁醒来，丢失了一部分物资。</p>
   <button class="go" id="goRespawn">回家复活</button>
 </div>
-<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798782519";</script>
+<script>window.EMBER_APP = true; window.EMBER_TEST = true; window.EMBER_BUILD = "1798795553";</script>
 <script src="three.min.js"></script>
 <script>
 /* ============ remembers which kinds of events each element listens to (so a keyboard key can "press" an on-screen button the same way a finger does) ============ */
 (() => { try { const add = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (t, f, o) { try { if (this && this.nodeType === 1) (this._evs || (this._evs = new Set())).add(t); } catch (e) { } return add.call(this, t, f, o); }; } catch (e) { } })();
+/* ============ 按了就要有反应 (owner 1 Jan 16:22 / 17:13, iPhone, new character: 按钮有变色，可是任务、头像打不开，过一会儿才突然跳出来) ============
+   The finger arrives (:active), but iPhone hands over the 'click' late or not at all (Safari holds a click back while it waits for timers and changes of the page).
+   So the game no longer depends on it: a tap with ONE finger (not moved, under .9 s, nobody called preventDefault) whose real click has not come TAPF.W ms after the finger left gets
+   its click from us, on the thing under the finger. A real click that comes afterwards for the same tap is swallowed (TAPF.debt), so nothing opens and shuts again.
+   Two fingers = core/z_mtouch.js, as before. Not on the picture itself, the stick, inputs. Must stay near the top of build_order.txt: its click listener has to be the first one.
+   While a tap on a menu button waits, slow phones do not draw the world (tapHold, asked by frame() in core/d_main.js): the page comes first. */
+const TAPF = { W: 70, t: null, seen: [], debt: [], hold: 0, n: 0, late: 0, real: e => e.isTrusted };
+(() => { if (typeof window === 'undefined' || !window.addEventListener || typeof document.elementFromPoint !== 'function') return; const now = () => performance.now(), near = (a, x, y) => Math.hypot(a.x - x, a.y - y) < 24, P = { capture: true, passive: true };
+  const skip = e => !e || e === document.body || e === document.documentElement || e.id === 'c' || (e.closest && e.closest('#stickzone,#bSkill,#instrP,input,textarea,select,label,a[href],[contenteditable]'));
+  window.addEventListener('click', e => { if (!TAPF.real(e)) return; const n = now(); TAPF.debt = TAPF.debt.filter(d => n - d.t < 2500); const i = TAPF.debt.findIndex(d => near(d, e.clientX, e.clientY));
+    if (i >= 0) { TAPF.late = Math.max(TAPF.late, Math.round(n - TAPF.debt[i].t)); TAPF.debt.splice(i, 1); e.stopImmediatePropagation(); e.preventDefault(); return; }
+    TAPF.seen.push({ x: e.clientX, y: e.clientY, t: n }); if (TAPF.seen.length > 6) TAPF.seen.shift(); }, true);
+  window.addEventListener('touchstart', e => { if (e.touches.length !== 1) { TAPF.t = null; TAPF.hold = 0; return; } const q = e.changedTouches[0]; TAPF.t = skip(e.target) ? null : { id: q.identifier, x: q.clientX, y: q.clientY, t: now(), el: e.target, e };
+    if (TAPF.t) e.target.addEventListener('touchend', end, { once: true, passive: true });   /* redrawn while the finger is down: the end is only told to the old node, never to window */
+    if (TAPF.t && !(e.target.closest && e.target.closest('#act'))) TAPF.hold = now() + 400; }, P);
+  window.addEventListener('touchmove', e => { const T = TAPF.t; if (!T) return; for (const q of e.changedTouches) if (q.identifier === T.id && Math.hypot(q.clientX - T.x, q.clientY - T.y) > 10) { TAPF.t = null; TAPF.hold = 0; } }, P);
+  window.addEventListener('touchcancel', () => { TAPF.t = null; TAPF.hold = 0; }, P);
+  const end = e => { const T = TAPF.t; TAPF.t = null; if (!T || e.touches.length) return; const q = e.changedTouches[0]; if (!q || q.identifier !== T.id || now() - T.t > 900 || Math.hypot(q.clientX - T.x, q.clientY - T.y) > 10) { TAPF.hold = 0; return; }
+    if (TAPF.hold) TAPF.hold = now() + 160;
+    setTimeout(() => { try { if (T.e.defaultPrevented || e.defaultPrevented || TAPF.seen.some(c => c.t >= T.t && near(c, T.x, T.y))) return;
+        let el = T.el; const top = document.elementFromPoint(T.x, T.y); if (!top) return;
+        if (!el.isConnected) el = top;   /* a line that was redrawn under the finger */
+        else if (el !== top && !el.contains(top) && !top.contains(el)) return;   /* the press itself already opened something above it */
+        if (skip(el) || (el.closest && el.closest('button:disabled'))) return;
+        TAPF.n++; TAPF.debt.push({ x: T.x, y: T.y, t: now() }); el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, clientX: T.x, clientY: T.y, detail: 1 })); } catch (x) { console.warn('tap', x); } }, TAPF.W); };
+  window.addEventListener('touchend', end, P); })();
+function tapHold() { return TAPF.hold && performance.now() < TAPF.hold && APERF.fps > 0 && APERF.fps < 50; }
 /* ============ language: 中文 / English ============
    The game is written in Chinese. In English mode every piece of Chinese text that reaches the screen (page text,
    buttons, messages, 3D name tags drawn on canvas) is swapped through this phrase table, longest phrase first.
@@ -26439,7 +26466,7 @@ try { for (const k of ['error', 'warn']) { const o = console[k]; console[k] = fu
 try { document.addEventListener('webglcontextlost', e => gfxlAdd('WebGL 上下文丢失 (显存不够或系统回收)'), true); } catch (e) { }
 renderSettings = (o => function () { o(); try { const box = $('setBox'); if (!box) return;
   const r = document.createElement('div'); r.className = 'setrow'; r.innerHTML = '<span>画面自检</span>'; const op = document.createElement('div'); op.className = 'opts';
-  const t = document.createElement('span'); t.style.cssText = 'font-size:12px;opacity:.85;margin-right:8px'; t.textContent = (GFXL.list.length ? '有 ' + GFXL.list.length + ' 条问题' : '一切正常'); op.appendChild(t);
+  const t = document.createElement('span'); t.style.cssText = 'font-size:12px;opacity:.85;margin-right:8px'; t.textContent = (GFXL.list.length ? '有 ' + GFXL.list.length + ' 条问题' : '一切正常') + (TAPF.n ? T2(' · 按键补上 ' + TAPF.n + ' 次' + (TAPF.late ? '（最慢 ' + TAPF.late + ' 毫秒）' : ''), ' · taps rescued ' + TAPF.n + (TAPF.late ? ' (' + TAPF.late + ' ms)' : '')) : '') + ' · ' + Math.round(APERF.fps) + ' FPS'; op.appendChild(t);
   if (GFXL.list.length) { const b = document.createElement('button'); b.className = 'sbtn'; b.textContent = '清除'; b.addEventListener('click', () => { GFXL.list = []; try { localStorage.removeItem('ember_gfxlog'); } catch (e) { } renderSettings(); }); op.appendChild(b); }
   r.appendChild(op); box.appendChild(r);
   if (GFXL.list.length) { const n = document.createElement('div'); n.className = 'snote'; n.style.whiteSpace = 'pre-wrap'; n.textContent = GFXL.list.map(x => x.t + '  ' + x.m).join('\n') + '\n—— 截图发给开发者'; box.appendChild(n); }
@@ -68025,7 +68052,7 @@ sprintTick = (o => function (dt, moving) { const was = S.sprint, r = o.apply(thi
     if (sta >= max * RRN.K) RRN.tired = false;
     if (_stRun && !S.sprint) _stRun = false;
     if (!S.sprint && moving && ((stick && _stEdge) || RRN.w) && !RRN.tired && !ex && sta >= 15 && !S.dead && !S.boat && !SW.b && !SWN.on) { S.sprint = true; S.idleT = 0; _stRun = stick; RRN.w = false; spBtnSync(); }
-    sKnob.classList.toggle('run', _stRun && S.sprint); } catch (e) { if (!RRN.er) { RRN.er = 1; console.warn('rerun', e); } }
+    const kn = _stRun && S.sprint; if (kn !== RRN.kn) { RRN.kn = kn; sKnob.classList.toggle('run', kn); } } catch (e) { if (!RRN.er) { RRN.er = 1; console.warn('rerun', e); } }
   return r; })(sprintTick);
 toggleSprint = (o => function () { if (RRN.w) { RRN.w = false; return; } return o.apply(this, arguments); })(toggleSprint);   /* Shift while waiting = no, walk */
 /* ============ THE WAY OF THE DRAGON (owner 27 Dec 01:57: 龙像一个水管那样，头去过的地方身体会经过，尾巴也会经过，而龙头是去追龙珠的) ============
@@ -70782,7 +70809,7 @@ function frame() {
   // each of these on its own: one that breaks (audio or network after the app comes back from the background) must never stop the picture
   SF(dayNightTick, dt);
   if (S.started) { SF(remotesTick, dt); SF(mpTick, dt); SF(coopTick, dt); SF(ambTick, dt); }
-  if (S.started) { const c = worldCovered(); if (c === 2) return; if (c && mtNow() - WCOV.last < 180) return; WCOV.last = mtNow(); }
+  if (S.started) { const c = worldCovered(); if (c === 2) return; if (c && mtNow() - WCOV.last < 180) return; if (tapHold()) return; WCOV.last = mtNow(); }
   try { renderer.render(scene, camera); } catch (e) { showErr(e); }
 }
 /* A window over the game (owner 23 Dec: 打开界面也卡). 2 = it hides the world completely → the world is not drawn at all, the whole phone belongs to
@@ -70810,4 +70837,4 @@ window.addEventListener('pagehide', () => { try { flushSave(); } catch (e) { } }
 refreshHud(); acctInit();
 frame();
 </script>
-<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798782519').catch(()=>{});</script></body></html>
+<script>if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=1798795553').catch(()=>{});</script></body></html>
